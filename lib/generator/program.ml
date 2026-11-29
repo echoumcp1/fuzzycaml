@@ -75,9 +75,17 @@ let start_program ~ox ~effect_syntax tc =
     | None | Some "" -> None
     | Some p -> Some (float_of_string p)
   in
+  (* A dotted feature is listed when its parent is. *)
+  let listed_in names f =
+    List.mem f names
+    ||
+    match String.index_opt f '.' with
+    | Some i -> List.mem (String.sub f 0 i) names
+    | None -> false
+  in
   features
   := List.filter
-       (fun f -> (List.mem f pool && Draw.bool ?p:chance tc) || List.mem f forced)
+       (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
        all_features;
   effect_syntax_on := effect_syntax;
   not_first_order_decls := [||];

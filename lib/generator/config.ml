@@ -31,7 +31,8 @@ let extended_variants : (int * int) list ref = ref []
 let unboxed_twins : (int * int) list ref = ref []
 
 (* Swarm testing: each program enables a random subset of features, and
-   shrinking can disable the ones a failure does not need. *)
+   shrinking can disable the ones a failure does not need. A dotted name is one
+   form of the feature before the dot. *)
 let all_features =
   [ "arrays"
   ; "atomics"
@@ -78,6 +79,19 @@ let all_features =
   ; "letops"
   ; "marshal"
   ; "layouts"
+  ; "layouts.identity"
+  ; "layouts.application"
+  ; "layouts.record"
+  ; "layouts.abstract"
+  ; "layouts.functor"
+  ; "layouts.wrapper"
+  ; "layouts.list"
+  ; "layouts.option"
+  ; "layouts.ref"
+  ; "layouts.tuple"
+  ; "layouts.many_args"
+  ; "layouts.labeled_args"
+  ; "layouts.literal_match"
   ]
 ;;
 

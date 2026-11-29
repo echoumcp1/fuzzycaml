@@ -275,21 +275,26 @@ let forms ctx env ty gen =
   if !ox_mode && on "layouts"
   then (
     let in_containers = has "unboxed_elements" in
-    boost
-      (List.map
-         (fun form () -> form ctx env ty gen)
-         (List.map
-            at_unboxed
-            ([ kinded_identity
-             ; kinded_application
-             ; kinded_record
-             ; abstract_type
-             ; kinded_functor
-             ; unboxed_wrapper
-             ]
-             @ if in_containers then [ in_list; in_option; in_ref; in_tuple ] else [])
-          @ [ many_args ]
-          @ (if in_containers then [ labeled_args ] else [])
-          @ if on "numbers" then [ literal_match ] else [])))
+    let unboxed = List.map (fun (name, form) -> name, at_unboxed form) in
+    let containers =
+      if in_containers
+      then [ "list", in_list; "option", in_option; "ref", in_ref; "tuple", in_tuple ]
+      else []
+    in
+    (unboxed
+       ([ "identity", kinded_identity
+        ; "application", kinded_application
+        ; "record", kinded_record
+        ; "abstract", abstract_type
+        ; "functor", kinded_functor
+        ; "wrapper", unboxed_wrapper
+        ]
+        @ containers)
+     @ [ "many_args", many_args ]
+     @ (if in_containers then [ "labeled_args", labeled_args ] else [])
+     @ if on "numbers" then [ "literal_match", literal_match ] else [])
+    |> List.filter (fun (name, _) -> on ("layouts." ^ name))
+    |> List.map (fun (_, form) () -> form ctx env ty gen)
+    |> boost)
   else []
 ;;
