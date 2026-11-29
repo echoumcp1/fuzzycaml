@@ -52,6 +52,8 @@ let () =
     then failwith (Printf.sprintf "need at least %d backends" needed);
     Config.available := probe backends;
     Printf.printf "available: %s\n%!" (String.concat " " !Config.available);
+    (* run.sh stops workers with SIGTERM; exiting prints the counts below. *)
+    Sys.set_signal Sys.sigterm (Signal_handle (fun _ -> exit 1));
     at_exit (fun () ->
       Printf.printf
         "ran %d programs, compiled %d, %d timed out, %d rejected\n%!"
