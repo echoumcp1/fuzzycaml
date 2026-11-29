@@ -3,5 +3,8 @@
 (library
  (name fuzzycaml_lib)
  (libraries hegel)
+ (foreign_stubs
+  (language c)
+  (names footprint))
  (preprocess
   (pps ppx_string)))

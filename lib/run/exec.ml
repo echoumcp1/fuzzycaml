@@ -50,34 +50,18 @@ let spawn ?(env = clean_env) ~dir argv =
       , In_channel.with_open_bin err In_channel.input_all ) )
 ;;
 
-(* top's footprint, unlike ps's resident size, counts memory that macOS has
-   compressed or swapped out, which a compile using too much memory soon is. *)
-let memory_mb pids =
-  let ic =
-    Unix.open_process_args_in
-      "top"
-      (Array.of_list
-         ([ "top"; "-l"; "1"; "-stats"; "pid,mem" ]
-          @ List.concat_map (fun pid -> [ "-pid"; string_of_int pid ]) pids))
-  in
-  let out = In_channel.input_all ic in
-  ignore (Unix.close_process_in ic);
-  String.split_on_char '\n' out
-  |> List.filter_map (fun line ->
-    Scanf.sscanf_opt line " %d %f%c" (fun pid size unit ->
-      match unit with
-      | 'B' -> Some (pid, 0)
-      | 'K' -> Some (pid, int_of_float (size /. 1024.))
-      | 'M' -> Some (pid, int_of_float size)
-      | 'G' -> Some (pid, int_of_float (size *. 1024.))
-      | _ -> None)
-    |> Option.join)
-;;
+external footprint : int -> int = "fuzzycaml_footprint" [@@noalloc]
+
+let memory_mb pid = footprint pid / 1_048_576
 
 let wait_all ?max_mb ~timeout pids =
   let start = Unix.gettimeofday () in
   let finished = Array.make (List.length pids) None in
-  let last_memory_check = ref start in
+  let over_memory pid =
+    match max_mb with
+    | Some max_mb -> memory_mb pid > max_mb
+    | None -> false
+  in
   (* Polls are milliseconds apart, so a longer gap means the machine slept, and
      that time does not count against the timeout. *)
   let last_poll = ref start in
@@ -87,20 +71,6 @@ let wait_all ?max_mb ~timeout pids =
     if now -. !last_poll > 1. then asleep := !asleep +. (now -. !last_poll);
     last_poll := now;
     let elapsed = now -. start -. !asleep in
-    let over_memory =
-      match max_mb with
-      | Some max_mb when now -. !last_memory_check > 1. ->
-        last_memory_check := now;
-        let over =
-          List.filter_map
-            (fun (pid, mb) -> if mb > max_mb then Some pid else None)
-            (memory_mb pids)
-        in
-        (* top takes about half a second, which is not the machine sleeping. *)
-        last_poll := Unix.gettimeofday ();
-        over
-      | _ -> []
-    in
     let kill pid status =
       Unix.kill pid Sys.sigkill;
       ignore (Unix.waitpid [] pid);
@@ -112,7 +82,7 @@ let wait_all ?max_mb ~timeout pids =
          then (
            match Unix.waitpid [ WNOHANG ] pid with
            | 0, _ when elapsed > timeout -> finished.(i) <- kill pid Timeout
-           | 0, _ when List.mem pid over_memory -> finished.(i) <- kill pid Out_of_memory
+           | 0, _ when over_memory pid -> finished.(i) <- kill pid Out_of_memory
            | 0, _ -> ()
            | _, WEXITED c -> finished.(i) <- Some (Exited c, elapsed)
            | _, (WSIGNALED s | WSTOPPED s) -> finished.(i) <- Some (Signaled s, elapsed)))
