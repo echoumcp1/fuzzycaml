@@ -54,11 +54,10 @@ let () =
     Printf.printf "available: %s\n%!" (String.concat " " !Config.available);
     at_exit (fun () ->
       Printf.printf
-        "ran %d programs, compiled %d, %d timed out, %d hit known bugs, %d rejected\n%!"
+        "ran %d programs, compiled %d, %d timed out, %d rejected\n%!"
         !cases
         !compiled
         !timeouts
-        !known
         !rejected);
     let effect_syntax = effect_syntax ~ox backends in
     Printf.printf "effect syntax: %b\n%!" effect_syntax;

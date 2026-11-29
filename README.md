@@ -25,8 +25,7 @@ Environment variables:
 - `FUZZYCAML_REPLAY=blob`: replay a failure blob (printed after a failure as `rerun with`) and report it as is, without shrinking; fails if it no longer reproduces.
 - `FUZZYCAML_FEATURES=a,b`: enable these features in every program (see `all_features` in `lib/generator/config.ml`).
 - `FUZZYCAML_SWARM=a,b`: draw each program's features from these only.
-- `FUZZYCAML_SAVE=dir`: write programs that hit a known bug to `dir/known<pid>-<n>.ml`, rejected ones to `dir/rejected<pid>-<n>.ml`, and ones whose compile timed out to `dir/slow<pid>-<n>.ml`.
-- `FUZZYCAML_FIXED_OCLASSIC=<ocamlopt>`: a compiler with the flambda `-Oclassic` constant field fix (see `lib/run/known.ml`).
+- `FUZZYCAML_SAVE=dir`: write rejected programs to `dir/rejected<pid>-<n>.ml` and ones whose compile timed out to `dir/slow<pid>-<n>.ml`.
 
 ## Long runs
 
@@ -43,7 +42,7 @@ Output in `<dir>`:
 ```
 w<w>-<i>.log   log of worker w's i-th fuzzer; a failure ends with the shrunk program
 db/w<w>-<i>/   its Hegel database, which keeps the failure even if the log is cut short
-known/         programs that hit known bugs, were rejected or compiled too slowly
+saved/         programs that were rejected or compiled too slowly
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
 ```
@@ -55,7 +54,7 @@ stop           create this file to stop the run
 ```
 bin/fuzzycaml.ml      command line
 lib/text.ml           string search
-lib/run/              backend discovery and flags, compiling and running, known bugs, checking
+lib/run/              backend discovery and flags, compiling and running, checking
 lib/types/            types, literals, patterns, printers, drawing types
 lib/generator/        generation state, prelude, expressions and whole programs
 lib/generator/neon.ml arm64 vectors: NEON builtins, and lane-wise versions for the erased program
@@ -110,8 +109,7 @@ Backends compile in parallel in separate temporary directories with `-w -a` and 
 For each program, in order:
 1. No backend compiled it: failure if any output has `Fatal error` or an assembler or linker error; otherwise a generator bug, which is saved and skipped.
 2. A run timed out: discarded.
-3. It matches a known bug: discarded and counted.
-4. A backend was killed by a signal or raised an uncaught exception other than `Exit`: failure.
-5. Backends differ in compile result, exit status, or output: failure.
+3. A backend was killed by a signal or raised an uncaught exception other than `Exit`: failure.
+4. Backends differ in compile result, exit status, or output: failure.
 
-During shrinking, only the reference and the first disagreeing backend are run. The report shows the shrunk program, the backends grouped by result, and a `failure_blobs` line that reproduces it. At the end, the fuzzer prints how many programs it ran and compiled, timed out, matched known bugs, and were rejected.
+During shrinking, only the reference and the first disagreeing backend are run. The report shows the shrunk program, the backends grouped by result, and a `failure_blobs` line that reproduces it. At the end, the fuzzer prints how many programs it ran and compiled, timed out, and were rejected. Known compiler bugs are fixed in the switches the runs use, not matched.

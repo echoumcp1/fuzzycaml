@@ -2,13 +2,52 @@ open Hegel
 open Backend
 open Exec
 open Toggles
-open Known
 
 let cases = ref 0
 let compiled = ref 0
 let timeouts = ref 0
-let known = ref 0
 let rejected = ref 0
+
+let atomic_shim =
+  {|module Atomic = struct
+  include Atomic
+  let[@inline never] exchange a v = let old = get a in set a v; old
+  let[@inline never] compare_and_set a o n = if get a == o then (set a n; true) else false
+  let[@inline never] fetch_and_add a n = let old = get a in set a (old + n); old
+  let[@inline never] incr a = set a (get a + 1)
+  let[@inline never] decr a = set a (get a - 1)
+end
+|}
+;;
+
+(* Trunk -linscan ignores the interference that keeps the results of native
+   Atomic exchange, compare-and-set and fetch-and-add out of their arguments'
+   registers, so on trunk switches, which are named after their commit,
+   [atomic_shim] replaces them with ordinary functions. Released versions call
+   C for these. *)
+let on_trunk name =
+  let switch = List.hd (String.split_on_char '/' name) in
+  match String.split_on_char '-' switch with
+  | [ "fz"; "ocaml"; sha ] | [ "fz"; "ocaml"; sha; "flambda" ] ->
+    String.length sha = 10
+    && String.for_all
+         (function
+           | '0' .. '9' | 'a' .. 'f' -> true
+           | _ -> false)
+         sha
+  | _ -> false
+;;
+
+(* Programs only raise Exit, so any other uncaught exception is a crash. *)
+let crashed_running = function
+  | Ran (Signaled _, _, _) -> true
+  | Ran (Exited 2, _, err) ->
+    (* The debug runtime prints a banner first. *)
+    not
+      (Text.contains err "Fatal error: exception Stdlib.Exit"
+       || Text.contains err "Exception: Stdlib.Exit.")
+  | _ -> false
+;;
 
 exception Not_compiled of string
 exception Backend_crashed of string
@@ -214,13 +253,13 @@ let check_source ~ox tc backends source versions =
     | Compile_error msg -> fn msg
     | Ran _ -> false
   in
-  let save ?(source = source) ?(note = "") kind count why =
+  let save kind count why =
     Option.iter
       (fun dir ->
          Out_channel.with_open_bin
            (Filename.concat dir [%string "%{kind}%{Unix.getpid ()#Int}-%{count#Int}.ml"])
            (fun oc ->
-              output_string oc [%string "(* %{kind} %{why} *)\n%{note}"];
+              output_string oc [%string "(* %{kind} %{why} *)\n"];
               List.iter
                 (fun b ->
                    output_string
@@ -229,20 +268,6 @@ let check_source ~ox tc backends source versions =
                 backends;
               output_string oc source))
       (Sys.getenv_opt "FUZZYCAML_SAVE")
-  in
-  let skip_known ?crashed bug =
-    incr known;
-    (match crashed with
-     | None -> save "known" !known [%string "bug: %{bug}"]
-     | Some b ->
-       (* The version that crashed, since the others may not. *)
-       save
-         ~source:(source_for b source)
-         ~note:[%string "(* crashed: %{b.name} *)\n"]
-         "known"
-         !known
-         [%string "bug: %{bug}"]);
-    assume tc false
   in
   let save_report kind count =
     save
@@ -276,40 +301,8 @@ let check_source ~ox tc backends source versions =
     if List.exists (compile_error timed_out) results then save_report "slow" !timeouts;
     assume tc false
   in
-  (* Runs [backends] again on their versions of the program, edited. *)
-  let rerun ~edit backends =
-    run_all ~source_for:(fun b source -> edit (source_for b source)) backends source
-  in
-  Option.iter skip_known (memprof_perform ~rerun backends results source);
-  Option.iter skip_known (branch_relaxation ~rerun backends results);
-  (* Versions differ in code, so one of them alone may hit a known crash. *)
-  if !Config.props
-  then
-    Option.iter
-      (fun (b, bug) -> skip_known ~crashed:b bug)
-      (List.find_map
-         (fun (b, result) ->
-            Option.map
-              (fun bug -> b, bug)
-              (match result with
-               | Compile_error msg -> known_backend_crash b msg
-               | Ran (_, _, err) ->
-                 if Text.contains err "Dead variable in bound pattern"
-                 then Some "reaper: dead variable"
-                 else None))
-         (List.combine backends results));
   if List.for_all (compile_error (Fun.const true)) results
   then (
-    (match
-       List.map2
-         (fun b -> function
-            | Compile_error msg -> known_backend_crash b msg
-            | Ran _ -> None)
-         backends
-         results
-     with
-     | Some bug :: rest when List.for_all Option.is_some rest -> skip_known bug
-     | _ -> ());
     if not (List.exists (compile_error crashed) results)
     then
       if List.for_all (compile_error timed_out) results
@@ -342,7 +335,6 @@ let check_source ~ox tc backends source versions =
               | _ -> false)
             results)
   then skip_timeout ();
-  Option.iter skip_known (known_bug ~rerun backends results source);
   (* A crash is a failure even if all backends agree. *)
   if List.exists crashed_running results
   then fail backends results (fun t -> Backend_crashed t) "backend crashed\n";

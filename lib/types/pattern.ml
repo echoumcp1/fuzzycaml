@@ -23,18 +23,7 @@ let gen_decl ctx =
            (fun _ ->
               field
                 (if flip ~p:0.4 ctx
-                 then
-                   (* int8# and int16# fields crash the compiler here, a known bug that
-                      would otherwise end most of these programs. *)
-                   if on "numbers"
-                   then
-                     Unboxed
-                       (pick
-                          ctx
-                          (List.filter
-                             (fun n -> n <> UInt8 && n <> UInt16)
-                             unboxed_numbers))
-                   else unboxed_float
+                 then if on "numbers" then unboxed () else unboxed_float
                  else Int)))
     else (
       let all_float = flip ~p:0.3 ctx in
