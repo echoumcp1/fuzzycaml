@@ -70,9 +70,14 @@ let start_program ~ox ~effect_syntax tc =
     | [] -> all_features
     | names -> names
   in
+  let chance =
+    match Sys.getenv_opt "FUZZYCAML_SWARM_P" with
+    | None | Some "" -> None
+    | Some p -> Some (float_of_string p)
+  in
   features
   := List.filter
-       (fun f -> (List.mem f pool && Draw.bool tc) || List.mem f forced)
+       (fun f -> (List.mem f pool && Draw.bool ?p:chance tc) || List.mem f forced)
        all_features;
   effect_syntax_on := effect_syntax;
   not_first_order_decls := [||];

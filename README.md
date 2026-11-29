@@ -25,6 +25,7 @@ Environment variables:
 - `FUZZYCAML_REPLAY=blob`: replay a failure blob (printed after a failure as `rerun with`) and report it as is, without shrinking; fails if it no longer reproduces.
 - `FUZZYCAML_FEATURES=a,b`: enable these features in every program (see `all_features` in `lib/generator/config.ml`).
 - `FUZZYCAML_SWARM=a,b`: draw each program's features from these only.
+- `FUZZYCAML_SWARM_P=0.2`: turn each feature on with this probability (default 0.5).
 - `FUZZYCAML_SAVE=dir`: write rejected programs to `dir/rejected<pid>-<n>.ml` and ones whose compile timed out to `dir/slow<pid>-<n>.ml`.
 
 ## Long runs
