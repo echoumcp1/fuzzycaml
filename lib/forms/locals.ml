@@ -5,32 +5,66 @@ open Gen_ty
 open Literal
 open Env
 
+let boxed_types = { value_types with boxed = true }
+
+(* A block of type [bound_ty] built from [expr]'s values, for types whose
+   values are allocated. *)
+let stack_allocation ctx expr bound_ty env =
+  match bound_ty with
+  | Pair (a, b) -> Some (fun () -> [%string "(%{expr env a}, %{expr env b})"])
+  | List elem_ty ->
+    Some (fun () -> [%string "(%{expr env elem_ty} :: %{expr env bound_ty})"])
+  | Option elem_ty -> Some (fun () -> [%string "(Some %{expr env elem_ty})"])
+  | Named i ->
+    (match ctx.decls.(i) with
+     | Record fields ->
+       Some (fun () -> [%string "{ %{record_values ctx (expr env) fields} }"])
+     | Variant constrs ->
+       (match List.filter (fun (_, args) -> args <> []) constrs with
+        | [] -> None
+        | constrs ->
+          Some
+            (fun () ->
+              let constructor, args = pick ctx constrs in
+              construct constructor (List.map (expr env) args)))
+     | URecord _ -> None)
+  | _ -> None
+;;
+
+(* A call that passes a local in scope to a new function. Without [@nontail],
+   the type checker must reject the call when it is in tail position, since the
+   local's region ends before the callee runs. *)
+let local_call ?local ctx env ty gen =
+  let local, local_ty =
+    match local with
+    | Some local -> local
+    | None -> pick ctx env.locals
+  in
+  let fn = fresh ctx "f" in
+  let param = fresh ctx "p" in
+  let extra = fresh ctx "x" in
+  let body = gen.expr (bind (bind_local (closure env) param local_ty) extra Int) ty in
+  let mode = ox_syntax " @ local" "" in
+  let attr = pick ctx [ ""; "[@inline never]" ] in
+  (* Only a call through a primitive may lack [@nontail]: a correct type checker
+     rejects a direct call in tail position without it. *)
+  let primitive = flip ctx in
+  let call =
+    Calls.call ~primitive ctx ~values:(not (restricted ty)) fn [ local; gen.expr env Int ]
+  in
+  let call =
+    if (not primitive) || flip ~p:0.6 ctx then [%string "(%{call} [@nontail])"] else call
+  in
+  [%string
+    "(let%{attr} %{fn} (%{param} : %{local_ty#Ty}%{mode}) (%{extra} : int) : %{ty#Ty} = \
+     %{body} in %{call})"]
+;;
+
 (* The body's type is immediate, so no local escapes. *)
 let local_binding ctx env ty gen =
   let expr = gen.expr in
   let bound = fresh ctx "l" in
-  let boxed_types = { value_types with boxed = true } in
-  let allocation bound_ty env =
-    match bound_ty with
-    | Pair (a, b) -> Some (fun () -> [%string "(%{expr env a}, %{expr env b})"])
-    | List elem_ty ->
-      Some (fun () -> [%string "(%{expr env elem_ty} :: %{expr env bound_ty})"])
-    | Option elem_ty -> Some (fun () -> [%string "(Some %{expr env elem_ty})"])
-    | Named i ->
-      (match ctx.decls.(i) with
-       | Record fields ->
-         Some (fun () -> [%string "{ %{record_values ctx (expr env) fields} }"])
-       | Variant constrs ->
-         (match List.filter (fun (_, args) -> args <> []) constrs with
-          | [] -> None
-          | constrs ->
-            Some
-              (fun () ->
-                let constructor, args = pick ctx constrs in
-                construct constructor (List.map (expr env) args)))
-       | URecord _ -> None)
-    | _ -> None
-  in
+  let allocation = stack_allocation ctx expr in
   let make = fresh ctx "mk" in
   let param = fresh ctx "z" in
   let bound_ty, source =
@@ -55,14 +89,20 @@ let local_binding ctx env ty gen =
             | None -> expr env bound_ty ))
       ]
   in
+  let body_env = bind_local env bound bound_ty in
+  let body =
+    if !ox_mode && flip ~p:0.3 ctx
+    then local_call ~local:(bound, bound_ty) ctx body_env ty gen
+    else expr body_env ty
+  in
   let local = ox_syntax "local_ " "" in
-  [%string
-    "(let %{local}%{bound} : %{bound_ty#Ty} = %{source} in %{expr (bind_local env bound \
-     bound_ty) ty})"]
+  [%string "(let %{local}%{bound} : %{bound_ty#Ty} = %{source} in %{body})"]
 ;;
 
 let forms ctx env ty gen =
-  if !ox_mode && immediate ty && on "locals"
-  then [ (fun () -> local_binding ctx env ty gen) ]
+  if !ox_mode && on "locals"
+  then
+    (if immediate ty then [ (fun () -> local_binding ctx env ty gen) ] else [])
+    @ if env.locals <> [] then [ (fun () -> local_call ctx env ty gen) ] else []
   else []
 ;;
