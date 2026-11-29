@@ -151,12 +151,8 @@ let loop ctx env ty gen =
        ; (fun () ->
            let x = fresh ctx "x" in
            let x_ty = decode ctx value_types in
-           let bound =
-             match Locals.stack_allocation ctx value x_ty env with
-             | Some build when flip ctx -> build ()
-             | _ -> value env x_ty
-           in
-           [%string "(let %{x} : %{x_ty#Ty} = %{bound} in %{inner (bind env x x_ty)})"])
+           [%string
+             "(let %{x} : %{x_ty#Ty} = %{value env x_ty} in %{inner (bind env x x_ty)})"])
        ; (fun () ->
            let x_ty = decode ctx value_types in
            [%string "(ignore %{value env x_ty}; %{inner env})"])
