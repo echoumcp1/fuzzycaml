@@ -346,18 +346,8 @@ let array_forms ctx env ty gen elem_ty =
   @
   if restricted elem_ty
   then []
-  else (
-    let witness () =
-      pick
-        ctx
-        ("AwAny"
-         ::
-         (match elem_ty with
-          | Float -> [ "AwFloat" ]
-          | Int -> [ "AwInt" ]
-          | _ -> []))
-    in
-    [ (fun () -> [%string "(arr_of %{witness ()} %{length ()} %{expr env elem_ty})"])
+  else
+    [ (fun () -> Gadt.witness_match ctx env ty gen)
     ; (fun () -> [%string "(arr_poly %{length ()} %{expr env elem_ty})"])
     ; (fun () -> [%string "(arr_copy %{expr env ty})"])
     ; (fun () ->
@@ -365,7 +355,7 @@ let array_forms ctx env ty gen elem_ty =
         [%string
           "(let %{make} (type a) (x : a) (y : a) : a array = [| x; y; x |] in %{make} \
            %{expr env elem_ty} %{expr env elem_ty})"])
-    ])
+    ]
 ;;
 
 let list_forms ctx env ty gen elem_ty =

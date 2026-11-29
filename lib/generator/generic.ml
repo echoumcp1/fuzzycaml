@@ -361,14 +361,6 @@ let array_reads ctx env ty gen =
           "(let %{array} = %{expr env (Arr ty)} in array_get %{array} ((%{expr env Int} \
            land max_int) mod array_length %{array}))"])
     ]
-    @
-    match ty with
-    | Float | Int ->
-      [ (fun () ->
-          let witness = if ty = Float then "AwFloat" else "AwInt" in
-          [%string "(arr_get %{witness} %{expr env (Arr ty)} %{expr env Int})"])
-      ]
-    | _ -> []
 ;;
 
 let variant_upcasts env ty gen =

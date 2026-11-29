@@ -52,17 +52,6 @@ let rec geval : type a. a gx -> a = function
   | GFst q -> fst (geval q)
   | GSnd q -> snd (geval q)
   | GLit v -> v
-let gbump : type a. a gx -> a -> a = fun g v ->
-  match g with GInt _ -> v + 1 | GBool _ -> not v | GAdd _ -> v - 1 | GLe _ -> v | _ -> v
-type _ aw = AwFloat : float aw | AwInt : int aw | AwAny : 'a aw
-let arr_of : type a. a aw -> int -> a -> a array = fun w n x ->
-  match w with
-  | AwFloat -> Array.make n (x +. 0.)
-  | AwInt -> Array.make n (x + 0)
-  | AwAny -> Array.make n x
-let arr_get : type a. a aw -> a array -> int -> a = fun w a i ->
-  let i = (i land max_int) mod Array.length a in
-  match w with AwFloat -> a.(i) | AwInt -> a.(i) | AwAny -> a.(i)
 let[@inline never] arr_poly n x = Array.make n x
 let[@inline never] arr_copy a = Array.map (fun x -> x) a
 |}

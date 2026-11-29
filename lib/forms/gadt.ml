@@ -63,17 +63,71 @@ let rec gadt ctx env shape gen depth =
        | _ -> [])
 ;;
 
+(* A call to a function on a GADT witness, defined in a local module, whose
+   branches are generated at the types the witness constructors refine to. The
+   result is [a], [a array] or [a option] for the witness's type [a], so a
+   function returning arrays has branches that store elements differently. *)
+let witness_match ctx env ty gen =
+  let wrap, elem_ty =
+    match ty with
+    | Arr elem_ty -> (fun t -> Arr t), elem_ty
+    | Option elem_ty -> (fun t -> Option t), elem_ty
+    | _ -> Fun.id, ty
+  in
+  let generic x n =
+    match ty with
+    | Arr _ -> [%string "Array.make ((%{n} land 15) + 1) %{x}"]
+    | Option _ -> [%string "Some %{x}"]
+    | _ -> x
+  in
+  let others = List.init (int_in ctx 1 3) (fun _ -> decode ctx value_types) in
+  let index = int_in ctx 0 (List.length others) in
+  let witness_tys =
+    List.filteri (fun i _ -> i < index) others
+    @ (elem_ty :: List.filteri (fun i _ -> i >= index) others)
+  in
+  let polymorphic = flip ctx in
+  let x = fresh ctx "x" in
+  let n = fresh ctx "n" in
+  let constructor i = [%string "W%{i#Int}"] in
+  let constructors =
+    List.mapi (fun i t -> [%string "| %{constructor i} : %{t#Ty} w"]) witness_tys
+    @ if polymorphic then [ "| Wany : 'a w" ] else []
+  in
+  let branches =
+    List.mapi
+      (fun i t ->
+         let body = gen.expr (bind (bind (closure env) x t) n Int) (wrap t) in
+         [%string "| %{constructor i} -> %{body}"])
+      witness_tys
+    @ if polymorphic then [ [%string "| Wany -> %{generic x n}"] ] else []
+  in
+  let result =
+    match ty with
+    | Arr _ -> "a array"
+    | Option _ -> "a option"
+    | _ -> "a"
+  in
+  let witness = if polymorphic && flip ctx then "Wany" else constructor index in
+  let m = fresh ctx "W" in
+  let constructors = String.concat " " constructors in
+  let branches = String.concat " " branches in
+  [%string
+    "(let module %{m} = struct type _ w = %{constructors} let f : type a. a w -> int -> \
+     a -> %{result} = fun w %{n} %{x} -> match w with %{branches} end in %{m}.f \
+     %{m}.%{witness} %{gen.expr env Int} %{gen.expr env elem_ty})"]
+;;
+
 let forms ctx env ty gen =
-  let expr = gen.expr in
   boost
     (if first_order ty && on "gadt"
-     then
-       [ (fun () -> [%string "(geval %{snd (gadt ctx env (Is ty) gen 3)})"])
-       ; (fun () ->
-           match ty with
-           | Int | Bool ->
-             [%string "(gbump %{snd (gadt ctx env (Is ty) gen 2)} %{expr env ty})"]
-           | _ -> [%string "(geval %{snd (gadt ctx env (Is ty) gen 2)})"])
-       ]
+     then [ (fun () -> [%string "(geval %{snd (gadt ctx env (Is ty) gen 3)})"]) ]
      else [])
+  @
+  if on "gadt" && not (restricted ty)
+  then (
+    match ty with
+    | (Arr elem_ty | Option elem_ty) when restricted elem_ty -> []
+    | _ -> [ (fun () -> witness_match ctx env ty gen) ])
+  else []
 ;;
