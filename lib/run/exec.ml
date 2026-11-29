@@ -187,24 +187,92 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
            ])
          else [ exe dir ]
        in
-       let compiles =
-         List.map2
-           (fun b (dir, files) ->
-              if is_toplevel b
-              then spawn ~dir [ "/usr/bin/true" ]
-              else
-                spawn
-                  ~dir
-                  (b.argv
-                   @ [ "-w"; "-a"; "-nocwd"; "-I"; dir ]
-                   @ files
-                   @ [ "-o"; exe dir ]))
-           backends
-           prepared
-       in
        let compile_timeout = 120. in
+       (* A backend that differs from an earlier one only in its runtime links
+          that one's modules instead of compiling the same program again. *)
+       let without_runtime argv =
+         let rec go = function
+           | "-runtime-variant" :: "d" :: rest -> go rest
+           | arg :: rest -> arg :: go rest
+           | [] -> []
+         in
+         go argv
+       in
+       let backend = Array.of_list backends in
+       let prepared = Array.of_list prepared in
+       let source = Array.map (fun b -> source_for b source) backend in
+       let links_from i =
+         let b = backend.(i) in
+         let same j =
+           (not (is_toplevel backend.(j)))
+           && backend.(j).version = b.version
+           && without_runtime backend.(j).argv = without_runtime b.argv
+           && String.equal source.(j) source.(i)
+         in
+         if is_toplevel b then None else List.find_opt same (List.init i Fun.id)
+       in
+       let links_from = Array.init (Array.length backend) links_from in
+       let build i ~inputs ~include_dir =
+         let dir = fst prepared.(i) in
+         spawn
+           ~dir
+           (backend.(i).argv
+            @ [ "-w"; "-a"; "-nocwd"; "-I"; include_dir ]
+            @ inputs
+            @ [ "-o"; exe dir ])
+       in
+       let spawn_all indices start =
+         let spawned = List.map (fun i -> i, start i) indices in
+         let finished =
+           wait_all
+             ~max_mb:2048
+             ~timeout:compile_timeout
+             (List.map (fun (_, (pid, _)) -> pid) spawned)
+         in
+         List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
+       in
+       let all = List.init (Array.length backend) Fun.id in
        let compiled =
-         wait_all ~max_mb:2048 ~timeout:compile_timeout (List.map fst compiles)
+         spawn_all
+           (List.filter (fun i -> links_from.(i) = None) all)
+           (fun i ->
+              let dir, files = prepared.(i) in
+              if is_toplevel backend.(i)
+              then spawn ~dir [ "/usr/bin/true" ]
+              else build i ~inputs:files ~include_dir:dir)
+       in
+       let compiled_ok j = fst (snd (List.assoc j compiled)) = Exited 0 in
+       let linked =
+         spawn_all
+           (List.filter
+              (fun i -> Option.fold links_from.(i) ~none:false ~some:compiled_ok)
+              all)
+           (fun i ->
+              let j = Option.get links_from.(i) in
+              let dir, files = prepared.(j) in
+              let ext = if is_bytecode backend.(i) then ".cmo" else ".cmx" in
+              let objects =
+                List.map (fun file -> Filename.remove_extension file ^ ext) files
+              in
+              build i ~inputs:objects ~include_dir:dir)
+       in
+       (* A link counts the time of the compile it reuses, so its speed is compared
+          like a compile's. A backend whose compile failed reports that failure. *)
+       let compiles, compiled =
+         List.map
+           (fun i ->
+              match links_from.(i) with
+              | None -> List.assoc i compiled
+              | Some j ->
+                let source_output, (source_status, source_seconds) =
+                  List.assoc j compiled
+                in
+                (match List.assoc_opt i linked with
+                 | Some (output, (status, seconds)) ->
+                   output, (status, source_seconds +. seconds)
+                 | None -> source_output, (source_status, source_seconds)))
+           all
+         |> List.split
        in
        (* A compile that times out or runs out of memory is a compiler bug when
           the same compiler compiled another backend's program quickly, and a
@@ -287,7 +355,7 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
        let rec combine compiles compiled runs ran =
          match compiles, compiled, runs, ran with
          | [], [], [], _ -> []
-         | (_, cout) :: compiles, status :: compiled, None :: runs, ran ->
+         | cout :: compiles, status :: compiled, None :: runs, ran ->
            let out, err = cout () in
            Compile_error [%string "%{show_exit status}\n%{out}%{err}"]
            :: combine compiles compiled runs ran
