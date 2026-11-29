@@ -139,6 +139,7 @@ type speed =
   { bytecode : bool
   ; debug_runtime : bool
   ; verifies_heap : bool
+  ; variant : bool
   }
 
 type result =
@@ -284,8 +285,9 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
            (List.combine backends runs)
        in
        (* Bytecode, the debug runtime and heap verification are much slower, so a
-          timeout is compared only with backends of the same kind. The toplevel
-          also compiles as it runs, so it is compared with none. *)
+          timeout is compared only with backends of the same kind. The variant
+          adds collections that can run in a loop. The toplevel also compiles as
+          it runs, so it is compared with none. *)
        let kind b =
          if is_toplevel b
          then None
@@ -294,6 +296,7 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
              { bytecode = is_bytecode b
              ; debug_runtime = List.mem "d" b.argv
              ; verifies_heap = Text.contains b.heap "V=1"
+             ; variant = b.version = Variant
              }
        in
        let finished_quickly b =
