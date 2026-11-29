@@ -131,11 +131,19 @@ let loop ctx env ty gen =
       ]
   in
   (* Steps run a million times, so their values are the loop's variables and
-     opaque literals, not generated computations. Opaque, so that blocks built
-     from them are allocated at run time instead of statically. *)
+     opaque literals bound before the loop, which steps would otherwise
+     allocate on every iteration. Opaque, so that blocks built from them are
+     allocated at run time instead of statically. *)
+  let constants = ref [] in
   let value env bound_ty =
     match List.filter (fun (_, var_ty) -> var_ty = bound_ty) env.vars with
-    | [] -> [%string "(Sys.opaque_identity %{Literal.literal ctx bound_ty})"]
+    | [] ->
+      let c = fresh ctx "c" in
+      let literal = Literal.literal ctx bound_ty in
+      constants
+      := [%string "let %{c} : %{bound_ty#Ty} = Sys.opaque_identity %{literal} in "]
+         :: !constants;
+      c
     | vars -> fst (pick ctx vars)
   in
   let opaque_n = [%string "Sys.opaque_identity %{n}"] in
@@ -190,8 +198,9 @@ let loop ctx env ty gen =
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let loop_env = bind (bind { (closure env) with vars = [] } n Int) acc ty in
   let body = step (int_in ctx 0 3) loop_env in
+  let constants = String.concat "" (List.rev !constants) in
   [%string
-    "(let%{attr} rec %{fn} %{signature} = if %{n} <= 0 then %{acc} else \
+    "(%{constants}let%{attr} rec %{fn} %{signature} = if %{n} <= 0 then %{acc} else \
      %{body}%{other_def} in %{fn} 1_000_000 %{gen.expr env ty})"]
 ;;
 
