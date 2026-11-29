@@ -42,6 +42,49 @@ let rec printer = function
   | _ -> {|(fun _ -> "<unprintable>")|}
 ;;
 
+(* An int8#, int16# or int32# field takes a whole word, sign extended when the
+   record is built at run time and zero extended in static data. Assignment
+   writes only the low bytes, so only immutable fields are checked. Bytecode
+   and the erased version box these fields. *)
+let canonical_check fields =
+  let multiword = function
+    | UTuple _ -> true
+    | Named j -> !Config.unboxed_record_decls.(j)
+    | _ -> false
+  in
+  let flat = function
+    | Unboxed _ -> true
+    | _ -> false
+  in
+  let check word { name; ty; is_mutable } =
+    let field = "v." ^ name in
+    match ty with
+    | (Unboxed UInt8 | Unboxed UInt16 | Unboxed UInt32) when not is_mutable ->
+      let mask = Printf.sprintf "0x%Xn" ((1 lsl width ty) - 1) in
+      let as_int64 = convert ty Int64 field in
+      Some
+        [%string
+          "(let w = Obj.raw_field o %{word#Int} and n = Int64.to_nativeint %{as_int64} \
+           in w = n || w = Nativeint.logand n %{mask})"]
+    | _ -> None
+  in
+  if !Config.erase || List.exists (fun field -> multiword field.ty) fields
+  then None
+  else (
+    (* A mixed record stores its value fields first. *)
+    let flats, values = List.partition (fun field -> flat field.ty) fields in
+    let first_flat = List.length values in
+    match
+      List.mapi (fun k f -> check (first_flat + k) f) flats |> List.filter_map Fun.id
+    with
+    | [] -> None
+    | checks ->
+      Some
+        [%string
+          "(Sys.backend_type <> Sys.Native || let o = Obj.repr v in %{String.concat \" \
+           && \" checks})"])
+;;
+
 let declaration ?parent i decl =
   match decl with
   | Record fields ->
@@ -62,8 +105,13 @@ let declaration ?parent i decl =
     in
     let decls = String.concat "; " (List.map field_decl fields) in
     let shows = String.concat {| ^ "; " ^ |} (List.map show fields) in
+    let canonical =
+      match canonical_check fields with
+      | Some check -> [%string {| ^ (if %{check} then "" else " <noncanonical>")|}]
+      | None -> ""
+    in
     [%string "type t%{i#Int} = { %{decls} }%{flatten}\n"]
-    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"|}]
+    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"%{canonical}|}]
     ^ "\n"
   | URecord fields ->
     let field_decl (field, field_ty) = [%string "%{field} : %{field_ty#Ty}"] in
