@@ -280,9 +280,12 @@ let max_young_words = 256
 let big_record fields = List.length fields > max_young_words
 
 (* A field of a big record can read a field of another one, so drawing an
-   expression for each field grows the program exponentially. *)
+   expression for each field grows the program exponentially. A few fields are
+   drawn anyway, so that the record is built at run time rather than in static
+   data. *)
 let record_values ctx value fields =
-  field_values (if big_record fields then literal ctx else value) (field_types fields)
+  let big_field ty = if flip ~p:0.01 ctx then value ty else literal ctx ty in
+  field_values (if big_record fields then big_field else value) (field_types fields)
 ;;
 
 (* [raise Exit] at any type. raise only has value types, so unboxed results are
