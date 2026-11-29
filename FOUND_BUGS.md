@@ -4,13 +4,13 @@ Compiler bugs found by fuzzycaml that had not been reported before.
 
 ## OCaml
 
-- [ocaml/ocaml#15196](https://github.com/ocaml/ocaml/issues/15196): native code leaves a dangling minor-heap pointer in a shallow fiber's effect handler after a nested `perform`, and the GC later crashes.
+- [ocaml/ocaml#15196](https://github.com/ocaml/ocaml/issues/15196) (fixed): native code leaves a dangling minor-heap pointer in a shallow fiber's effect handler after a nested `perform`, and the GC later crashes.
 - [ocaml/ocaml#15202](https://github.com/ocaml/ocaml/issues/15202) (fixed): flambda `-Oclassic` reads a constant field of a block as the block itself, so a `char` read from it is garbage.
 
 ## OxCaml
 
 - [oxcaml/oxcaml#7737](https://github.com/oxcaml/oxcaml/issues/7737): `-flambda2-reaper` calls a Cmm handler declared with 0 arguments with 1, which `-dcmm-invariants` rejects.
-- [oxcaml/oxcaml#7746](https://github.com/oxcaml/oxcaml/issues/7746): on arm64, a `float32#` constant such as 2^62 is emitted as an `fmov` immediate it cannot encode, and the assembler rejects it.
+- [oxcaml/oxcaml#7746](https://github.com/oxcaml/oxcaml/issues/7746) (fixed): on arm64, a `float32#` constant such as 2^62 is emitted as an `fmov` immediate it cannot encode, and the assembler rejects it.
 - [oxcaml/oxcaml#7763](https://github.com/oxcaml/oxcaml/issues/7763): `-flambda2-match-in-match` crashes with `Variable unboxed_field_0 not expected to be free in whole-compilation-unit term`, depending on the file name.
 - [oxcaml/oxcaml#7789](https://github.com/oxcaml/oxcaml/issues/7789) (fixed): `ocamlopt` crashes with `Invalid_argument("fold_left_map2")` on a local function applied to the contents of a `ref`.
 - [oxcaml/oxcaml#7891](https://github.com/oxcaml/oxcaml/issues/7891): with `-Oclassic -dcfg-invariants`, a `[@zero_alloc]` function returning an unboxed tuple fails the CFG invariants (`return with 1 argument(s), expected 2`).
@@ -24,7 +24,13 @@ Compiler bugs found by fuzzycaml that had not been reported before.
 - [oxcaml/oxcaml#8024](https://github.com/oxcaml/oxcaml/issues/8024): with `-use-ssa -cfg-block-layout`, the SSA validator aborts with `CFG comparison MISMATCH` on a block's `cold` flag in a `[@zero_alloc]` function.
 - [oxcaml/oxcaml#8056](https://github.com/oxcaml/oxcaml/issues/8056): on arm64, branch relaxation turns a three-way branch on a constructor tag into tests for 0, 1 and 2, so a match on a tag above 2 takes the first case.
 - [oxcaml/oxcaml#8123](https://github.com/oxcaml/oxcaml/issues/8123): `ocamlopt` crashes on a mixed record of more than 256 words with an `int8#` or `int16#` field.
-- [oxcaml/oxcaml#8179](https://github.com/oxcaml/oxcaml/issues/8179): `ocamlopt` crashes with `Bad equations at entry point` on a block of more than 256 words allocated inside `try`.
 - [oxcaml/oxcaml#8230](https://github.com/oxcaml/oxcaml/issues/8230): with `-use-ssa` and the reaper, the SSA validator aborts with `Terminator dbg mismatch` on a match inside an exception handler.
 - [oxcaml/oxcaml#8231](https://github.com/oxcaml/oxcaml/issues/8231): a `[@tailcall]` call under a type constraint with an arrow type is not a tail call, and overflows the stack.
+- [oxcaml/oxcaml#8326](https://github.com/oxcaml/oxcaml/issues/8326): after an uncaught `Sys.Break` raised asynchronously, the runtime restores a stale local allocation pointer, and a minor collection at exit crashes with a bus error.
+- [oxcaml/oxcaml#8375](https://github.com/oxcaml/oxcaml/issues/8375) (fixed): with `-O2 -dflambda-heavy-invariants`, `ocamlopt` crashes with `Canonical element ... is not earlier than all of its aliases` on a match on an option computed in another module.
+- [oxcaml/oxcaml#8376](https://github.com/oxcaml/oxcaml/issues/8376): with `-g -flambda2-expert-phantom-lets`, `ocamlopt` crashes with `The following symbol is used but not defined` on a call to a function of a local module.
+- [oxcaml/oxcaml#8377](https://github.com/oxcaml/oxcaml/issues/8377): with `-O2 -flambda2-match-in-match`, `ocamlopt` crashes with `The following symbol is used but not defined` on a match on polymorphic variants with a `#t` pattern.
+- [oxcaml/oxcaml#8411](https://github.com/oxcaml/oxcaml/issues/8411): allocating a block of more than 256 words inside `try` fails register allocation validation with `successor id has changed`, and without validation the handler reads garbage.
+- [oxcaml/oxcaml#8412](https://github.com/oxcaml/oxcaml/issues/8412): with `-g -gdwarf-may-alter-codegen-experimental -gno-upstream-dwarf`, the minor GC segfaults on a stack slot that a `for` loop counter has reused.
+- [oxcaml/oxcaml#8413](https://github.com/oxcaml/oxcaml/issues/8413): with `-g -gdwarf-may-alter-codegen-experimental -gno-upstream-dwarf`, the minor GC aborts on a stale pointer left on the stack by a C call that collects.
 - [oxcaml/oxcaml#1655](https://github.com/oxcaml/oxcaml/issues/1655#issuecomment-6773715941) (regression): with `-flambda2-result-types-all-functions`, `ocamlopt -O3` crashes with `Variable my_depth not expected to be free in whole-compilation-unit term` on a recursive function that returns a closure.
