@@ -44,50 +44,78 @@ let savable ctx =
     (mutable_records ctx)
 ;;
 
-(* The record is new and only this form touches it, and the read, the call and
-   the uses are sequenced, so the output is still determined. *)
+(* A writer sets some mutable fields of a new record and may raise between the
+   writes, after their old values are saved. The body and the handler read the
+   fields and the saved values. The record is new and only this form touches it,
+   and the reads, the call and the uses are sequenced, so the output is still
+   determined. *)
+type save =
+  { declare : string
+  ; assign : string
+  ; add : env -> env
+  }
+
 let saved_read ctx env ty gen =
   let expr = gen.expr in
   let decl, fields = pick ctx (savable ctx) in
-  let field = pick ctx fields in
+  let fields =
+    match List.filter (fun _ -> flip ctx) fields with
+    | [] -> [ pick ctx fields ]
+    | chosen -> chosen
+  in
   let record = fresh ctx "q" in
-  let saved = fresh ctx "sv" in
   let writer = fresh ctx "w" in
   let param = fresh ctx "p" in
   let inner = pure env in
-  let read = [%string "%{record}.%{field.name}"] in
-  let init = expr inner field.ty in
-  let ref_version = [%string "let %{saved} = ref (%{init} : %{field.ty#Ty}) in"] in
-  let ref_assign = [%string "%{saved} := %{read}"] in
-  let ref_use = "!" ^ saved in
-  let declare, assign, after =
+  let save (field : record_field) =
+    let saved = fresh ctx "sv" in
+    let read = [%string "%{record}.%{field.name}"] in
+    let init = expr inner field.ty in
+    let ref_version = [%string "let %{saved} = ref (%{init} : %{field.ty#Ty}) in"] in
+    let ref_assign = [%string "%{saved} := %{read}"] in
+    let ref_use = "!" ^ saved in
     if !ox_mode && flip ctx
     then (
       (* Erased, the [let mutable] is a ref. No closure may capture it. *)
       let use = ox_syntax saved ref_use in
-      ( ox_syntax
-          [%string "let mutable %{saved} : %{field.ty#Ty} = %{init} in"]
-          ref_version
-      , ox_syntax [%string "%{saved} <- %{read}"] ref_assign
-      , { env with mutables = (use, field.ty) :: env.mutables } ))
-    else ref_version, ref_assign, bind env ref_use field.ty
+      { declare =
+          ox_syntax
+            [%string "let mutable %{saved} : %{field.ty#Ty} = %{init} in"]
+            ref_version
+      ; assign = ox_syntax [%string "%{saved} <- %{read}"] ref_assign
+      ; add =
+          (fun env ->
+            bind { env with mutables = (use, field.ty) :: env.mutables } read field.ty)
+      })
+    else
+      { declare = ref_version
+      ; assign = ref_assign
+      ; add = (fun env -> bind (bind env ref_use field.ty) read field.ty)
+      }
   in
-  let after = bind after read field.ty in
+  let saves = List.map save fields in
+  let declare = String.concat " " (List.map (fun save -> save.declare) saves) in
+  let assign = String.concat "; " (List.map (fun save -> save.assign) saves) in
+  let after = List.fold_left (fun env save -> save.add env) env saves in
   let attr =
     pick ctx [ ""; "[@inline never]"; "[@inline never] [@local never]"; "[@local never]" ]
   in
-  let new_value =
-    expr (bind inner [%string "%{param}.%{field.name}"] field.ty) field.ty
+  let maybe_raise () = [%string "if %{expr inner Bool} then raise Exit"] in
+  let write (field : record_field) =
+    let new_value =
+      expr (bind inner [%string "%{param}.%{field.name}"] field.ty) field.ty
+    in
+    let write = [%string "%{param}.%{field.name} <- %{new_value}"] in
+    if flip ~p:0.3 ctx then [%string "%{write}; %{maybe_raise ()}"] else write
   in
-  let raises =
-    if flip ctx then "raise Exit" else [%string "if %{expr inner Bool} then raise Exit"]
-  in
+  let last = if flip ctx then "raise Exit" else maybe_raise () in
+  let writes = String.concat "; " (List.map write fields @ [ last ]) in
   let body = expr { after with in_try = true } ty in
   let handler = expr after ty in
   [%string
     "(let %{record} = %{fresh_record ctx inner gen decl} in %{declare} let%{attr} \
-     %{writer} (%{param} : t%{decl#Int}) = %{param}.%{field.name} <- %{new_value}; \
-     %{raises} in try %{assign}; %{writer} %{record}; %{body} with Exit -> %{handler})"]
+     %{writer} (%{param} : t%{decl#Int}) = %{writes} in try %{assign}; %{writer} \
+     %{record}; %{body} with Exit -> %{handler})"]
 ;;
 
 let forms ctx env ty gen =
