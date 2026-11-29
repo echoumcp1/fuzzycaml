@@ -52,7 +52,11 @@ let application ctx env ty gen =
       | _ -> None)
   in
   let arg_ty, arg = gen.of_shape ~candidates:arg_tys env (Any all_types) in
-  [%string "(%{gen.expr env (Arrow (arg_ty, ty))} %{arg})"]
+  Calls.call
+    ctx
+    ~values:(not (restricted arg_ty || restricted ty))
+    (gen.expr env (Arrow (arg_ty, ty)))
+    [ arg ]
 ;;
 
 let applied_lambda ctx env ty gen =
@@ -124,10 +128,18 @@ let accumulating_recursion ctx env ty gen =
   let acc = fresh ctx "acc" in
   let env = closure env in
   let body_env = bind (bind env count Int) acc ty in
+  let values = not (restricted ty) in
+  let step = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"]; expr body_env ty ] in
+  let call =
+    Calls.call
+      ctx
+      ~values
+      (call_with_attribute ctx fn)
+      [ [%string "(%{expr env Int} land 15)"]; expr env ty ]
+  in
   [%string
     "(let%{recursion_attribute ctx} rec %{fn} (%{count} : int) (%{acc} : %{ty#Ty}) : \
-     %{ty#Ty} = if %{count} <= 0 then %{acc} else %{fn} (%{count} - 1) %{expr body_env \
-     ty} in %{call_with_attribute ctx fn} (%{expr env Int} land 15) %{expr env ty})"]
+     %{ty#Ty} = if %{count} <= 0 then %{acc} else %{step} in %{call})"]
 ;;
 
 let non_tail_recursion ctx env ty gen =
@@ -137,13 +149,20 @@ let non_tail_recursion ctx env ty gen =
   let result = fresh ctx "r" in
   let env = closure env in
   let count_expr = expr env Int in
-  let call = call_with_attribute ctx fn in
+  let values = not (restricted ty) in
+  let call =
+    Calls.call
+      ctx
+      ~values
+      (call_with_attribute ctx fn)
+      [ [%string "(%{count_expr} land 15)"] ]
+  in
+  let inner = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"] ] in
   let step = expr (bind (bind env count Int) result ty) ty in
   let base = expr (bind env count Int) ty in
   [%string
     "(let%{recursion_attribute ctx} rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} \
-     <= 0 then %{base} else (let %{result} : %{ty#Ty} = %{fn} (%{count} - 1) in %{step}) \
-     in %{call} (%{count_expr} land 15))"]
+     <= 0 then %{base} else (let %{result} : %{ty#Ty} = %{inner} in %{step}) in %{call})"]
 ;;
 
 let exit_handler env ty gen =
