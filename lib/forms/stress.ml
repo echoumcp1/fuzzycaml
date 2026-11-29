@@ -332,7 +332,15 @@ let forms ctx env ty gen =
   @ (if value && on "tailcalls" && not env.in_fun
      then [ (fun () -> tail_loop ctx env ty gen) ]
      else [])
-  @ boost (if value && on "gc" then [ (fun () -> gc ctx env ty gen) ] else [])
+  @ boost
+      (if value && on "gc"
+       then
+         [ (fun () -> gc ctx env ty gen)
+         ; (* Lets a shrunk program keep a collection inside a call without
+              the construct that first caused it. *)
+           (fun () -> [%string "(collect %{gen.expr env ty})"])
+         ]
+       else [])
   @ (if on "gc" then barrier ctx env ty gen else [])
   @ (let decls = mixed_records ctx in
      (if on "gc" && decls <> []

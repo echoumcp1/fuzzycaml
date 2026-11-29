@@ -30,6 +30,7 @@ let ssub s i n = let l = String.length s in let i = (i land max_int) mod (l + 1)
 let ticks = ref 0
 let obs = ref 0
 let observe s = obs := !obs + Hashtbl.hash s
+let[@inline never] collect x = Gc.minor (); x
 let rec take n l = if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r
 type _ gx =
   | GInt : int -> int gx
