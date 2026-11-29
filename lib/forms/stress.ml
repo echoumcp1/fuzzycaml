@@ -116,7 +116,7 @@ let many_args ctx env ty gen =
 (* A million calls in tail position, which overflow the stack programs run with
    unless each is a tail call. The loop only passes values through, so that it
    stays fast. *)
-let tail_loop ctx env ty gen =
+let loop ctx env ty gen =
   let fn = fresh ctx "go" in
   let other = fresh ctx "go" in
   let n = fresh ctx "n" in
@@ -130,37 +130,60 @@ let tail_loop ctx env ty gen =
       ; [%string "(Sys.opaque_identity %{callee}) (%{n} - 1) %{acc}"]
       ]
   in
+  (* Steps run a million times, so their values are the loop's variables and
+     opaque literals, not generated computations. Opaque, so that blocks built
+     from them are allocated at run time instead of statically. *)
+  let value env bound_ty =
+    match List.filter (fun (_, var_ty) -> var_ty = bound_ty) env.vars with
+    | [] -> [%string "(Sys.opaque_identity %{Literal.literal ctx bound_ty})"]
+    | vars -> fst (pick ctx vars)
+  in
   let opaque_n = [%string "Sys.opaque_identity %{n}"] in
-  let rec step depth =
-    let inner () = if depth = 0 then call () else step (depth - 1) in
+  let rec step depth env =
+    let inner env = if depth = 0 then call () else step (depth - 1) env in
     choose
       ctx
-      ([ (fun () -> [%string "(if %{n} land 1 = 0 then %{inner ()} else %{inner ()})"])
+      ([ (fun () -> [%string "(if %{n} land 1 = 0 then %{inner env} else %{inner env})"])
        ; (fun () ->
            [%string
-             "(match %{n} land 3 with 0 -> %{inner ()} | 1 -> %{inner ()} | _ -> %{inner \
-              ()})"])
+             "(match %{n} land 3 with 0 -> %{inner env} | 1 -> %{inner env} | _ -> \
+              %{inner env})"])
        ; (fun () ->
            let x = fresh ctx "x" in
-           [%string
-             "(let %{x} = %{n} + 1 in if Sys.opaque_identity %{x} = 0 then %{acc} else \
-              %{inner ()})"])
-       ; (fun () -> [%string "(ignore (%{opaque_n}); %{inner ()})"])
-       ; (fun () -> [%string "((try ignore (%{opaque_n}) with Exit -> ()); %{inner ()})"])
+           let x_ty = decode ctx value_types in
+           let bound =
+             match Locals.stack_allocation ctx value x_ty env with
+             | Some build when flip ctx -> build ()
+             | _ -> value env x_ty
+           in
+           [%string "(let %{x} : %{x_ty#Ty} = %{bound} in %{inner (bind env x x_ty)})"])
+       ; (fun () ->
+           let x_ty = decode ctx value_types in
+           [%string "(ignore %{value env x_ty}; %{inner env})"])
+       ; (fun () ->
+           [%string "((try ignore (%{opaque_n}) with Exit -> ()); %{inner env})"])
        ; (fun () ->
            [%string
-             "(match %{opaque_n} with _ -> %{inner ()} | exception Exit -> %{acc})"])
-       ; (fun () -> [%string "(%{inner ()} : %{ty#Ty})"])
+             "(match %{opaque_n} with _ -> %{inner env} | exception Exit -> %{acc})"])
+       ; (fun () -> [%string "(%{inner env} : %{ty#Ty})"])
        ]
        @
        if !ox_mode && on "locals"
        then
          [ (fun () ->
-             let r = fresh ctx "r" in
+             let x = fresh ctx "x" in
+             let x_ty = decode ctx Locals.boxed_types in
+             let bound =
+               match Locals.stack_allocation ctx value x_ty env with
+               | Some build ->
+                 let stack = ox_syntax "stack_ " "" in
+                 [%string "Sys.opaque_identity (%{stack}%{build ()})"]
+               | None -> value env x_ty
+             in
              let local = ox_syntax "local_ " "" in
              [%string
-               "(let %{local}%{r} = ref %{n} in ignore (Sys.opaque_identity !%{r}); \
-                %{inner ()})"])
+               "(let %{local}%{x} : %{x_ty#Ty} = %{bound} in %{inner (bind_local env x \
+                x_ty)})"])
          ]
        else [])
   in
@@ -169,10 +192,21 @@ let tail_loop ctx env ty gen =
     if mutual then [%string " and %{other} %{signature} = %{fn} %{n} %{acc}"] else ""
   in
   let attr = pick ctx [ ""; "[@inline never]" ] in
-  let body = step (int_in ctx 0 2) in
+  let loop_env = bind (bind { (closure env) with vars = [] } n Int) acc ty in
+  let body = step (int_in ctx 0 3) loop_env in
   [%string
     "(let%{attr} rec %{fn} %{signature} = if %{n} <= 0 then %{acc} else \
      %{body}%{other_def} in %{fn} 1_000_000 %{gen.expr env ty})"]
+;;
+
+(* Sometimes the loop passes a function through, and its result is applied. *)
+let tail_loop ctx env ty gen =
+  if flip ctx
+  then loop ctx env ty gen
+  else (
+    let arg_ty, arg = gen.of_shape env (Any all_types) in
+    let fn_ty = Arrow (arg_ty, ty) in
+    Calls.call ctx ~values:(not (restricted arg_ty)) (loop ctx env fn_ty gen) [ arg ])
 ;;
 
 (* Fresh allocations live across a collection and are used afterward, so the GC
