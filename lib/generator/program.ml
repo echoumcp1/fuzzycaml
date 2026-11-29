@@ -170,7 +170,9 @@ let declare_types ctx items ~ox =
 ;;
 
 (* Callbacks the runtime runs at allocations and major cycles, including in the
-   middle of an effect operation. They grow the current stack, and inside
+   middle of an effect operation. They grow the current stack, for the first
+   hundred calls and then at every power of two, so that programs that allocate
+   a lot are not slowed down by their callbacks. Inside
    [attempt] the first one raises [Sys.Break], after which [attempt] runs [f]
    again. [f] is pure, so where the exception hit does not change the result. *)
 let interrupt_callbacks ctx items =
@@ -196,8 +198,10 @@ let interrupt_callbacks ctx items =
     [%string
       "let rec interrupt n = if n = 0 then 0 else 1 + interrupt (n - 1)\n\
        let armed = ref false\n\
-       let interrupt () = ignore (Sys.opaque_identity (interrupt %{depth#Int})); if \
-       !armed then (armed := false; raise Sys.Break)\n\
+       let interrupts = ref 0\n\
+       let interrupt () = incr interrupts; if !interrupts < 100 || !interrupts land \
+       (!interrupts - 1) = 0 then ignore (Sys.opaque_identity (interrupt %{depth#Int})); \
+       if !armed then (armed := false; raise Sys.Break)\n\
        %{attempt}"];
   if flip ctx then add_item items "let () = ignore (Gc.create_alarm interrupt)\n"
 ;;
