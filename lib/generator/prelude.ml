@@ -193,3 +193,19 @@ let prune source =
   mark rest;
   Markers.cut kind ~keep:(Hashtbl.mem used) source |> Markers.strip kind
 ;;
+
+(* The erased prelude's modules that upstream OCaml's standard library lacks.
+   The modules built on them have names that start the same. *)
+let ox_modules = [ "F32"; "I8"; "I16" ]
+
+let for_upstream source =
+  String.split_on_char '\n' source
+  |> List.filter (fun line ->
+    not
+      (List.exists (fun m -> String.starts_with ~prefix:("module " ^ m) line) ox_modules))
+  |> String.concat "\n"
+;;
+
+(* Whether the program uses those modules beyond their definitions, so that
+   upstream OCaml cannot compile it. *)
+let needs_ox_modules source = List.exists (Text.contains (for_upstream source)) ox_modules

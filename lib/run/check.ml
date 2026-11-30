@@ -110,14 +110,6 @@ type versions =
 (* In props mode, backends other than the toggles one are upstream compilers,
    which check only the erased version, without the modules they lack. *)
 let upstream b = !Config.props && not (toggles b)
-let ox_modules = [ "F32"; "I8"; "I16" ]
-
-let for_upstream source =
-  String.split_on_char '\n' source
-  |> List.filter (fun l ->
-    not (List.exists (fun m -> String.starts_with ~prefix:("module " ^ m) l) ox_modules))
-  |> String.concat "\n"
-;;
 
 (* The debug runtime asserts its invariants as it runs. With this heap it
    collects every 257 words, keeps the major GC as eager as it can be, and
@@ -161,9 +153,7 @@ let generate ~ox ~effect_syntax backends tc =
           }
       in
       let upstreams =
-        if List.exists (Text.contains (for_upstream versions.erased)) ox_modules
-        then []
-        else upstreams
+        if Prelude.needs_ox_modules versions.erased then [] else upstreams
       in
       backends
       @ debug_copies
@@ -209,7 +199,7 @@ let check_source ~ox tc backends source versions =
   let backends = List.map checkable backends in
   let source_for b source =
     let source = Prelude.prune (version_source versions b source) in
-    let source = if upstream b then for_upstream source else source in
+    let source = if upstream b then Prelude.for_upstream source else source in
     if
       on_trunk b.name
       && String.ends_with ~suffix:"linscan" b.name
