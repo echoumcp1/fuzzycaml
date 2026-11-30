@@ -80,7 +80,7 @@ let reaper_toggles =
 ;;
 
 (* The flags that together push flambda2 hardest. Some programs get all of them
-   at -O4, each drawn so that shrinking can turn it off. *)
+   at -O4, each drawn, -O4 too, so that shrinking can turn it off. *)
 let aggressive_toggles =
   [ "-flambda2-result-types-all-functions"
   ; "-flambda2-expert-can-inline-recursive-functions"
@@ -112,7 +112,7 @@ let with_toggles tc backends =
   let level = List.nth levels (Draw.int tc 0 (List.length levels - 1)) in
   let picked = List.filter (fun _ -> Draw.bool ~p:0.08 tc) ox_toggles in
   let aggressive = Draw.bool ~p:0.2 tc in
-  let level = if aggressive then "-O4" else level in
+  let level = if aggressive && Draw.bool ~p:0.9 tc then "-O4" else level in
   let picked =
     if aggressive
     then
