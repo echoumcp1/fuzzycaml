@@ -25,13 +25,15 @@ let () =
   in
   if sample
   then (
-    Config.available := probe (discover ~ox);
+    let backends = discover ~ox in
+    Config.available := probe backends;
+    let effect_syntax = effect_syntax ~ox backends in
     run_hegel_test ~settings (fun tc ->
-      print_endline (Prelude.prune (Program.program ~ox ~effect_syntax:(not ox) tc));
+      print_endline (Prelude.prune (Program.program ~ox ~effect_syntax tc));
       if !Config.props
       then (
         print_endline "(* ==== erased *)";
-        print_endline (Prelude.prune (Program.erased ~ox ~effect_syntax:(not ox) tc)));
+        print_endline (Prelude.prune (Program.erased ~ox ~effect_syntax tc)));
       print_endline "(* ---- *)"))
   else (
     let backends =
