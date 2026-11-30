@@ -512,7 +512,7 @@ let specific ctx env ty gen =
   | Unboxed UFloat -> unboxed_float_forms ctx env ty gen
   | Num _ | Unboxed _ -> Numbers.num_ops ctx env ty gen
   | UTuple ts -> [ (fun () -> utuple (List.map (expr env) ts)) ]
-  | Or_null t -> [ (fun () -> null ()); (fun () -> this (expr env t)) ]
+  | Or_null t -> [ (fun () -> null_constructor ()); (fun () -> this (expr env t)) ]
   | Arr t -> array_forms ctx env ty gen t
   | List t -> list_forms ctx env ty gen t
   | Option t -> option_forms ctx env gen t

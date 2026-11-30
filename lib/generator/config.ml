@@ -24,6 +24,12 @@ let without_checks f =
 let erase = ref false
 let ox_syntax ox ocaml = if !erase then ocaml else ox
 
+(* OxCaml spellings, which the erased version writes as plain OCaml. *)
+let unboxed_hash () = ox_syntax "#" ""
+let null_constructor () = ox_syntax "Null" "None"
+let this_constructor () = ox_syntax "This" "Some"
+let utuple xs = unboxed_hash () ^ "(" ^ String.concat ", " xs ^ ")"
+
 (* Pairs (i, j) where polymorphic variant type [i] extends type [j]. *)
 let extended_variants : (int * int) list ref = ref []
 

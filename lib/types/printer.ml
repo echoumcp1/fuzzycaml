@@ -27,7 +27,7 @@ let rec printer = function
         {| ^ ", " ^ |}
         (List.map2 (fun x t -> [%string "%{printer t} %{x}"]) xs ts)
     in
-    let pattern = Config.ox_syntax "#" "" ^ "(" ^ String.concat ", " xs ^ ")" in
+    let pattern = Config.utuple xs in
     [%string {|(fun %{pattern} -> "#(" ^ %{shown} ^ ")")|}]
   | Named i -> [%string "show_t%{i#Int}"]
   | t when is_num t ->
@@ -35,8 +35,8 @@ let rec printer = function
     then [%string {|(fun (x : %{t#Ty}) -> show_float %{convert t Float "x"})|}]
     else [%string {|(fun (x : %{t#Ty}) -> Int64.to_string %{convert t Int64 "x"})|}]
   | Or_null t ->
-    let null = Config.ox_syntax "Null" "None" in
-    let this = Config.ox_syntax "This" "Some" in
+    let null = Config.null_constructor () in
+    let this = Config.this_constructor () in
     [%string
       {|(function %{null} -> "Null" | %{this} v -> "This (" ^ %{printer t} v ^ ")")|}]
   | _ -> {|(fun _ -> "<unprintable>")|}
@@ -116,7 +116,7 @@ let declaration ?parent i decl =
   | URecord fields ->
     let field_decl (field, field_ty) = [%string "%{field} : %{field_ty#Ty}"] in
     let decls = String.concat "; " (List.map field_decl fields) in
-    let hash = Config.ox_syntax "#" "" in
+    let hash = Config.unboxed_hash () in
     let show (field, field_ty) =
       [%string {|"%{field} = " ^ %{printer field_ty} v.%{hash}%{field}|}]
     in

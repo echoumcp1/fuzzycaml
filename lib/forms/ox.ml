@@ -27,7 +27,7 @@ let unboxed_and_mutable ctx env ty gen =
          in
          let components = List.map (fun t -> fresh ctx "u", t) component_tys in
          let names = String.concat ", " (List.map fst components) in
-         let hash = ox_syntax "#" "" in
+         let hash = unboxed_hash () in
          [%string
            "(let %{hash}(%{names}) = %{tuple} in %{expr (bind_all env components) ty})"])
      ]
@@ -50,10 +50,9 @@ let unboxed_and_mutable ctx env ty gen =
            in
            let var = fresh ctx "x" in
            let this_branch = expr (bind env var value_ty) ty in
-           let this_constructor = ox_syntax "This" "Some" in
            [%string
-             "(match %{nullable} with %{Literal.null ()} -> %{expr env ty} | \
-              %{this_constructor} %{var} -> %{this_branch})"])
+             "(match %{nullable} with %{null_constructor ()} -> %{expr env ty} | \
+              %{this_constructor ()} %{var} -> %{this_branch})"])
        ]
      else [])
   @

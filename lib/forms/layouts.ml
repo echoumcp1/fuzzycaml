@@ -221,7 +221,7 @@ let literal_match ctx env ty gen =
     | UNativeint -> "n"
     | _ -> ox_syntax "m" ""
   in
-  let literal n = ox_syntax "#" "" ^ string_of_int n ^ suffix in
+  let literal n = unboxed_hash () ^ string_of_int n ^ suffix in
   let scrutinee = gen.expr env (Unboxed number) in
   let zero = gen.expr env ty in
   let one = gen.expr env ty in

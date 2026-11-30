@@ -197,10 +197,8 @@ let string_literal ctx =
        else Char.chr (int_in ctx (Char.code 'a') (Char.code 'e'))))
 ;;
 
-let utuple xs = ox_syntax "#" "" ^ "(" ^ String.concat ", " xs ^ ")"
-let this x = "(" ^ ox_syntax "This " "Some " ^ x ^ ")"
-let null () = ox_syntax "Null" "None"
-let urecord fields = ox_syntax "#" "" ^ "{ " ^ fields ^ " }"
+let this x = "(" ^ this_constructor () ^ " " ^ x ^ ")"
+let urecord fields = unboxed_hash () ^ "{ " ^ fields ^ " }"
 
 let nonzero64 ctx =
   choose
@@ -268,7 +266,8 @@ let rec literal ctx ty =
       ]
   | Num _ | Unboxed _ -> num_literal ctx ty
   | UTuple ts -> utuple (List.map (literal ctx) ts)
-  | Or_null elem_ty -> if flip ctx then this (literal ctx elem_ty) else null ()
+  | Or_null elem_ty ->
+    if flip ctx then this (literal ctx elem_ty) else null_constructor ()
   | Arr elem_ty ->
     let elems =
       String.concat "; " (List.init (int_in ctx 1 3) (fun _ -> literal ctx elem_ty))

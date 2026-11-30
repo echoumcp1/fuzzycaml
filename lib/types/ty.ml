@@ -186,7 +186,7 @@ let rec show_ty = function
   | Num Nat -> "nativeint"
   | Unboxed UFloat -> ox_syntax "float#" "float"
   | (Num _ | Unboxed _) as t -> num_module t ^ ".t"
-  | UTuple ts -> ox_syntax "#" "" ^ "(" ^ String.concat " * " (List.map show_ty ts) ^ ")"
+  | UTuple ts -> unboxed_hash () ^ "(" ^ String.concat " * " (List.map show_ty ts) ^ ")"
   | Or_null t -> "(" ^ show_ty t ^ ox_syntax " or_null)" " option)"
   | Arr t -> [%string "(%{show_ty t} array)"]
 ;;
