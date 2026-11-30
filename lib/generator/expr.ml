@@ -117,7 +117,7 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
       | Some build -> ty, build (), false
       | None ->
         let code = body ctx env ty depth in
-        (* A value the program would drop still reaches the output through [observe].
+        (* A value the program would drop still reaches the output through [track].
            Like [ticks], additions commute and only happen where order cannot matter. *)
         let code =
           if
@@ -132,8 +132,8 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
           then (
             let observed = fresh ctx "o" in
             [%string
-              "(let %{observed} = %{code} in observe (%{Printer.printer ty} \
-               %{observed}); %{observed})"])
+              "(let %{observed} = %{code} in track (%{Printer.printer ty} %{observed}); \
+               %{observed})"])
           else code
         in
         let code =

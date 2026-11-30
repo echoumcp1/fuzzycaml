@@ -70,7 +70,7 @@ type failure =
   }
 
 let outcomes : (string, failure option) Hashtbl.t = Hashtbl.create 1024
-let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean emi)
+let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean (Prelude.prune emi))
 
 (* After the first failure, only the reference and the first differing backend
    are run, to make shrinking faster. *)
@@ -152,7 +152,7 @@ let generate ~ox ~effect_syntax backends tc =
   let backends =
     if !Config.props
     then (
-      versions.erased <- Program.erased ~ox ~effect_syntax tc;
+      versions.erased <- Prelude.prune (Program.erased ~ox ~effect_syntax tc);
       let erasing b =
         compiling
           Erased
@@ -203,7 +203,7 @@ let check_source ~ox tc backends source versions =
   in
   let backends = List.map checkable backends in
   let source_for b source =
-    let source = version_source versions b source in
+    let source = Prelude.prune (version_source versions b source) in
     let source = if upstream b then for_upstream source else source in
     if
       on_trunk b.name
@@ -219,7 +219,9 @@ let check_source ~ox tc backends source versions =
     match versions.profiler with
     | Some profiler when has_emi ->
       (match
-         run_all [ checkable profiler ] (Emi.covered (Markers.without_wrappers source))
+         run_all
+           [ checkable profiler ]
+           (Prelude.prune (Emi.covered (Markers.without_wrappers source)))
        with
        | [ Ran (Exited (0 | 2), _, err) ] -> Emi.hits err
        | _ -> None)
@@ -357,11 +359,11 @@ let check ~ox ~effect_syntax backends tc =
   let backends, source, versions = generate ~ox ~effect_syntax backends tc in
   if !Config.props
   then (
-    note tc (Markers.clean (Markers.without_wrappers source));
+    note tc (Markers.clean (Prelude.prune (Markers.without_wrappers source)));
     note tc ("(* erased *)\n" ^ versions.erased);
     if Markers.has_wrappers source
-    then note tc ("(* variant *)\n" ^ Markers.clean (whole source)))
-  else note tc source;
+    then note tc ("(* variant *)\n" ^ Markers.clean (Prelude.prune (whole source))))
+  else note tc (Prelude.prune source);
   let key = Digest.string (String.concat "\000" (source :: List.map display backends)) in
   if Hashtbl.length outcomes > 100_000 then Hashtbl.reset outcomes;
   match Hashtbl.find_opt outcomes key with

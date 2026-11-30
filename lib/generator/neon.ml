@@ -399,19 +399,24 @@ let erased_module vector =
 ;;
 
 let common =
-  {|let vnan x = if Float.is_nan x then Float.nan else x
-let w8 x = ((x + 128) land 255) - 128
-let w16 x = ((x + 32768) land 65535) - 32768
-let r32 x = Int32.float_of_bits (Int32.bits_of_float x)
-let rne x =
+  Markers.definitions
+    [ "vnan", {|let vnan x = if Float.is_nan x then Float.nan else x|}
+    ; "w8", {|let w8 x = ((x + 128) land 255) - 128|}
+    ; "w16", {|let w16 x = ((x + 32768) land 65535) - 32768|}
+    ; "r32", {|let r32 x = Int32.float_of_bits (Int32.bits_of_float x)|}
+    ; ( "rne"
+      , {|let rne x =
   let f = floor x in
   let d = x -. f in
-  Float.copy_sign (if d < 0.5 then f else if d > 0.5 then f +. 1. else if Float.rem f 2. = 0. then f else f +. 1.) x
-|}
+  Float.copy_sign (if d < 0.5 then f else if d > 0.5 then f +. 1. else if Float.rem f 2. = 0. then f else f +. 1.) x|}
+      )
+    ]
 ;;
 
 let prelude ~erase =
-  common ^ String.concat "" (List.map (if erase then erased_module else ox_module) all)
+  let vector_module = if erase then erased_module else ox_module in
+  common
+  ^ Markers.definitions (List.map (fun vector -> name vector, vector_module vector) all)
 ;;
 
 (* The builtins' symbols, which the linker needs although the code never calls

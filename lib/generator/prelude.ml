@@ -3,36 +3,68 @@ open Config
 (* Float-to-integer conversion that saturates, since the result of an
    out-of-range conversion is unspecified. *)
 let saturating_conversion =
-  {|let fsat w f =
+  Markers.definition
+    "fsat"
+    {|let fsat w f =
   let b = Float.ldexp 1. (w - 1) in
   if Float.is_nan f then 0L
   else if f >= b then (if w = 64 then Int64.max_int else Int64.pred (Int64.shift_left 1L (w - 1)))
   else if f < -. b then (if w = 64 then Int64.min_int else Int64.neg (Int64.shift_left 1L (w - 1)))
-  else Int64.of_float f
-|}
+  else Int64.of_float f|}
 ;;
 
 let vector_modules ~erase =
   if !props && !neon && on "simd" then Neon.prelude ~erase else ""
 ;;
 
+let array_externals ~layout_poly =
+  let any, poly =
+    if layout_poly then "('a : any mod separable). ", " [@@layout_poly]" else "", ""
+  in
+  let make = if layout_poly then "%makearray_dynamic" else "caml_make_vect" in
+  Markers.definitions
+    [ ( "array_make"
+      , [%string {|external array_make : %{any}int -> 'a -> 'a array = "%{make}"%{poly}|}]
+      )
+    ; ( "array_get"
+      , [%string
+          {|external array_get : %{any}'a array -> int -> 'a = "%array_safe_get"%{poly}|}]
+      )
+    ; ( "array_set"
+      , [%string
+          {|external array_set : %{any}'a array -> int -> 'a -> unit = "%array_safe_set"%{poly}|}]
+      )
+    ; ( "array_length"
+      , [%string
+          {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
+    ]
+;;
+
 (* Constant folding does not preserve NaN's sign, so all NaNs print as nan.
    compare only specifies the sign (flambda folds it to the difference of
-   chars), so its result goes through sgn. *)
+   chars), so its result goes through sgn. Types are not marked, since programs
+   use their constructors and fields without naming them. *)
 let prelude () =
-  {|let show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f
-let sdiv a b = if b = 0 then a else a / b
-let smod a b = if b = 0 then a else a mod b
-let sgn c = if c < 0 then -1 else if c > 0 then 1 else 0
-let i64div a b = if b = 0L then a else Int64.div a b
-let i64rem a b = if b = 0L then a else Int64.rem a b
-let ssub s i n = let l = String.length s in let i = (i land max_int) mod (l + 1) in String.sub s i ((n land max_int) mod (l - i + 1))
-let ticks = ref 0
-let obs = ref 0
-let observe s = obs := !obs + Hashtbl.hash s
-let[@inline never] collect x = Gc.minor (); x
-let rec take n l = if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r
-type _ gx =
+  Markers.definitions
+    [ ( "show_float"
+      , {|let show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f|} )
+    ; "sdiv", {|let sdiv a b = if b = 0 then a else a / b|}
+    ; "smod", {|let smod a b = if b = 0 then a else a mod b|}
+    ; "sgn", {|let sgn c = if c < 0 then -1 else if c > 0 then 1 else 0|}
+    ; "i64div", {|let i64div a b = if b = 0L then a else Int64.div a b|}
+    ; "i64rem", {|let i64rem a b = if b = 0L then a else Int64.rem a b|}
+    ; ( "ssub"
+      , {|let ssub s i n = let l = String.length s in let i = (i land max_int) mod (l + 1) in String.sub s i ((n land max_int) mod (l - i + 1))|}
+      )
+    ; "ticks", {|let ticks = ref 0|}
+    ; "obs", {|let obs = ref 0|}
+    ; "track", {|let track s = obs := !obs + Hashtbl.hash s|}
+    ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
+    ; ( "take"
+      , {|let rec take n l = if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r|}
+      )
+    ]
+  ^ {|type _ gx =
   | GInt : int -> int gx
   | GBool : bool -> bool gx
   | GAdd : int gx * int gx -> int gx
@@ -42,7 +74,10 @@ type _ gx =
   | GFst : ('a * 'b) gx -> 'a gx
   | GSnd : ('a * 'b) gx -> 'b gx
   | GLit : 'a -> 'a gx
-let rec geval : type a. a gx -> a = function
+|}
+  ^ Markers.definitions
+      [ ( "geval"
+        , {|let rec geval : type a. a gx -> a = function
   | GInt n -> n
   | GBool b -> b
   | GAdd (a, b) -> let x = geval a in x + geval b
@@ -51,10 +86,11 @@ let rec geval : type a. a gx -> a = function
   | GPair (a, b) -> let x = geval a in (x, geval b)
   | GFst q -> fst (geval q)
   | GSnd q -> snd (geval q)
-  | GLit v -> v
-let[@inline never] arr_poly n x = Array.make n x
-let[@inline never] arr_copy a = Array.map (fun x -> x) a
-|}
+  | GLit v -> v|}
+        )
+      ; "arr_poly", {|let[@inline never] arr_poly n x = Array.make n x|}
+      ; "arr_copy", {|let[@inline never] arr_copy a = Array.map (fun x -> x) a|}
+      ]
   ^ (if has "atomic_loc"
      then
        "type atomics = { mutable ai : int [@atomic]; mutable ab : bool [@atomic]; \
@@ -64,67 +100,99 @@ let[@inline never] arr_copy a = Array.map (fun x -> x) a
   if !ox_mode && !erase
   then
     (* The unboxed modules erased to their boxed counterparts. *)
-    {|let box_float x = x
-let unbox_float x = x
-let[@inline always] fu_add x y = x +. y
-let[@inline always] fu_sub x y = x -. y
-let[@inline always] fu_mul x y = Sys.opaque_identity (x *. y)
-let[@inline never] fu_div x y = x /. y
-let fu_sqrt x = sqrt x
-module F32 = Stdlib_stable.Float32
-module I8 = Stdlib_stable.Int8
-module I16 = Stdlib_stable.Int16
-module F32u = struct include F32 let of_float32 x = x let to_float32 x = x end
-module I8u = struct include I8 let of_int8 x = x let to_int8 x = x end
-module I16u = struct include I16 let of_int16 x = x let to_int16 x = x end
-module Iu = struct include Int let of_int x = x let to_int x = x end
-module Fu = struct include Float let of_float x = x let to_float x = x end
-module I32u = struct include Int32 let of_int32 x = x let to_int32 x = x end
-module I64u = struct include Int64 let of_int64 x = x let to_int64 x = x end
-module Natu = struct include Nativeint let of_nativeint x = x let to_nativeint x = x end
-external array_make : int -> 'a -> 'a array = "caml_make_vect"
-external array_get : 'a array -> int -> 'a = "%array_safe_get"
-external array_set : 'a array -> int -> 'a -> unit = "%array_safe_set"
-external array_length : 'a array -> int = "%array_length"
-|}
+    Markers.definitions
+      [ "box_float", {|let box_float x = x|}
+      ; "unbox_float", {|let unbox_float x = x|}
+      ; "fu_add", {|let[@inline always] fu_add x y = x +. y|}
+      ; "fu_sub", {|let[@inline always] fu_sub x y = x -. y|}
+      ; "fu_mul", {|let[@inline always] fu_mul x y = Sys.opaque_identity (x *. y)|}
+      ; "fu_div", {|let[@inline never] fu_div x y = x /. y|}
+      ; "fu_sqrt", {|let fu_sqrt x = sqrt x|}
+      ; "F32", {|module F32 = Stdlib_stable.Float32|}
+      ; "I8", {|module I8 = Stdlib_stable.Int8|}
+      ; "I16", {|module I16 = Stdlib_stable.Int16|}
+      ; ( "F32u"
+        , {|module F32u = struct include F32 let of_float32 x = x let to_float32 x = x end|}
+        )
+      ; "I8u", {|module I8u = struct include I8 let of_int8 x = x let to_int8 x = x end|}
+      ; ( "I16u"
+        , {|module I16u = struct include I16 let of_int16 x = x let to_int16 x = x end|} )
+      ; "Iu", {|module Iu = struct include Int let of_int x = x let to_int x = x end|}
+      ; ( "Fu"
+        , {|module Fu = struct include Float let of_float x = x let to_float x = x end|} )
+      ; ( "I32u"
+        , {|module I32u = struct include Int32 let of_int32 x = x let to_int32 x = x end|}
+        )
+      ; ( "I64u"
+        , {|module I64u = struct include Int64 let of_int64 x = x let to_int64 x = x end|}
+        )
+      ; ( "Natu"
+        , {|module Natu = struct include Nativeint let of_nativeint x = x let to_nativeint x = x end|}
+        )
+      ]
+    ^ array_externals ~layout_poly:false
     ^ saturating_conversion
     ^ vector_modules ~erase:true
   else if !ox_mode
   then
-    {|external box_float : float# -> (float[@local_opt]) = "%box_float"
-external unbox_float : (float[@local_opt]) -> float# = "%unbox_float"
-let[@inline always] fu_add x y = unbox_float (box_float x +. box_float y)
-let[@inline always] fu_sub x y = unbox_float (box_float x -. box_float y)
-let[@inline always] fu_mul x y = unbox_float (Sys.opaque_identity (box_float x *. box_float y))
-let[@inline never] fu_div x y = unbox_float (box_float x /. box_float y)
-let fu_sqrt x = unbox_float (sqrt (box_float x))
-module F32 = Stdlib_stable.Float32
-module F32u = Stdlib_stable.Float32_u
-module I8 = Stdlib_stable.Int8
-module I8u = Stdlib_stable.Int8_u
-module I16 = Stdlib_stable.Int16
-module I16u = Stdlib_stable.Int16_u
-module Iu = Stdlib_stable.Int_u
-module Fu = Stdlib_upstream_compatible.Float_u
-module I32u = Stdlib_upstream_compatible.Int32_u
-module I64u = Stdlib_upstream_compatible.Int64_u
-module Natu = Stdlib_upstream_compatible.Nativeint_u
-external array_make : ('a : any mod separable). int -> 'a -> 'a array = "%makearray_dynamic" [@@layout_poly]
-external array_get : ('a : any mod separable). 'a array -> int -> 'a = "%array_safe_get" [@@layout_poly]
-external array_set : ('a : any mod separable). 'a array -> int -> 'a -> unit = "%array_safe_set" [@@layout_poly]
-external array_length : ('a : any mod separable). 'a array -> int = "%array_length" [@@layout_poly]
-|}
+    Markers.definitions
+      [ "box_float", {|external box_float : float# -> (float[@local_opt]) = "%box_float"|}
+      ; ( "unbox_float"
+        , {|external unbox_float : (float[@local_opt]) -> float# = "%unbox_float"|} )
+      ; ( "fu_add"
+        , {|let[@inline always] fu_add x y = unbox_float (box_float x +. box_float y)|} )
+      ; ( "fu_sub"
+        , {|let[@inline always] fu_sub x y = unbox_float (box_float x -. box_float y)|} )
+      ; ( "fu_mul"
+        , {|let[@inline always] fu_mul x y = unbox_float (Sys.opaque_identity (box_float x *. box_float y))|}
+        )
+      ; ( "fu_div"
+        , {|let[@inline never] fu_div x y = unbox_float (box_float x /. box_float y)|} )
+      ; "fu_sqrt", {|let fu_sqrt x = unbox_float (sqrt (box_float x))|}
+      ; "F32", {|module F32 = Stdlib_stable.Float32|}
+      ; "F32u", {|module F32u = Stdlib_stable.Float32_u|}
+      ; "I8", {|module I8 = Stdlib_stable.Int8|}
+      ; "I8u", {|module I8u = Stdlib_stable.Int8_u|}
+      ; "I16", {|module I16 = Stdlib_stable.Int16|}
+      ; "I16u", {|module I16u = Stdlib_stable.Int16_u|}
+      ; "Iu", {|module Iu = Stdlib_stable.Int_u|}
+      ; "Fu", {|module Fu = Stdlib_upstream_compatible.Float_u|}
+      ; "I32u", {|module I32u = Stdlib_upstream_compatible.Int32_u|}
+      ; "I64u", {|module I64u = Stdlib_upstream_compatible.Int64_u|}
+      ; "Natu", {|module Natu = Stdlib_upstream_compatible.Nativeint_u|}
+      ]
+    ^ array_externals ~layout_poly:true
     ^ (if !props
        then
-         {|external minor_words : unit -> float# = "caml_gc_minor_words" "caml_gc_minor_words_unboxed"
-|}
+         Markers.definition
+           "minor_words"
+           {|external minor_words : unit -> float# = "caml_gc_minor_words" "caml_gc_minor_words_unboxed"|}
        else "")
     ^ saturating_conversion
     ^ vector_modules ~erase:false
-  else
-    {|external array_make : int -> 'a -> 'a array = "caml_make_vect"
-external array_get : 'a array -> int -> 'a = "%array_safe_get"
-external array_set : 'a array -> int -> 'a -> unit = "%array_safe_set"
-external array_length : 'a array -> int = "%array_length"
-|}
+  else array_externals ~layout_poly:false
+;;
+
+(* The program with only the prelude definitions that the rest of it uses,
+   directly or through other definitions. A name counts as used wherever it
+   appears as a word, so a definition is sometimes kept that is not needed. *)
+let prune source =
+  let opening = "(*+"
+  and closing = "(*-" in
+  let definitions = Markers.parts ~opening ~closing source in
+  let rest = Markers.cut ~opening ~closing ~keep:(Fun.const false) source in
+  let used = Hashtbl.create 64 in
+  let rec mark text =
+    List.iter
+      (fun (name, code) ->
+         if (not (Hashtbl.mem used name)) && Text.mentions text name
+         then (
+           Hashtbl.replace used name ();
+           mark code))
+      definitions
+  in
+  mark rest;
+  Markers.cut ~opening ~closing ~keep:(Hashtbl.mem used) source
+  |> Markers.relabel ~opening (Fun.const "")
+  |> Markers.relabel ~opening:closing (Fun.const "")
 ;;
