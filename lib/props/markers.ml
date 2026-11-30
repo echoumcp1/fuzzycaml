@@ -1,25 +1,38 @@
 (* In props mode, generated code marks the parts that only some versions of the
-   program keep with comments that each version's text is cut from:
-   - a neutral wrapper's own code is between (*{k*) and (*}k*),
-   - a zero_alloc test is between (*[k*) and (*]k*),
-   - an EMI region is between (*<k*) and (*>k*),
-   - a prelude definition is between (*+k*) and (*-k*). *)
+   program keep with comments that each version's text is cut from. A part
+   named [k] runs from [opening ^ k ^ "*)"] to [closing ^ k ^ "*)"]. *)
+type kind =
+  { opening : string
+  ; closing : string
+  }
 
-let wrapper k code = [%string "(*{%{k}*)%{code}(*}%{k}*)"]
-let test k code = [%string "(*[%{k}*)%{code}(*]%{k}*)"]
-let region k code = [%string "(*<%{k}*)%{code}(*>%{k}*)"]
+(* A neutral wrapper's own code. *)
+let wrapper_code = { opening = "(*{"; closing = "(*}" }
+let zero_alloc_test = { opening = "(*["; closing = "(*]" }
+let emi_region = { opening = "(*<"; closing = "(*>" }
 
-(* Each prelude definition is between (*+name*) and (*-name*), so that each
-   compiled version keeps only the definitions it uses. Compiling all of them
-   costs as much as a small program. *)
+(* Each prelude definition is marked with its name, so that each compiled
+   version keeps only the definitions it uses. Compiling all of them costs as
+   much as a small program. *)
+let prelude_definition = { opening = "(*+"; closing = "(*-" }
+let marker opening k = [%string "%{opening}%{k}*)"]
+let mark kind k code = marker kind.opening k ^ code ^ marker kind.closing k
+let wrapper = mark wrapper_code
+let test = mark zero_alloc_test
+let region = mark emi_region
+
 let definition name code =
-  let code = if String.ends_with ~suffix:"\n" code then code else code ^ "\n" in
-  [%string "(*+%{name}*)%{code}(*-%{name}*)"]
+  mark
+    prelude_definition
+    name
+    (if String.ends_with ~suffix:"\n" code then code else code ^ "\n")
 ;;
 
 let definitions pairs =
   String.concat "" (List.map (fun (name, code) -> definition name code) pairs)
 ;;
+
+let has kind source = Text.contains source kind.opening
 
 (* A line that a program prints when one of its checks fails. *)
 let failure = "!! "
@@ -30,9 +43,9 @@ let read_key s ~opening from =
   String.sub s start (stop - start), stop + 2
 ;;
 
-(* Replaces each part from [opening ^ k ^ "*)"] to the next [closing ^ k ^ "*)"]
-   with [by k], for the [k] that [keep] rejects. *)
-let cut ?(by = Fun.const "") ~opening ~closing ~keep s =
+(* Replaces each part of [kind] with [by k], for the [k] that [keep] rejects. *)
+let cut ?(by = Fun.const "") kind ~keep s =
+  let { opening; closing } = kind in
   let rec go s from =
     match Text.find ~from s opening with
     | None -> s
@@ -51,8 +64,9 @@ let cut ?(by = Fun.const "") ~opening ~closing ~keep s =
   go s 0
 ;;
 
-(* Each part from [opening ^ k ^ "*)"] to [closing ^ k ^ "*)"], with its [k]. *)
-let parts ~opening ~closing s =
+(* Each part of [kind], with its [k]. *)
+let parts kind s =
+  let { opening; closing } = kind in
   let rec go acc from =
     match Text.find ~from s opening with
     | None -> List.rev acc
@@ -81,15 +95,20 @@ let relabel ~opening by s =
   go s 0
 ;;
 
-let without_wrappers = cut ~opening:"(*{" ~closing:"(*}" ~keep:(Fun.const false)
-let has_wrappers source = Text.contains source "(*{"
+(* The source without the markers of [kind], keeping what they mark. *)
+let strip kind s =
+  relabel ~opening:kind.opening (Fun.const "") s
+  |> relabel ~opening:kind.closing (Fun.const "")
+;;
+
+let without_wrappers = cut wrapper_code ~keep:(Fun.const false)
 
 (* The source without markers, for reports. *)
 let clean s =
   List.fold_left
-    (fun s opening -> relabel ~opening (Fun.const "") s)
+    (fun s kind -> strip kind s)
     s
-    [ "(*{"; "(*}"; "(*["; "(*]"; "(*<"; "(*>" ]
+    [ wrapper_code; zero_alloc_test; emi_region ]
 ;;
 
 let without_all words s = List.fold_left (fun s word -> Text.remove_all word s) s words

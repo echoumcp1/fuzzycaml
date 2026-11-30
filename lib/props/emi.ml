@@ -12,7 +12,6 @@ type region =
 
 let regions : region list ref = ref []
 let region key = List.find (fun region -> region.key = key) !regions
-let has_regions source = Text.contains source "(*<"
 let hits_tag = "emi hits:"
 
 (* The original, recording which regions it evaluates and printing them to
@@ -33,9 +32,9 @@ let covered source =
   in
   let body =
     Markers.relabel
-      ~opening:"(*<"
+      ~opening:Markers.emi_region.opening
       (fun key -> [%string "(emi_hit %{index key#Int}; "])
-      (Markers.relabel ~opening:"(*>" (Fun.const ")") source)
+      (Markers.relabel ~opening:Markers.emi_region.closing (Fun.const ")") source)
   in
   let keys = Array.make (Hashtbl.length indices) "" in
   Hashtbl.iter (fun key i -> keys.(i) <- Printf.sprintf "%S" key) indices;
@@ -68,7 +67,6 @@ let hits err =
 let pruned hits =
   Markers.cut
     ~by:(fun key -> "(" ^ (region key).replacement ^ ")")
-    ~opening:"(*<"
-    ~closing:"(*>"
+    Markers.emi_region
     ~keep:(fun key -> List.mem key hits || not (region key).prunable)
 ;;

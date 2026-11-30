@@ -169,8 +169,13 @@ let generate ~ox ~effect_syntax backends tc =
       @ debug_copies
       @ List.map erasing backends
       @ List.map (compiling Erased) upstreams
-      @ (if Markers.has_wrappers source then List.map (compiling Variant) backends else [])
-      @ if Emi.has_regions source then List.map (compiling Emi) backends else [])
+      @ (if Markers.has Markers.wrapper_code source
+         then List.map (compiling Variant) backends
+         else [])
+      @
+      if Markers.has Markers.emi_region source
+      then List.map (compiling Emi) backends
+      else [])
     else backends @ debug_copies
   in
   with_heaps tc backends, source, versions
@@ -245,7 +250,8 @@ let check_source ~ox tc backends source versions =
         results
     in
     match rejected with
-    | Some fn when Text.contains source [%string "(*[%{fn}*)"] ->
+    | Some fn
+      when Text.contains source (Markers.marker Markers.zero_alloc_test.opening fn) ->
       versions.erased <- Zero_alloc.drop fn versions.erased;
       compile (Zero_alloc.drop fn source)
     | _ -> source, results
@@ -361,7 +367,7 @@ let check ~ox ~effect_syntax backends tc =
   then (
     note tc (Markers.clean (Prelude.prune (Markers.without_wrappers source)));
     note tc ("(* erased *)\n" ^ versions.erased);
-    if Markers.has_wrappers source
+    if Markers.has Markers.wrapper_code source
     then note tc ("(* variant *)\n" ^ Markers.clean (Prelude.prune (whole source))))
   else note tc (Prelude.prune source);
   let key = Digest.string (String.concat "\000" (source :: List.map display backends)) in

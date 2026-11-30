@@ -177,10 +177,9 @@ let prelude () =
    directly or through other definitions. A name counts as used wherever it
    appears as a word, so a definition is sometimes kept that is not needed. *)
 let prune source =
-  let opening = "(*+"
-  and closing = "(*-" in
-  let definitions = Markers.parts ~opening ~closing source in
-  let rest = Markers.cut ~opening ~closing ~keep:(Fun.const false) source in
+  let kind = Markers.prelude_definition in
+  let definitions = Markers.parts kind source in
+  let rest = Markers.cut kind ~keep:(Fun.const false) source in
   let used = Hashtbl.create 64 in
   let rec mark text =
     List.iter
@@ -192,7 +191,5 @@ let prune source =
       definitions
   in
   mark rest;
-  Markers.cut ~opening ~closing ~keep:(Hashtbl.mem used) source
-  |> Markers.relabel ~opening (Fun.const "")
-  |> Markers.relabel ~opening:closing (Fun.const "")
+  Markers.cut kind ~keep:(Hashtbl.mem used) source |> Markers.strip kind
 ;;

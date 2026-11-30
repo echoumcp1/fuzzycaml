@@ -107,4 +107,4 @@ let rejected msg =
       (Text.find ~from msg failed_on))
 ;;
 
-let drop fn = Markers.cut ~opening:"(*[" ~closing:"(*]" ~keep:(( <> ) fn)
+let drop fn = Markers.cut Markers.zero_alloc_test ~keep:(( <> ) fn)
