@@ -79,6 +79,18 @@ let reaper_toggles =
   ]
 ;;
 
+(* The flags that together push flambda2 hardest. Some programs get all of them
+   at -O4, each drawn so that shrinking can turn it off. *)
+let aggressive_toggles =
+  [ "-flambda2-result-types-all-functions"
+  ; "-flambda2-expert-can-inline-recursive-functions"
+  ; "-flambda2-match-in-match"
+  ; "-flambda2-join-algorithm n-way"
+  ; "-experimental-optimizations"
+  ; "-caml-apply-inline-fast-path"
+  ]
+;;
+
 (* Each compiler only gets the flags its -help lists, since newer versions add
    flags. *)
 let help = Hashtbl.create 4
@@ -99,6 +111,17 @@ let with_toggles tc backends =
   let levels = [ "-O3"; ""; "-O2"; "-Oclassic"; "-O4" ] in
   let level = List.nth levels (Draw.int tc 0 (List.length levels - 1)) in
   let picked = List.filter (fun _ -> Draw.bool ~p:0.08 tc) ox_toggles in
+  let aggressive = Draw.bool ~p:0.2 tc in
+  let level = if aggressive then "-O4" else level in
+  let picked =
+    if aggressive
+    then
+      picked
+      @ List.filter
+          (fun toggle -> Draw.bool ~p:0.9 tc && not (List.mem toggle picked))
+          aggressive_toggles
+    else picked
+  in
   let picked =
     if level = "-O4" || List.mem "-flambda2-reaper" picked
     then picked @ List.filter (fun _ -> Draw.bool ~p:0.25 tc) reaper_toggles
