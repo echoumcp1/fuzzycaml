@@ -53,8 +53,7 @@ let start_program ~ox ~effect_syntax tc =
   extended_variants := [];
   let listed name =
     let names =
-      Option.fold ~none:[] ~some:(String.split_on_char ',') (Sys.getenv_opt name)
-      |> List.filter (( <> ) "")
+      Option.fold ~none:[] ~some:(Text.split_nonempty ',') (Sys.getenv_opt name)
     in
     List.iter
       (fun f ->

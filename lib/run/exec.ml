@@ -160,9 +160,7 @@ let write_sources root backends sources =
          if is_toplevel b then [ "prog.ml", source ] else modules ~index source
        in
        List.iter
-         (fun (file, text) ->
-            Out_channel.with_open_bin (Filename.concat dir file) (fun oc ->
-              output_string oc text))
+         (fun (file, text) -> Files.write_file (Filename.concat dir file) text)
          files;
        dir, List.map (fun (file, _) -> Filename.concat dir file) files)
     (List.combine backends sources)
@@ -364,43 +362,39 @@ let compiled_late b = function
 ;;
 
 let run_all ?(source_for = Fun.const Fun.id) backends source =
-  let root = Filename.temp_dir "fuzzycaml" "" in
-  Fun.protect
-    ~finally:(fun () ->
-      ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; root ])))
-    (fun () ->
-       let sources = List.map (fun b -> source_for b source) backends in
-       let prepared = write_sources root backends sources in
-       let dirs = List.map fst prepared in
-       let compiles, compiled =
-         List.split (compile_all backends prepared (reused_compiles backends sources))
-       in
-       let compiled = classify_compiles backends compiled in
-       let runs =
-         List.map2
-           (fun (b, dir) status ->
-              match status with
-              | Exited 0 -> Some (spawn ~env:(run_env b) ~dir (run_command b dir))
-              | _ -> None)
-           (List.combine backends dirs)
-           compiled
-       in
-       let ran_backends =
-         List.filter_map
-           (fun (b, run) -> Option.map (fun _ -> b) run)
-           (List.combine backends runs)
-       in
-       let ran =
-         wait_all ~max_mb:512 ~timeout:run_timeout (List.filter_map (Option.map fst) runs)
-         |> classify_runs ran_backends
-       in
-       combine compiles compiled runs ran
-       |> List.map2 compiled_late backends
-       |> List.map2
-            (fun dir -> function
-               | Compile_error msg -> Compile_error (Text.remove_all (dir ^ "/") msg)
-               | result -> result)
-            dirs)
+  Files.with_temp_dir "" (fun root ->
+    let sources = List.map (fun b -> source_for b source) backends in
+    let prepared = write_sources root backends sources in
+    let dirs = List.map fst prepared in
+    let compiles, compiled =
+      List.split (compile_all backends prepared (reused_compiles backends sources))
+    in
+    let compiled = classify_compiles backends compiled in
+    let runs =
+      List.map2
+        (fun (b, dir) status ->
+           match status with
+           | Exited 0 -> Some (spawn ~env:(run_env b) ~dir (run_command b dir))
+           | _ -> None)
+        (List.combine backends dirs)
+        compiled
+    in
+    let ran_backends =
+      List.filter_map
+        (fun (b, run) -> Option.map (fun _ -> b) run)
+        (List.combine backends runs)
+    in
+    let ran =
+      wait_all ~max_mb:512 ~timeout:run_timeout (List.filter_map (Option.map fst) runs)
+      |> classify_runs ran_backends
+    in
+    combine compiles compiled runs ran
+    |> List.map2 compiled_late backends
+    |> List.map2
+         (fun dir -> function
+            | Compile_error msg -> Compile_error (Text.remove_all (dir ^ "/") msg)
+            | result -> result)
+         dirs)
 ;;
 
 let observable = function

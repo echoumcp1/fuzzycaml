@@ -66,7 +66,7 @@ let neon_stubs =
 let discover ~ox =
   let switches =
     match read_process [| "opam"; "switch"; "list"; "-s" |] with
-    | Some out -> String.split_on_char '\n' out |> List.filter (( <> ) "")
+    | Some out -> Text.split_nonempty '\n' out
     | None -> []
   in
   let switches =
@@ -181,17 +181,16 @@ let extra () =
   match Sys.getenv_opt "FUZZYCAML_EXTRA" with
   | None -> []
   | Some spec ->
-    String.split_on_char ';' spec
-    |> List.filter (( <> ) "")
+    Text.split_nonempty ';' spec
     |> List.map (fun entry ->
       match String.index_opt entry '=' with
       | None -> failwith ("FUZZYCAML_EXTRA: expected name=command, got " ^ entry)
       | Some i ->
         { name = String.sub entry 0 i
         ; argv =
-            String.sub entry (i + 1) (String.length entry - i - 1)
-            |> String.split_on_char ' '
-            |> List.filter (( <> ) "")
+            Text.split_nonempty
+              ' '
+              (String.sub entry (i + 1) (String.length entry - i - 1))
         ; version = Original
         ; heap = ""
         })
@@ -247,13 +246,14 @@ let probes =
    upstream compiler only builds erased programs, so it is not asked about
    OxCaml syntax. *)
 let probe backends =
-  let dir = Filename.temp_dir "fuzzycaml" "probe" in
+  Files.with_temp_dir "probe"
+  @@ fun dir ->
   let file = Filename.concat dir "probe.ml" in
   let bins =
     List.sort_uniq compare (List.map (fun b -> Filename.dirname (compiler b)) backends)
   in
   let compiles source bin =
-    Out_channel.with_open_bin file (fun oc -> output_string oc source);
+    Files.write_file file source;
     Sys.command
       (Filename.quote_command
          ~stdout:"/dev/null"
@@ -263,17 +263,10 @@ let probe backends =
     = 0
   in
   let ox_bins = List.filter (compiles "let x = #1.") bins in
-  let found =
-    List.filter_map
-      (fun probe ->
-         if
-           List.for_all
-             (compiles probe.source)
-             (if probe.ox_syntax then ox_bins else bins)
-         then Some probe.feature
-         else None)
-      probes
-  in
-  ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; dir ]));
-  found
+  List.filter_map
+    (fun probe ->
+       if List.for_all (compiles probe.source) (if probe.ox_syntax then ox_bins else bins)
+       then Some probe.feature
+       else None)
+    probes
 ;;

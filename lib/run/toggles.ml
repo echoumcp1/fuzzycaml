@@ -132,10 +132,7 @@ let with_toggles tc backends =
        if toggles b
        then (
          let picked = List.filter (supports (compiler b)) picked in
-         let flags =
-           List.concat_map (String.split_on_char ' ') (level :: picked)
-           |> List.filter (( <> ) "")
-         in
+         let flags = List.concat_map (Text.split_nonempty ' ') (level :: picked) in
          let reaper = List.mem "-flambda2-reaper" flags || List.mem "-O4" flags in
          (* The reaper with phantom lets leaves dangling symbols, so they are
             never combined; experimental DWARF codegen turns phantom lets on.

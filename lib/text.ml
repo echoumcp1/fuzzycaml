@@ -52,3 +52,6 @@ let mentions s word =
   in
   go 0
 ;;
+
+(* The pieces of [s] between [sep]s, without the empty ones. *)
+let split_nonempty sep s = String.split_on_char sep s |> List.filter (( <> ) "")
