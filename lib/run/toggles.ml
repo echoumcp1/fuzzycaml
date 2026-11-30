@@ -109,7 +109,7 @@ let supports compiler toggle =
 
 let with_toggles tc backends =
   let levels = [ "-O3"; ""; "-O2"; "-Oclassic"; "-O4" ] in
-  let level = List.nth levels (Draw.int tc 0 (List.length levels - 1)) in
+  let level = Draw.pick tc levels in
   let picked = List.filter (fun _ -> Draw.bool ~p:0.08 tc) ox_toggles in
   let aggressive = Draw.bool ~p:0.2 tc in
   let level = if aggressive && Draw.bool ~p:0.9 tc then "-O4" else level in

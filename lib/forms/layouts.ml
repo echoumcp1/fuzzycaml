@@ -47,7 +47,7 @@ let of_kind ctx ty = ox_syntax (" : " ^ kind ctx ty) ""
    unspecified. *)
 let bound ctx env gen prefix var_ty =
   let value = gen.expr env var_ty in
-  { Stress.var = fresh ctx prefix; var_ty; value }
+  { Bindings.var = fresh ctx prefix; var_ty; value }
 ;;
 
 let unboxed_shape ctx =
@@ -148,7 +148,7 @@ let kinded_functor ctx env ty gen =
      bool -> t -> t -> t end) = struct let[@inline never] run c a b = \
      %{arg_module}.choose c a b end in let module %{instance} = %{functor_} (struct type \
      t = %{ty#Ty} let choose c (a : t) (b : t) = if c then a else b end) in \
-     %{Stress.lets args}%{instance}.run %{String.concat \" \" (Stress.names args)})"]
+     %{Bindings.lets args}%{instance}.run %{String.concat \" \" (Bindings.names args)})"]
 ;;
 
 (* A type that [@@unboxed] gives the layout of its only field. *)
@@ -178,7 +178,7 @@ let in_list ctx env ty gen =
   [%string
     "(let rec %{nth} (l : %{ty#Ty} list) (n : int) (d : %{ty#Ty}) : %{ty#Ty} = match l \
      with [] -> d | x :: rest -> if n = 0 then x else %{nth} rest (n - 1) d in \
-     %{Stress.lets [ first; second; default ]}%{nth} [ %{first.var}; %{second.var} ] \
+     %{Bindings.lets [ first; second; default ]}%{nth} [ %{first.var}; %{second.var} ] \
      (%{index} land 3) %{default.var})"]
 ;;
 
@@ -235,17 +235,13 @@ let literal_match ctx env ty gen =
    Arguments are let-bound because their evaluation order is unspecified. *)
 let many_args ctx env ty gen =
   let fn = fresh ctx "wide" in
-  let args = Stress.bindings ctx gen env (int_in ctx 6 10) all_types (fun _ -> "k") in
-  let params = List.map (fun arg -> fresh ctx "a", arg.Stress.var_ty) args in
+  let args = Bindings.bindings ctx gen env (int_in ctx 6 10) all_types (fun _ -> "k") in
+  let params = List.map (fun arg -> fresh ctx "a", arg.Bindings.var_ty) args in
   let body = gen.expr (bind_all (closure env) params) ty in
-  let param_decls =
-    String.concat
-      " "
-      (List.map (fun (param, param_ty) -> [%string "(%{param} : %{param_ty#Ty})"]) params)
-  in
-  let arg_names = String.concat " " (Stress.names args) in
+  let param_decls = Bindings.param_decls params in
+  let arg_names = String.concat " " (Bindings.names args) in
   [%string
-    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{Stress.lets \
+    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{Bindings.lets \
      args}%{fn} %{arg_names})"]
 ;;
 

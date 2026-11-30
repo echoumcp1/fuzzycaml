@@ -139,7 +139,7 @@ let with_heaps tc backends =
     (fun b ->
        if is_toplevel b || b.heap <> "" || not (Draw.bool tc)
        then b
-       else { b with heap = List.nth heaps (Draw.int tc 0 (List.length heaps - 1)) })
+       else { b with heap = Draw.pick tc heaps })
     backends
 ;;
 

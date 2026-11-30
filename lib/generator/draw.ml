@@ -33,6 +33,8 @@ let int tc lo hi =
   replayable_int (fun () -> draw_silent tc (integers ~min_value:lo ~max_value:hi ()))
 ;;
 
+let pick tc l = List.nth l (int tc 0 (List.length l - 1))
+
 let bool ?p tc =
   replayable_int (fun () -> Bool.to_int (draw_silent tc (booleans ?p ()))) = 1
 ;;

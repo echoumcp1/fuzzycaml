@@ -289,12 +289,10 @@ and decode_elem ctx depth =
   | Elem_arr -> Arr (decode_elem ctx (depth - 1))
   | Elem_product ->
     let components = if int_in ctx 0 1 = 0 then scanned () else ignored () in
-    UTuple
-      (List.init (int_in ctx 2 3) (fun _ ->
-         List.nth components (int_in ctx 0 (List.length components - 1))))
+    UTuple (List.init (int_in ctx 2 3) (fun _ -> pick ctx components))
   | Elem_record ->
     let records = array_records ctx in
-    Named (List.nth records (int_in ctx 0 (List.length records - 1)))
+    Named (pick ctx records)
 ;;
 
 let draw_fixed ctx i = ignore (int_in ctx i i)

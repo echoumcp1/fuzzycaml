@@ -21,11 +21,7 @@ let test ctx env gen =
             [%string "(%{without_checks (fun () -> gen.expr (pure env) param_ty)})"])
          params)
   in
-  let param_decls =
-    String.concat
-      " "
-      (List.map (fun (param, param_ty) -> [%string "(%{param} : %{param_ty#Ty})"]) params)
-  in
+  let param_decls = Bindings.param_decls params in
   let param_names = String.concat " " (List.map fst params) in
   let show =
     if is_num result || not (restricted result)

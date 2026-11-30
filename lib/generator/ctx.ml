@@ -19,7 +19,7 @@ let fresh ctx prefix =
 
 let int_in ctx lo hi = Draw.int ctx.tc lo hi
 let flip ?p ctx = Draw.bool ?p ctx.tc
-let pick ctx l = List.nth l (int_in ctx 0 (List.length l - 1))
+let pick ctx l = Draw.pick ctx.tc l
 
 (* Code for a branch that never runs. Half the time it is [assert false], so
    that a miscompiled branch that does run crashes the program, and shrinking

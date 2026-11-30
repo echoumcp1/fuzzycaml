@@ -3,30 +3,7 @@ open Ty
 open Ctx
 open Gen_ty
 open Env
-
-type binding =
-  { var : string
-  ; var_ty : ty
-  ; value : string
-  }
-
-let bindings ctx gen env count params prefix =
-  List.init count (fun _ ->
-    let var_ty, value = gen.of_shape env (Any params) in
-    { var = fresh ctx (prefix var_ty); var_ty; value })
-;;
-
-let lets bindings =
-  String.concat
-    ""
-    (List.map
-       (fun { var; var_ty; value } ->
-          [%string "let %{var} : %{var_ty#Ty} = %{value} in "])
-       bindings)
-;;
-
-let types bindings = List.map (fun binding -> binding.var, binding.var_ty) bindings
-let names bindings = List.map (fun binding -> binding.var) bindings
+open Bindings
 
 (* Many ints and floats live across an opaque call, so some must be spilled. *)
 let pressure ctx env ty gen =
@@ -111,11 +88,7 @@ let many_args ctx env ty gen =
   let count_expr = expr env Int in
   let base = expr body_env ty in
   let attr = pick ctx [ ""; "[@inline never]" ] in
-  let decls =
-    String.concat
-      " "
-      (List.map (fun (x, arg_ty) -> [%string "(%{x} : %{arg_ty#Ty})"]) params)
-  in
+  let decls = param_decls params in
   [%string
     "(let%{attr} rec %{fn} (%{remaining} : int) %{decls} : %{ty#Ty} = if %{remaining} <= \
      0 then %{base} else (%{inner_lets}%{fn} %{recursive_args}) in let %{first_count} = \
