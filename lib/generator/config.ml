@@ -36,6 +36,24 @@ let extended_variants : (int * int) list ref = ref []
 (* Pairs (i, j) where unboxed record type [j] has the fields of record type [i]. *)
 let unboxed_twins : (int * int) list ref = ref []
 
+(* The forms of the layouts feature, each a feature of its own. *)
+let layout_forms =
+  [ "identity"
+  ; "application"
+  ; "record"
+  ; "abstract"
+  ; "functor"
+  ; "wrapper"
+  ; "list"
+  ; "option"
+  ; "ref"
+  ; "tuple"
+  ; "many_args"
+  ; "labeled_args"
+  ; "literal_match"
+  ]
+;;
+
 (* Swarm testing: each program enables a random subset of features, and
    shrinking can disable the ones a failure does not need. A dotted name is one
    form of the feature before the dot. *)
@@ -85,20 +103,8 @@ let all_features =
   ; "letops"
   ; "marshal"
   ; "layouts"
-  ; "layouts.identity"
-  ; "layouts.application"
-  ; "layouts.record"
-  ; "layouts.abstract"
-  ; "layouts.functor"
-  ; "layouts.wrapper"
-  ; "layouts.list"
-  ; "layouts.option"
-  ; "layouts.ref"
-  ; "layouts.tuple"
-  ; "layouts.many_args"
-  ; "layouts.labeled_args"
-  ; "layouts.literal_match"
   ]
+  @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;
 
 let features = ref all_features

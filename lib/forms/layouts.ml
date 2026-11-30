@@ -289,7 +289,9 @@ let forms ctx env ty gen =
      @ [ "many_args", many_args ]
      @ (if in_containers then [ "labeled_args", labeled_args ] else [])
      @ if on "numbers" then [ "literal_match", literal_match ] else [])
-    |> List.filter (fun (name, _) -> on ("layouts." ^ name))
+    |> List.filter (fun (name, _) ->
+      assert (List.mem name layout_forms);
+      on ("layouts." ^ name))
     |> List.map (fun (_, form) () -> form ctx env ty gen)
     |> boost)
   else []
