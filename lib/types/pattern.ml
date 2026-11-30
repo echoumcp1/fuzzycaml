@@ -20,11 +20,7 @@ let gen_decl ctx =
       Record
         (List.init
            (int_in ctx (max_young_words + 1) (max_young_words + 8))
-           (fun _ ->
-              field
-                (if flip ~p:0.4 ctx
-                 then if on "numbers" then unboxed () else unboxed_float
-                 else Int)))
+           (fun _ -> field (if flip ~p:0.4 ctx then unboxed () else Int)))
     else (
       let all_float = flip ~p:0.3 ctx in
       let float_ty = if !ox_mode && flip ctx then unboxed_float else Float in

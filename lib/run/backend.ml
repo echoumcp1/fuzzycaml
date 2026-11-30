@@ -1,5 +1,3 @@
-let p = Printf.sprintf
-
 (* In props mode, which version of the generated program a backend compiles:
    the original, the erased program checked to use no extensions and compiled
    with few optimizations, the variant with neutral wrappers, or the original

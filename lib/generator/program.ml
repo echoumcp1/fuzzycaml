@@ -309,7 +309,7 @@ let conversion_definitions () =
        !conversions)
 ;;
 
-let program ?(ox = false) ?(effect_syntax = false) tc =
+let program ~ox ~effect_syntax tc =
   let ctx = new_ctx tc in
   start_program ~ox ~effect_syntax tc;
   let enabled = String.concat " " !features in
