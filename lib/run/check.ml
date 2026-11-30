@@ -125,7 +125,7 @@ let for_upstream source =
 let on_debug_runtime b =
   { b with
     name = b.name ^ " (debug runtime)"
-  ; argv = (if List.mem "d" b.argv then b.argv else b.argv @ [ "-runtime-variant"; "d" ])
+  ; argv = (if debug_runtime b then b.argv else b.argv @ [ "-runtime-variant"; "d" ])
   ; heap = "s=257,o=1,V=1"
   }
 ;;
@@ -198,7 +198,7 @@ let check_source ~ox tc backends source versions =
   (* -dcmm-invariants rejects calls that return unboxed tuples or records. *)
   let checkable b =
     if ox && (Text.contains source "#(" || Text.contains source "#{")
-    then { b with argv = List.filter (( <> ) "-dcmm-invariants") b.argv }
+    then without_flag "-dcmm-invariants" b
     else b
   in
   let backends = List.map checkable backends in

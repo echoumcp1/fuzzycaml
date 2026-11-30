@@ -129,9 +129,9 @@ let with_toggles tc backends =
   in
   List.map
     (fun b ->
-       if String.ends_with ~suffix:"-toggles" b.name
+       if toggles b
        then (
-         let picked = List.filter (supports (List.hd b.argv)) picked in
+         let picked = List.filter (supports (compiler b)) picked in
          let flags =
            List.concat_map (String.split_on_char ' ') (level :: picked)
            |> List.filter (( <> ) "")
@@ -153,10 +153,10 @@ let with_toggles tc backends =
              ]
              flags
          in
-         let argv = drop [ "-dcmm-invariants" ] b.argv in
+         let b = if reaper then without_flag "-dcmm-invariants" b else b in
          { b with
            name = [%string {|%{b.name} %{String.concat " " flags}|}]
-         ; argv = argv @ flags
+         ; argv = b.argv @ flags
          })
        else b)
     backends

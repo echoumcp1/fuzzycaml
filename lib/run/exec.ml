@@ -174,30 +174,20 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
        (* macOS scans each new executable on first launch, which can take up to
           2s. Bytecode avoids this by running prog.exe with ocamlrun. *)
        let run b dir =
-         let compiler_path = List.hd b.argv in
          if is_toplevel b
          then b.argv @ [ "-w"; "-a"; "-nocwd"; Filename.concat dir "prog.ml" ]
          else if is_bytecode b
-         then (
-           let debug_runtime = List.mem "d" b.argv in
+         then
            [ Filename.concat
-               (Filename.dirname compiler_path)
-               (if debug_runtime then "ocamlrund" else "ocamlrun")
+               (Filename.dirname (compiler b))
+               (if debug_runtime b then "ocamlrund" else "ocamlrun")
            ; exe dir
-           ])
+           ]
          else [ exe dir ]
        in
        let compile_timeout = 120. in
        (* A backend that differs from an earlier one only in its runtime links
           that one's modules instead of compiling the same program again. *)
-       let without_runtime argv =
-         let rec go = function
-           | "-runtime-variant" :: "d" :: rest -> go rest
-           | arg :: rest -> arg :: go rest
-           | [] -> []
-         in
-         go argv
-       in
        let backend = Array.of_list backends in
        let prepared = Array.of_list prepared in
        let source = Array.map (fun b -> source_for b source) backend in
@@ -206,7 +196,7 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
          let same j =
            (not (is_toplevel backend.(j)))
            && backend.(j).version = b.version
-           && without_runtime backend.(j).argv = without_runtime b.argv
+           && without_debug_runtime backend.(j).argv = without_debug_runtime b.argv
            && String.equal source.(j) source.(i)
          in
          if is_toplevel b then None else List.find_opt same (List.init i Fun.id)
@@ -285,7 +275,7 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
              (fun other (status, seconds) ->
                 (not (is_toplevel other))
                 && other.version <> Erased
-                && List.hd other.argv = List.hd b.argv
+                && compiler other = compiler b
                 && status = Exited 0
                 && seconds < compile_timeout /. 10.)
              backends
@@ -332,7 +322,7 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
          else
            Some
              { bytecode = is_bytecode b
-             ; debug_runtime = List.mem "d" b.argv
+             ; debug_runtime = debug_runtime b
              ; verifies_heap = Text.contains b.heap "V=1"
              ; variant = b.version = Variant
              }

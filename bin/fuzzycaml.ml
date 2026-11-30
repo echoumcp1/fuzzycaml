@@ -37,7 +37,7 @@ let () =
     let backends =
       if !Config.props
       then
-        List.filter (fun b -> String.ends_with ~suffix:"-toggles" b.name) (discover ~ox)
+        List.filter toggles (discover ~ox)
         @ List.filter
             (fun b -> String.ends_with ~suffix:"/ocamlopt" b.name)
             (discover ~ox:false)

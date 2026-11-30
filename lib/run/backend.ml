@@ -16,6 +16,26 @@ type backend =
   ; heap : string
   }
 
+let compiler b = List.hd b.argv
+let is_toplevel b = Filename.basename (compiler b) = "ocaml"
+let toggles b = Text.contains b.name "-toggles"
+
+let rec has_debug_runtime = function
+  | "-runtime-variant" :: "d" :: _ -> true
+  | _ :: rest -> has_debug_runtime rest
+  | [] -> false
+;;
+
+let debug_runtime b = has_debug_runtime b.argv
+
+let rec without_debug_runtime = function
+  | "-runtime-variant" :: "d" :: rest -> without_debug_runtime rest
+  | arg :: rest -> arg :: without_debug_runtime rest
+  | [] -> []
+;;
+
+let without_flag flag b = { b with argv = List.filter (( <> ) flag) b.argv }
+
 let read_process cmd =
   let ic = Unix.open_process_args_in cmd.(0) cmd in
   let out = In_channel.input_all ic in
@@ -181,7 +201,7 @@ let effect_syntax ~ox backends =
   (not ox)
   && List.for_all
        (fun b ->
-          match read_process [| List.hd b.argv; "-vnum" |] with
+          match read_process [| compiler b; "-vnum" |] with
           | Some v ->
             (match String.split_on_char '.' (String.trim v) with
              | major :: minor :: _ -> (int_of_string major, int_of_string minor) >= (5, 3)
@@ -190,12 +210,8 @@ let effect_syntax ~ox backends =
        backends
 ;;
 
-let is_toplevel b = Filename.basename (List.hd b.argv) = "ocaml"
-let toggles b = Text.contains b.name "-toggles"
-
 let is_bytecode b =
-  is_toplevel b
-  || String.starts_with ~prefix:"ocamlc" (Filename.basename (List.hd b.argv))
+  is_toplevel b || String.starts_with ~prefix:"ocamlc" (Filename.basename (compiler b))
 ;;
 
 (* Features newer compilers add, each with a program that uses it. *)
@@ -234,9 +250,7 @@ let probe backends =
   let dir = Filename.temp_dir "fuzzycaml" "probe" in
   let file = Filename.concat dir "probe.ml" in
   let bins =
-    List.sort_uniq
-      compare
-      (List.map (fun b -> Filename.dirname (List.hd b.argv)) backends)
+    List.sort_uniq compare (List.map (fun b -> Filename.dirname (compiler b)) backends)
   in
   let compiles source bin =
     Out_channel.with_open_bin file (fun oc -> output_string oc source);
