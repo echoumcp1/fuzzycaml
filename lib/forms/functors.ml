@@ -48,11 +48,12 @@ let first_class ctx env ty gen =
   let second = instance () in
   let first = instance () in
   let which = expr env Bool in
+  let dead = unreachable ctx (fun () -> unpacked ^ ".k") in
   [%string
     "(let module %{signature} = struct module type S = sig val k : %{ty#Ty} val f : \
      %{param_ty#Ty} -> %{ty#Ty} end end in let module %{unpacked} = (val (if %{which} \
      then %{first} else %{second}) : %{signature}.S) in if Sys.opaque_identity false \
-     then %{unpacked}.k else %{unpacked}.f %{arg})"]
+     then %{dead} else %{unpacked}.f %{arg})"]
 ;;
 
 let forms ctx env ty gen =

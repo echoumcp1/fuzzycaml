@@ -143,7 +143,8 @@ let rec layer ctx env ty gen x =
            "(let[@inline never] %{fn} (%{var} : %{ty_name}) = %{var} in %{fn} %{x})"])
      ; (fun () ->
          let junk_expr =
-           without_checks (fun () -> gen.expr { env with locals = [] } ty)
+           unreachable ctx (fun () ->
+             without_checks (fun () -> gen.expr { env with locals = [] } ty))
          in
          [%string "(if Sys.opaque_identity false then %{junk_expr} else %{x})"])
      ; (fun () -> layer ctx env ty gen (layer ctx env ty gen x))
@@ -373,15 +374,22 @@ let neutral ctx env ty gen s =
   @@ choose
        ctx
        ([ (fun () ->
-            let junk_expr = without_checks (fun () -> gen.expr dead_env ty) in
+            let junk_expr =
+              unreachable ctx (fun () -> without_checks (fun () -> gen.expr dead_env ty))
+            in
             [%string "(if Sys.opaque_identity false then %{junk_expr} else %{hole})"])
         ; (fun () ->
-            let junk_expr = without_checks (fun () -> gen.expr dead_env ty) in
+            let junk_expr =
+              unreachable ctx (fun () -> without_checks (fun () -> gen.expr dead_env ty))
+            in
             [%string
               "(match Sys.opaque_identity 0 with 0 -> %{hole} | _ -> %{junk_expr})"])
         ; (fun () ->
-            let _, junk_expr =
-              without_checks (fun () -> gen.of_shape dead_env (Any first_order_types))
+            let junk_expr =
+              unreachable ctx (fun () ->
+                snd
+                  (without_checks (fun () ->
+                     gen.of_shape dead_env (Any first_order_types))))
             in
             [%string
               "(for _ = 1 to Sys.opaque_identity 0 do ignore (%{junk_expr}) done; \

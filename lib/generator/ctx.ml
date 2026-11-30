@@ -21,6 +21,10 @@ let int_in ctx lo hi = Draw.int ctx.tc lo hi
 let flip ?p ctx = Draw.bool ?p ctx.tc
 let pick ctx l = List.nth l (int_in ctx 0 (List.length l - 1))
 
+(* Code for a branch that never runs. Half the time it is [assert false], so
+   that a miscompiled branch that does run crashes the program. *)
+let unreachable ctx junk = if flip ctx then "(assert false)" else junk ()
+
 (* The start of a range at most [width] long: usually [usual], sometimes at an
    end of [int]. *)
 let range_start ctx ~usual ~width =
