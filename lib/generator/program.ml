@@ -5,7 +5,6 @@ open Prelude
 open Ctx
 open Gen_ty
 open Literal
-open Pattern
 open Env
 open Expr
 

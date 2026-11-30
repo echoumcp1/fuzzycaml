@@ -290,7 +290,6 @@ and construct constructor = function
 ;;
 
 (* Blocks of more words are allocated in the major heap directly. *)
-let max_young_words = 256
 let big_record fields = List.length fields > max_young_words
 
 (* A field of a big record can read a field of another one, so drawing an

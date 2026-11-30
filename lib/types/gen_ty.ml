@@ -204,10 +204,12 @@ let elem_allowed ctx depth i =
   | Elem _ -> !ox_mode && on "numbers"
 ;;
 
-let elem_of ctx t =
+let any_slot = Option.get (Array.find_index (( = ) Elem_any) elems)
+
+let elem_slot ctx t =
   let rec go i =
     if i >= Array.length elems
-    then 4 (* Elem_any *)
+    then any_slot
     else (
       match elems.(i), t with
       | Elem s, _ when s = t && elem_allowed ctx 1 i -> i
@@ -222,7 +224,7 @@ let elem_of ctx t =
 
 let array_elem ctx t =
   on "arrays"
-  && elem_allowed ctx 1 (elem_of ctx t)
+  && elem_allowed ctx 1 (elem_slot ctx t)
   &&
   match t with
   | UTuple ts -> array_product ts
@@ -311,7 +313,7 @@ let rec encode ctx ty =
   | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | Named _ -> ()
 
 and encode_elem ctx elem_ty =
-  let slot = elem_of ctx elem_ty in
+  let slot = elem_slot ctx elem_ty in
   draw_fixed ctx slot;
   match elems.(slot), elem_ty with
   | Elem_any, _ -> encode ctx elem_ty
@@ -371,3 +373,72 @@ let draw_ty ctx ?(candidates = []) ?(p = 0.85) shape =
 let value_type ctx = decode ctx value_types
 let any_type ctx = decode ctx all_types
 let first_order_type ctx = decode ctx first_order_types
+
+(* A record or variant declaration, from the types declared before it. *)
+let gen_decl ctx =
+  let unboxed () =
+    if on "numbers" then Unboxed (pick ctx unboxed_numbers) else unboxed_float
+  in
+  if on "records" && flip ctx
+  then (
+    let field field_ty =
+      { name = fresh ctx "f"; ty = field_ty; is_mutable = flip ~p:0.3 ctx }
+    in
+    (* A big mixed record is scanned in the major heap without passing through
+       the minor heap. *)
+    if !ox_mode && flip ~p:0.05 ctx
+    then
+      Record
+        (List.init
+           (int_in ctx (max_young_words + 1) (max_young_words + 8))
+           (fun _ -> field (if flip ~p:0.4 ctx then unboxed () else Int)))
+    else (
+      let all_float = flip ~p:0.3 ctx in
+      let float_ty = if !ox_mode && flip ctx then unboxed_float else Float in
+      let unboxed_records =
+        List.filter
+          (fun i -> !unboxed_record_decls.(i))
+          (List.init (Array.length ctx.decls) Fun.id)
+      in
+      Record
+        (repeat ctx 1 6 (fun _ ->
+           field
+             (if all_float
+              then float_ty
+              else if unboxed_records <> [] && flip ~p:0.3 ctx
+              then Named (pick ctx unboxed_records)
+              else if !ox_mode && flip ~p:0.4 ctx
+              then unboxed ()
+              else first_order_type ctx)))))
+  else (
+    let poly = (not !ox_mode) && on "poly" && flip ~p:0.35 ctx in
+    let own_constructors () =
+      repeat ctx 1 4 (fun _ ->
+        let constructor = fresh ctx (if poly then "`C" else "C") in
+        (* Unboxed arguments make the constructor's block mixed. *)
+        let args =
+          repeat ctx 0 3 (fun _ ->
+            if !ox_mode && (not poly) && flip ~p:0.3 ctx
+            then unboxed ()
+            else first_order_type ctx)
+        in
+        if (not poly) && args <> [] && flip ~p:0.3 ctx
+        then inline_records := constructor :: !inline_records;
+        constructor, args)
+    in
+    let poly_variants =
+      List.filter_map
+        (fun (parent, decl) ->
+           match decl with
+           | Variant ((constructor, _) :: _ as constructors) when constructor.[0] = '`' ->
+             Some (parent, constructors)
+           | _ -> None)
+        (indexed_decls ctx)
+    in
+    if poly && poly_variants <> [] && flip ctx
+    then (
+      let parent, inherited = pick ctx poly_variants in
+      extended_variants := (Array.length ctx.decls, parent) :: !extended_variants;
+      Variant (inherited @ own_constructors ()))
+    else Variant (own_constructors ()))
+;;

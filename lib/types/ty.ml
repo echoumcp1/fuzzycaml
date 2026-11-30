@@ -40,6 +40,9 @@ and unboxed_number =
 
 let unboxed_float = Unboxed UFloat
 
+(* Blocks bigger than this are allocated in the major heap directly. *)
+let max_young_words = 256
+
 (* An effect declared as [type _ Effect.t += Constructor : arg -> result Effect.t]. *)
 type effect_decl =
   { constructor : string
