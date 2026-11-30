@@ -44,42 +44,56 @@ let decl_names index decl =
 
 let new_ctx tc = { tc; next = 0; decls = [||]; effects = []; used = Hashtbl.create 64 }
 
+(* Which features programs draw from, read once from FUZZYCAML_FEATURES (always
+   on), FUZZYCAML_SWARM (the pool, all of them by default) and
+   FUZZYCAML_SWARM_P (the chance that each is on). *)
+type swarm =
+  { forced : string list
+  ; pool : string list
+  ; chance : float option
+  }
+
+let swarm =
+  lazy
+    (let listed name =
+       let names =
+         Option.fold ~none:[] ~some:(Text.split_nonempty ',') (Sys.getenv_opt name)
+       in
+       List.iter
+         (fun f ->
+            if not (List.mem f all_features)
+            then failwith [%string "%{name}: unknown feature %{f}"])
+         names;
+       names
+     in
+     { forced = listed "FUZZYCAML_FEATURES"
+     ; pool =
+         (match listed "FUZZYCAML_SWARM" with
+          | [] -> all_features
+          | names -> names)
+     ; chance =
+         (match Sys.getenv_opt "FUZZYCAML_SWARM_P" with
+          | None | Some "" -> None
+          | Some p -> Some (float_of_string p))
+     })
+;;
+
+(* A dotted feature is listed when its parent is. *)
+let listed_in names f =
+  List.mem f names
+  ||
+  match String.index_opt f '.' with
+  | Some i -> List.mem (String.sub f 0 i) names
+  | None -> false
+;;
+
 (* Clears the state of the previous program and draws which features this one
    uses. *)
 let start_program ~ox ~effect_syntax tc =
   if not (Draw.replaying ()) then Draw.recorded := [];
   if not !erase then Emi.regions := [];
   ox_mode := ox;
-  let listed name =
-    let names =
-      Option.fold ~none:[] ~some:(Text.split_nonempty ',') (Sys.getenv_opt name)
-    in
-    List.iter
-      (fun f ->
-         if not (List.mem f all_features)
-         then failwith [%string "%{name}: unknown feature %{f}"])
-      names;
-    names
-  in
-  let forced = listed "FUZZYCAML_FEATURES" in
-  let pool =
-    match listed "FUZZYCAML_SWARM" with
-    | [] -> all_features
-    | names -> names
-  in
-  let chance =
-    match Sys.getenv_opt "FUZZYCAML_SWARM_P" with
-    | None | Some "" -> None
-    | Some p -> Some (float_of_string p)
-  in
-  (* A dotted feature is listed when its parent is. *)
-  let listed_in names f =
-    List.mem f names
-    ||
-    match String.index_opt f '.' with
-    | Some i -> List.mem (String.sub f 0 i) names
-    | None -> false
-  in
+  let { forced; pool; chance } = Lazy.force swarm in
   features
   := List.filter
        (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
