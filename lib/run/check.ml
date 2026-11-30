@@ -183,92 +183,114 @@ let version_source versions b source =
   | Emi -> versions.emi
 ;;
 
-let check_source ~ox tc backends source versions =
-  let backends =
-    match !focus with
-    | None -> backends
-    | Some keep -> List.filteri (fun i _ -> List.mem i keep) backends
+(* -dcmm-invariants rejects calls that return unboxed tuples or records. *)
+let checkable ~ox source b =
+  if ox && (Text.contains source "#(" || Text.contains source "#{")
+  then without_flag "-dcmm-invariants" b
+  else b
+;;
+
+let source_for versions b source =
+  let source = Prelude.prune (version_source versions b source) in
+  let source = if upstream b then Prelude.for_upstream source else source in
+  if
+    on_trunk b.name
+    && String.ends_with ~suffix:"linscan" b.name
+    && Text.contains source "Atomic."
+  then atomic_shim ^ source
+  else source
+;;
+
+(* The regions the original evaluates. When the coverage run does not finish,
+   nothing is pruned. *)
+let emi_hits ~ox versions source =
+  match versions.profiler with
+  | Some profiler ->
+    (match
+       run_all
+         [ checkable ~ox source profiler ]
+         (Prelude.prune (Emi.covered (Markers.without_wrappers source)))
+     with
+     | [ Ran (Exited (0 | 2), _, err) ] -> Emi.hits err
+     | _ -> None)
+  | None -> None
+;;
+
+(* Compiles and runs every backend's version, and again without the zero_alloc
+   test whose function the checker rejects, if any. *)
+let rec compile_and_run tc backends versions ~emi_hits source =
+  if List.exists (fun b -> b.version = Emi) backends
+  then (
+    let original = Markers.without_wrappers source in
+    versions.emi
+    <- Option.fold ~none:original ~some:(fun hits -> Emi.pruned hits original) emi_hits;
+    note_emi tc versions.emi);
+  let results = run_all ~source_for:(source_for versions) backends source in
+  let rejected =
+    List.find_map
+      (function
+        | Compile_error msg -> Zero_alloc.rejected msg
+        | Ran _ -> None)
+      results
   in
-  incr compiled;
-  (* -dcmm-invariants rejects calls that return unboxed tuples or records. *)
-  let checkable b =
-    if ox && (Text.contains source "#(" || Text.contains source "#{")
-    then without_flag "-dcmm-invariants" b
-    else b
-  in
-  let backends = List.map checkable backends in
-  let source_for b source =
-    let source = Prelude.prune (version_source versions b source) in
-    let source = if upstream b then Prelude.for_upstream source else source in
-    if
-      on_trunk b.name
-      && String.ends_with ~suffix:"linscan" b.name
-      && Text.contains source "Atomic."
-    then atomic_shim ^ source
-    else source
-  in
-  let has_emi = List.exists (fun b -> b.version = Emi) backends in
-  (* The regions the original evaluates. When the coverage run does not finish,
-     nothing is pruned. *)
-  let hits =
-    match versions.profiler with
-    | Some profiler when has_emi ->
-      (match
-         run_all
-           [ checkable profiler ]
-           (Prelude.prune (Emi.covered (Markers.without_wrappers source)))
-       with
-       | [ Ran (Exited (0 | 2), _, err) ] -> Emi.hits err
-       | _ -> None)
-    | _ -> None
-  in
-  (* Compiles again without the zero_alloc test whose function the checker
-     rejects, if any. *)
-  let rec compile source =
-    if has_emi
-    then (
-      let original = Markers.without_wrappers source in
-      versions.emi
-      <- Option.fold ~none:original ~some:(fun hits -> Emi.pruned hits original) hits;
-      note_emi tc versions.emi);
-    let results = run_all ~source_for backends source in
-    let rejected =
-      List.find_map
-        (function
-          | Compile_error msg -> Zero_alloc.rejected msg
-          | Ran _ -> None)
-        results
-    in
-    match rejected with
-    | Some fn
-      when Text.contains source (Markers.marker Markers.zero_alloc_test.opening fn) ->
-      versions.erased <- Zero_alloc.drop fn versions.erased;
-      compile (Zero_alloc.drop fn source)
-    | _ -> source, results
-  in
-  let source, results = compile source in
-  let compile_error fn = function
-    | Compile_error msg -> fn msg
-    | Ran _ -> false
-  in
-  let save kind count why =
-    Option.iter
-      (fun dir ->
-         Out_channel.with_open_bin
-           (Filename.concat dir [%string "%{kind}%{Unix.getpid ()#Int}-%{count#Int}.ml"])
-           (fun oc ->
-              output_string oc [%string "(* %{kind} %{why} *)\n"];
-              List.iter
-                (fun b ->
-                   output_string
-                     oc
-                     [%string "(* backend %{b.name}: %{String.concat \" \" b.argv} *)\n"])
-                backends;
-              output_string oc source))
-      (Sys.getenv_opt "FUZZYCAML_SAVE")
-  in
+  match rejected with
+  | Some fn when Text.contains source (Markers.marker Markers.zero_alloc_test.opening fn)
+    ->
+    versions.erased <- Zero_alloc.drop fn versions.erased;
+    compile_and_run tc backends versions ~emi_hits (Zero_alloc.drop fn source)
+  | _ -> source, results
+;;
+
+(* Writes the program to FUZZYCAML_SAVE, headed by why it was saved and the
+   backends it was compiled with. *)
+let save backends source kind count why =
+  Option.iter
+    (fun dir ->
+       Out_channel.with_open_bin
+         (Filename.concat dir [%string "%{kind}%{Unix.getpid ()#Int}-%{count#Int}.ml"])
+         (fun oc ->
+            output_string oc [%string "(* %{kind} %{why} *)\n"];
+            List.iter
+              (fun b ->
+                 output_string
+                   oc
+                   [%string "(* backend %{b.name}: %{String.concat \" \" b.argv} *)\n"])
+              backends;
+            output_string oc source))
+    (Sys.getenv_opt "FUZZYCAML_SAVE")
+;;
+
+let compile_error fn = function
+  | Compile_error msg -> fn msg
+  | Ran _ -> false
+;;
+
+let crashed msg =
+  List.exists
+    (Text.contains msg)
+    [ "Fatal error"
+    ; "Assembler error"
+    ; "linking"
+    ; show_exit Hung
+    ; show_exit Out_of_memory
+    ]
+;;
+
+let timed_out msg = String.starts_with ~prefix:(show_exit Timeout ^ "\n") msg
+
+let printed_failure = function
+  | Ran (_, out, _) ->
+    String.starts_with ~prefix:Markers.failure out
+    || Text.contains out ("\n" ^ Markers.failure)
+  | Compile_error _ -> false
+;;
+
+(* Skips the program, or raises the failure its results show. *)
+let classify tc backends source results =
   let save_report kind count =
     save
+      backends
+      source
       kind
       count
       (String.map (fun c -> if c = '*' then '#' else c) (report backends results))
@@ -280,20 +302,9 @@ let check_source ~ox tc backends source versions =
     save_report "rejected" !rejected;
     assume tc false
   in
-  let crashed msg =
-    List.exists
-      (Text.contains msg)
-      [ "Fatal error"
-      ; "Assembler error"
-      ; "linking"
-      ; show_exit Hung
-      ; show_exit Out_of_memory
-      ]
-  in
   (* A compile that runs out of time or memory, when no other backend compiled
      quickly, is usually a big program on a loaded machine, but it can be a
      compiler blowup, so the program is saved. *)
-  let timed_out msg = String.starts_with ~prefix:(show_exit Timeout ^ "\n") msg in
   let skip_timeout () =
     incr timeouts;
     if List.exists (compile_error timed_out) results then save_report "slow" !timeouts;
@@ -336,18 +347,28 @@ let check_source ~ox tc backends source versions =
   (* A crash is a failure even if all backends agree. *)
   if List.exists crashed_running results
   then fail backends results (fun t -> Backend_crashed t) "backend crashed\n";
-  if
-    List.exists
-      (function
-        | Ran (_, out, _) ->
-          String.starts_with ~prefix:Markers.failure out
-          || Text.contains out ("\n" ^ Markers.failure)
-        | Compile_error _ -> false)
-      results
+  if List.exists printed_failure results
   then fail backends results (fun t -> Property_failed t) "property failed\n";
   match List.map observable results with
   | first :: rest when List.for_all (( = ) first) rest -> ()
   | _ -> fail backends results (fun t -> Backends_disagree t) "backends disagree\n"
+;;
+
+let check_source ~ox tc backends source versions =
+  let backends =
+    match !focus with
+    | None -> backends
+    | Some keep -> List.filteri (fun i _ -> List.mem i keep) backends
+  in
+  incr compiled;
+  let backends = List.map (checkable ~ox source) backends in
+  let emi_hits =
+    if List.exists (fun b -> b.version = Emi) backends
+    then emi_hits ~ox versions source
+    else None
+  in
+  let source, results = compile_and_run tc backends versions ~emi_hits source in
+  classify tc backends source results
 ;;
 
 let check ~ox ~effect_syntax backends tc =
