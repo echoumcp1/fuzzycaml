@@ -143,224 +143,256 @@ let modules ~index source =
     parts
 ;;
 
+let compile_timeout = 120.
+let run_timeout = 10.
+let exe dir = Filename.concat dir "prog.exe"
+let show_output status out err = [%string "%{show_exit status}\n%{out}%{err}"]
+
+(* Writes each backend's version of the program into its own directory under
+   [root], and returns the directory and the files. The toplevel takes one
+   script, so its program is not split into modules. *)
+let write_sources root backends sources =
+  List.mapi
+    (fun index (b, source) ->
+       let dir = Filename.concat root (string_of_int index) in
+       Sys.mkdir dir 0o755;
+       let files =
+         if is_toplevel b then [ "prog.ml", source ] else modules ~index source
+       in
+       List.iter
+         (fun (file, text) ->
+            Out_channel.with_open_bin (Filename.concat dir file) (fun oc ->
+              output_string oc text))
+         files;
+       dir, List.map (fun (file, _) -> Filename.concat dir file) files)
+    (List.combine backends sources)
+;;
+
+(* macOS scans each new executable on first launch, which can take up to 2s.
+   Bytecode avoids this by running prog.exe with ocamlrun. *)
+let run_command b dir =
+  if is_toplevel b
+  then b.argv @ [ "-w"; "-a"; "-nocwd"; Filename.concat dir "prog.ml" ]
+  else if is_bytecode b
+  then
+    [ Filename.concat
+        (Filename.dirname (compiler b))
+        (if debug_runtime b then "ocamlrund" else "ocamlrun")
+    ; exe dir
+    ]
+  else [ exe dir ]
+;;
+
+(* For each backend, the earlier backend whose compile it reuses: one that
+   differs from it only in its runtime, so it links that one's modules instead
+   of compiling the same program again. *)
+let reused_compiles backends sources =
+  let pairs = Array.of_list (List.combine backends sources) in
+  let same i j =
+    let b, source = pairs.(i)
+    and other, other_source = pairs.(j) in
+    (not (is_toplevel other))
+    && other.version = b.version
+    && without_debug_runtime other.argv = without_debug_runtime b.argv
+    && String.equal other_source source
+  in
+  List.init (Array.length pairs) (fun i ->
+    if is_toplevel (fst pairs.(i))
+    then None
+    else List.find_opt (same i) (List.init i Fun.id))
+;;
+
+(* Starts a process for each of [indices] and waits for them all, at most
+   [compile_timeout] and 2GB each. *)
+let spawn_all indices start =
+  let spawned = List.map (fun i -> i, start i) indices in
+  let finished =
+    wait_all
+      ~max_mb:2048
+      ~timeout:compile_timeout
+      (List.map (fun (_, (pid, _)) -> pid) spawned)
+  in
+  List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
+;;
+
+(* Compiles every backend's program, linking the modules of a reused compile
+   instead of compiling again. A link counts the time of the compile it reuses,
+   so its speed is compared like a compile's. A backend whose reused compile
+   failed reports that failure. *)
+let compile_all backends prepared reused =
+  let backend = Array.of_list backends in
+  let prepared = Array.of_list prepared in
+  let reused = Array.of_list reused in
+  let build i ~inputs ~include_dir =
+    let dir = fst prepared.(i) in
+    spawn
+      ~dir
+      (backend.(i).argv
+       @ [ "-w"; "-a"; "-nocwd"; "-I"; include_dir ]
+       @ inputs
+       @ [ "-o"; exe dir ])
+  in
+  let all = List.init (Array.length backend) Fun.id in
+  let compiled =
+    spawn_all
+      (List.filter (fun i -> reused.(i) = None) all)
+      (fun i ->
+         let dir, files = prepared.(i) in
+         if is_toplevel backend.(i)
+         then spawn ~dir [ "/usr/bin/true" ]
+         else build i ~inputs:files ~include_dir:dir)
+  in
+  let compiled_ok j = fst (snd (List.assoc j compiled)) = Exited 0 in
+  let linked =
+    spawn_all
+      (List.filter (fun i -> Option.fold reused.(i) ~none:false ~some:compiled_ok) all)
+      (fun i ->
+         let j = Option.get reused.(i) in
+         let dir, files = prepared.(j) in
+         let ext = if is_bytecode backend.(i) then ".cmo" else ".cmx" in
+         let objects =
+           List.map (fun file -> Filename.remove_extension file ^ ext) files
+         in
+         build i ~inputs:objects ~include_dir:dir)
+  in
+  List.map
+    (fun i ->
+       match reused.(i) with
+       | None -> List.assoc i compiled
+       | Some j ->
+         let source_output, (source_status, source_seconds) = List.assoc j compiled in
+         (match List.assoc_opt i linked with
+          | Some (output, (status, seconds)) -> output, (status, source_seconds +. seconds)
+          | None -> source_output, (source_status, source_seconds)))
+    all
+;;
+
+(* Whether a backend that [comparable] accepts finished in under a tenth of
+   [timeout]. *)
+let another_finished_quickly ~timeout ~comparable backends finished =
+  List.exists2
+    (fun other (status, seconds) -> comparable other status && seconds < timeout /. 10.)
+    backends
+    finished
+;;
+
+(* A compile that times out or runs out of memory is a compiler bug when the
+   same compiler compiled another backend's program quickly, and a program too
+   big to compile otherwise. The erased program is simplified and compiled with
+   few optimizations, so its speed says nothing about the original and does not
+   count here. *)
+let classify_compiles backends compiled =
+  let compiled_quickly b =
+    another_finished_quickly
+      ~timeout:compile_timeout
+      ~comparable:(fun other status ->
+        (not (is_toplevel other))
+        && other.version <> Erased
+        && compiler other = compiler b
+        && status = Exited 0)
+      backends
+      compiled
+  in
+  List.map2
+    (fun b (status, _) ->
+       match status with
+       | Timeout when compiled_quickly b && not (Toggles.slow_to_compile b) -> Hung
+       | Out_of_memory when not (compiled_quickly b) -> Timeout
+       | status -> status)
+    backends
+    compiled
+;;
+
+(* Bytecode, the debug runtime and heap verification are much slower, so a
+   timeout is compared only with backends of the same kind. The variant adds
+   collections that can run in a loop. The toplevel also compiles as it runs,
+   so it is compared with none. *)
+let kind b =
+  if is_toplevel b
+  then None
+  else
+    Some
+      { bytecode = is_bytecode b
+      ; debug_runtime = debug_runtime b
+      ; verifies_heap = Text.contains b.heap "V=1"
+      ; variant = b.version = Variant
+      }
+;;
+
+(* A program that allocates without bound is one that does not stop, and left
+   running it fills swap and so the disk. *)
+let classify_runs backends ran =
+  let ran =
+    List.map
+      (fun (status, seconds) ->
+         (if status = Out_of_memory then Timeout else status), seconds)
+      ran
+  in
+  let finished_quickly b =
+    kind b <> None
+    && another_finished_quickly
+         ~timeout:run_timeout
+         ~comparable:(fun other status -> kind other = kind b && status <> Timeout)
+         backends
+         ran
+  in
+  List.map2
+    (fun b (status, _) -> if status = Timeout && finished_quickly b then Hung else status)
+    backends
+    ran
+;;
+
+let rec combine compiles compiled runs ran =
+  match compiles, compiled, runs, ran with
+  | [], [], [], _ -> []
+  | cout :: compiles, status :: compiled, None :: runs, ran ->
+    let out, err = cout () in
+    Compile_error (show_output status out err) :: combine compiles compiled runs ran
+  | _ :: compiles, _ :: compiled, Some (_, rout) :: runs, status :: ran ->
+    let out, err = rout () in
+    Ran (status, out, err) :: combine compiles compiled runs ran
+  | _ -> assert false
+;;
+
+(* The toplevel reports a type error or compiler crash when it runs. *)
+let compiled_late b = function
+  | Ran ((Exited 2 as status), out, err)
+    when is_toplevel b
+         && (Text.contains err "Error:" || Text.contains err ">> Fatal error") ->
+    Compile_error (show_output status out err)
+  | result -> result
+;;
+
 let run_all ?(source_for = Fun.const Fun.id) backends source =
   let root = Filename.temp_dir "fuzzycaml" "" in
   Fun.protect
     ~finally:(fun () ->
       ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; root ])))
     (fun () ->
-       let prepared =
-         List.mapi
-           (fun index b ->
-              let dir = Filename.concat root (string_of_int index) in
-              Sys.mkdir dir 0o755;
-              (* The toplevel takes one script, so the program is not split into
-                 modules. *)
-              let files =
-                if is_toplevel b
-                then [ "prog.ml", source_for b source ]
-                else modules ~index (source_for b source)
-              in
-              List.iter
-                (fun (file, text) ->
-                   Out_channel.with_open_bin (Filename.concat dir file) (fun oc ->
-                     output_string oc text))
-                files;
-              dir, List.map (fun (file, _) -> Filename.concat dir file) files)
-           backends
-       in
+       let sources = List.map (fun b -> source_for b source) backends in
+       let prepared = write_sources root backends sources in
        let dirs = List.map fst prepared in
-       let exe dir = Filename.concat dir "prog.exe" in
-       (* macOS scans each new executable on first launch, which can take up to
-          2s. Bytecode avoids this by running prog.exe with ocamlrun. *)
-       let run b dir =
-         if is_toplevel b
-         then b.argv @ [ "-w"; "-a"; "-nocwd"; Filename.concat dir "prog.ml" ]
-         else if is_bytecode b
-         then
-           [ Filename.concat
-               (Filename.dirname (compiler b))
-               (if debug_runtime b then "ocamlrund" else "ocamlrun")
-           ; exe dir
-           ]
-         else [ exe dir ]
-       in
-       let compile_timeout = 120. in
-       (* A backend that differs from an earlier one only in its runtime links
-          that one's modules instead of compiling the same program again. *)
-       let backend = Array.of_list backends in
-       let prepared = Array.of_list prepared in
-       let source = Array.map (fun b -> source_for b source) backend in
-       let links_from i =
-         let b = backend.(i) in
-         let same j =
-           (not (is_toplevel backend.(j)))
-           && backend.(j).version = b.version
-           && without_debug_runtime backend.(j).argv = without_debug_runtime b.argv
-           && String.equal source.(j) source.(i)
-         in
-         if is_toplevel b then None else List.find_opt same (List.init i Fun.id)
-       in
-       let links_from = Array.init (Array.length backend) links_from in
-       let build i ~inputs ~include_dir =
-         let dir = fst prepared.(i) in
-         spawn
-           ~dir
-           (backend.(i).argv
-            @ [ "-w"; "-a"; "-nocwd"; "-I"; include_dir ]
-            @ inputs
-            @ [ "-o"; exe dir ])
-       in
-       let spawn_all indices start =
-         let spawned = List.map (fun i -> i, start i) indices in
-         let finished =
-           wait_all
-             ~max_mb:2048
-             ~timeout:compile_timeout
-             (List.map (fun (_, (pid, _)) -> pid) spawned)
-         in
-         List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
-       in
-       let all = List.init (Array.length backend) Fun.id in
-       let compiled =
-         spawn_all
-           (List.filter (fun i -> links_from.(i) = None) all)
-           (fun i ->
-              let dir, files = prepared.(i) in
-              if is_toplevel backend.(i)
-              then spawn ~dir [ "/usr/bin/true" ]
-              else build i ~inputs:files ~include_dir:dir)
-       in
-       let compiled_ok j = fst (snd (List.assoc j compiled)) = Exited 0 in
-       let linked =
-         spawn_all
-           (List.filter
-              (fun i -> Option.fold links_from.(i) ~none:false ~some:compiled_ok)
-              all)
-           (fun i ->
-              let j = Option.get links_from.(i) in
-              let dir, files = prepared.(j) in
-              let ext = if is_bytecode backend.(i) then ".cmo" else ".cmx" in
-              let objects =
-                List.map (fun file -> Filename.remove_extension file ^ ext) files
-              in
-              build i ~inputs:objects ~include_dir:dir)
-       in
-       (* A link counts the time of the compile it reuses, so its speed is compared
-          like a compile's. A backend whose compile failed reports that failure. *)
        let compiles, compiled =
-         List.map
-           (fun i ->
-              match links_from.(i) with
-              | None -> List.assoc i compiled
-              | Some j ->
-                let source_output, (source_status, source_seconds) =
-                  List.assoc j compiled
-                in
-                (match List.assoc_opt i linked with
-                 | Some (output, (status, seconds)) ->
-                   output, (status, source_seconds +. seconds)
-                 | None -> source_output, (source_status, source_seconds)))
-           all
-         |> List.split
+         List.split (compile_all backends prepared (reused_compiles backends sources))
        in
-       (* A compile that times out or runs out of memory is a compiler bug when
-          the same compiler compiled another backend's program quickly, and a
-          program too big to compile otherwise. The erased program is simplified
-          and compiled with few optimizations, so its speed says nothing about
-          the original and does not count here. *)
-       let compiled =
-         let compiled_quickly b =
-           List.exists2
-             (fun other (status, seconds) ->
-                (not (is_toplevel other))
-                && other.version <> Erased
-                && compiler other = compiler b
-                && status = Exited 0
-                && seconds < compile_timeout /. 10.)
-             backends
-             compiled
-         in
-         List.map2
-           (fun b (status, _) ->
-              match status with
-              | Timeout when compiled_quickly b && not (Toggles.slow_to_compile b) -> Hung
-              | Out_of_memory when not (compiled_quickly b) -> Timeout
-              | status -> status)
-           backends
-           compiled
-       in
+       let compiled = classify_compiles backends compiled in
        let runs =
          List.map2
            (fun (b, dir) status ->
               match status with
-              | Exited 0 -> Some (spawn ~env:(run_env b) ~dir (run b dir))
+              | Exited 0 -> Some (spawn ~env:(run_env b) ~dir (run_command b dir))
               | _ -> None)
            (List.combine backends dirs)
            compiled
-       in
-       let run_timeout = 10. in
-       (* A program that allocates without bound is one that does not stop, and
-          left running it fills swap and so the disk. *)
-       let ran =
-         wait_all ~max_mb:512 ~timeout:run_timeout (List.filter_map (Option.map fst) runs)
-         |> List.map (fun (status, seconds) ->
-           (if status = Out_of_memory then Timeout else status), seconds)
        in
        let ran_backends =
          List.filter_map
            (fun (b, run) -> Option.map (fun _ -> b) run)
            (List.combine backends runs)
        in
-       (* Bytecode, the debug runtime and heap verification are much slower, so a
-          timeout is compared only with backends of the same kind. The variant
-          adds collections that can run in a loop. The toplevel also compiles as
-          it runs, so it is compared with none. *)
-       let kind b =
-         if is_toplevel b
-         then None
-         else
-           Some
-             { bytecode = is_bytecode b
-             ; debug_runtime = debug_runtime b
-             ; verifies_heap = Text.contains b.heap "V=1"
-             ; variant = b.version = Variant
-             }
-       in
-       let finished_quickly b =
-         kind b <> None
-         && List.exists2
-              (fun other (status, seconds) ->
-                 kind other = kind b && status <> Timeout && seconds < run_timeout /. 10.)
-              ran_backends
-              ran
-       in
        let ran =
-         List.map2
-           (fun b (status, _) ->
-              if status = Timeout && finished_quickly b then Hung else status)
-           ran_backends
-           ran
-       in
-       let rec combine compiles compiled runs ran =
-         match compiles, compiled, runs, ran with
-         | [], [], [], _ -> []
-         | cout :: compiles, status :: compiled, None :: runs, ran ->
-           let out, err = cout () in
-           Compile_error [%string "%{show_exit status}\n%{out}%{err}"]
-           :: combine compiles compiled runs ran
-         | _ :: compiles, _ :: compiled, Some (_, rout) :: runs, status :: ran ->
-           let out, err = rout () in
-           Ran (status, out, err) :: combine compiles compiled runs ran
-         | _ -> assert false
-       in
-       (* The toplevel reports a type error or compiler crash when it runs. *)
-       let compiled_late b = function
-         | Ran ((Exited 2 as status), out, err)
-           when is_toplevel b
-                && (Text.contains err "Error:" || Text.contains err ">> Fatal error") ->
-           Compile_error [%string "%{show_exit status}\n%{out}%{err}"]
-         | result -> result
+         wait_all ~max_mb:512 ~timeout:run_timeout (List.filter_map (Option.map fst) runs)
+         |> classify_runs ran_backends
        in
        combine compiles compiled runs ran
        |> List.map2 compiled_late backends
@@ -379,7 +411,7 @@ let observable = function
 let report backends results =
   let body = function
     | Compile_error msg -> [%string "compile error\n%{msg}"]
-    | Ran (status, out, err) -> [%string "%{show_exit status}\n%{out}%{err}"]
+    | Ran (status, out, err) -> show_output status out err
   in
   List.fold_left2
     (fun groups b r ->
