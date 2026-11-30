@@ -31,9 +31,11 @@ let stack_allocation ctx expr bound_ty env =
   | _ -> None
 ;;
 
-(* A call that passes a local in scope to a new function. Without [@nontail],
-   the type checker must reject the call when it is in tail position, since the
-   local's region ends before the callee runs. *)
+(* A call that passes a local in scope to a new function. The local's region
+   ends before a call in tail position runs, so the type checker rejects one
+   there, directly or through a primitive. The call is marked [@nontail], or
+   bound and returned, which keeps it out of tail position unless the compiler
+   wrongly makes it a tail call. *)
 let local_call ?local ctx env ty gen =
   let local, local_ty =
     match local with
@@ -46,14 +48,15 @@ let local_call ?local ctx env ty gen =
   let body = gen.expr (bind (bind_local (closure env) param local_ty) extra Int) ty in
   let mode = ox_syntax " @ local" "" in
   let attr = pick ctx [ ""; "[@inline never]" ] in
-  (* Only a call through a primitive may lack [@nontail]: a correct type checker
-     rejects a direct call in tail position without it. *)
-  let primitive = flip ctx in
   let call =
-    Calls.call ~primitive ctx ~values:(not (restricted ty)) fn [ local; gen.expr env Int ]
+    Calls.call ctx ~values:(not (restricted ty)) fn [ local; gen.expr env Int ]
   in
   let call =
-    if (not primitive) || flip ~p:0.6 ctx then [%string "(%{call} [@nontail])"] else call
+    if flip ~p:0.4 ctx
+    then (
+      let result = fresh ctx "r" in
+      [%string "(let %{result} = %{call} in %{result})"])
+    else [%string "(%{call} [@nontail])"]
   in
   [%string
     "(let%{attr} %{fn} (%{param} : %{local_ty#Ty}%{mode}) (%{extra} : int) : %{ty#Ty} = \
