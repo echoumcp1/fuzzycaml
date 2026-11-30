@@ -1,8 +1,9 @@
 (* Equivalence modulo inputs: an expression between (*<k*) and (*>k*) that the
    original never evaluates can be replaced with any expression of its type,
-   here one generated in its place and kept in [regions], and the output must
-   not change. Only the regions drawn as prunable are replaced, so dead code
-   also varies. *)
+   here a literal or one generated in its place, kept in [regions], and the
+   output must not change. A literal shrinks the code around it and a generated
+   expression changes it. Only the regions drawn as prunable are replaced, so
+   dead code also varies. *)
 type region =
   { key : string
   ; replacement : string

@@ -141,7 +141,9 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
           then (
             let key = fresh ctx "emi" in
             let replacement =
-              without_checks (fun () -> (gen ctx (depth - 1)).expr env ty)
+              if flip ctx
+              then literal ctx ty
+              else without_checks (fun () -> (gen ctx (depth - 1)).expr env ty)
             in
             let prunable = flip ctx in
             if not !erase

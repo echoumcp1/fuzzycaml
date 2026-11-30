@@ -60,7 +60,7 @@ With `--props`, fuzzycaml compiles several versions of each program and checks t
 - Original. The `toggles` backend compiles the generated program. The program reads the allocation counter before and after calling each `[@zero_alloc]` function and prints a failure if the function allocates.
 - Variant. The generator wraps values in code that should return them unchanged, such as `(try raise (E x) with E v -> v)`. Some wrappers also check the returned value and print a failure if it changed.
 - Erased. The generator removes optimization hints and rewrites OxCaml syntax as plain OCaml (`let local_ p = stack_ (a, b)` becomes `let p = (a, b)`). The fuzzer builds this version with `-Oclassic` and with upstream OCaml.
-- EMI (equivalence modulo inputs). The generator marks some expressions as regions. The `toggles` backend builds the original without its drawn flags, and a coverage run records which regions the program evaluates. For each unvisited region, Hegel decides whether to keep it or generate a replacement expression. The compiler has different code to optimize, and the output should stay the same because the program never evaluates the replacements.
+- EMI (equivalence modulo inputs). The generator marks some expressions as regions. The `toggles` backend builds the original without its drawn flags, and a coverage run records which regions the program evaluates. For each unvisited region, Hegel decides whether to keep it or replace it with a literal or a generated expression. The compiler has different code to optimize, and the output should stay the same because the program never evaluates the replacements.
 
 ## LLM workflow
 
