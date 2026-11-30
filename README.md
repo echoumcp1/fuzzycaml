@@ -1,32 +1,35 @@
 # WARNING
 
-This fuzzer is an experiment in autonomous software development by large language models and external shrinking passes. I used Claude Opus 5.5 on medium effort and instrumented Hegel locally to provide information on generation time, shrink time, shrink passes, and shrink failures, among other metrics. Claude used this data to improve generation. I also periodically checked the programs Claude produced and suggested fixes or improvements, but almost all of the code in this repository is not human checked. 
+This fuzzer is an experiment in autonomous software development by large language models. I used Claude Opus 5.5 and Claude Fable 5.2 and instrumented Hegel locally to provide information on generation time, shrink time, shrink passes, and shrink failures, among other metrics. Claude used this data to improve generation. I also periodically checked the generated programs and suggested fixes or improvements, but almost all of the code in this repository is not human checked.
 
-# About
-fuzzycaml generates random OCaml programs, compiles and runs them with several compilers and flag sets, and reports compilation failures, crashes, and output mismatches. Failing programs are shrunk with Hegel before they are reported.
+## About
 
-# How to use
-You need the `hegel` opam package and the libhegel shared library (set `HEGEL_LIBHEGEL_PATH` if it is not found).
+fuzzycaml generates random O(x)Caml programs that terminate normally and have deterministic outputs, then compiles and runs them with several compilers and sets of flags. When compilation fails, a program crashes, or the outputs differ, fuzzycaml uses Hegel to shrink the failing program before reporting it.
+
+## Quickstart
+
+fuzzycaml uses [`hegel`](https://opam.ocaml.org/packages/hegel/) to generate and shrink programs. Install it, then build and run the fuzzer.
 
 ```
 dune build
 dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 ```
 
-- `TEST_CASES`: number of programs to try (default 200, or 5 with `--sample`).
-- `--sample`: print the generated programs instead of testing them, separated by `(* ---- *)`.
-- `--ox`: generate OxCaml-only features and test only OxCaml (flambda2) switches.
-- `--props`: check one OxCaml compiler against itself: wrappers that keep a program's meaning, `[@zero_alloc]` functions that must not allocate, the program with OxCaml syntax and optimization hints erased (built with `-Oclassic`), and the program with code it never runs replaced must all print the same output.
+- `TEST_CASES` sets how many programs to generate and test. The default is 200, or 5 with `--sample`.
+- `--sample` prints generated programs without testing them, separated by `(* ---- *)`.
+- `--ox` enables OxCaml-only features and limits testing to OxCaml (flambda2) switches.
+- `--props` enables Props mode, described below.
 
-Environment variables:
-- `FUZZYCAML_SWITCHES=a,b`: use only these opam switches, in this order; the first is the reference.
-- `FUZZYCAML_EXTRA="name=compiler flags;..."`: add backends.
-- `FUZZYCAML_DATABASE=dir`: save failures in Hegel's database at `dir`, so a later run replays them first.
-- `FUZZYCAML_REPLAY=blob`: replay a failure blob (printed after a failure as `rerun with`) and report it as is, without shrinking; fails if it no longer reproduces.
-- `FUZZYCAML_FEATURES=a,b`: enable these features in every program (see `all_features` in `lib/generator/config.ml`).
-- `FUZZYCAML_SWARM=a,b`: draw each program's features from these only.
-- `FUZZYCAML_SWARM_P=0.2`: turn each feature on with this probability (default 0.5).
-- `FUZZYCAML_SAVE=dir`: write rejected programs to `dir/rejected<pid>-<n>.ml` and ones whose compile timed out to `dir/slow<pid>-<n>.ml`.
+## Environment variables
+
+- `FUZZYCAML_SWITCHES=a,b` limits testing to the listed opam switches in that order.
+- `FUZZYCAML_EXTRA="name=compiler flags;..."` adds backends.
+- `FUZZYCAML_DATABASE=dir` saves failures in Hegel's database at `dir`. Later runs replay saved failures first.
+- `FUZZYCAML_REPLAY=blob` replays the blob from the failure report's `rerun with` line and reports the failure without shrinking. The replay fails if it can't reproduce the failure.
+- `FUZZYCAML_FEATURES=a,b` enables these features in every program.
+- `FUZZYCAML_SWARM=a,b` limits each program's random feature selection to this list.
+- `FUZZYCAML_SWARM_P=0.2` sets the probability of enabling each feature. The default is 0.5.
+- `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out during compilation to `dir/slow<pid>-<n>.ml`.
 
 ## Long runs
 
@@ -37,80 +40,47 @@ FUZZYCAML_EXTRA="ocaml-5.5.1/ocamlc=$(opam var --switch ocaml-5.5.1 bin)/ocamlc 
 ./watch.sh <dir>
 ```
 
-`run.sh` copies the built binary to `<dir>/fuzz.exe` and starts `<workers>` fuzzers. Each fuzzer stops at its first failure and is restarted. The run ends after `<hours>` or when `<dir>/stop` exists. When time is up, fuzzers that are shrinking a failure are left to finish; `stop` ends them too. To update the fuzzers during a run, `mv` a new binary over `<dir>/fuzz.exe`; workers pick it up when they restart.
+`run.sh` copies the built binary to `<dir>/fuzz.exe` and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. At the time limit, fuzzers already shrinking a failure can finish, but the other ways end fuzzers mid-shrink. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
 
-Output in `<dir>`:
+The run writes these files to `<dir>`.
 ```
-w<w>-<i>.log   log of worker w's i-th fuzzer; a failure ends with the shrunk program
+w<w>-<i>.log   log of worker w's i-th fuzzer. A failure ends with the shrunk program
 db/w<w>-<i>/   its Hegel database, which keeps the failure even if the log is cut short
 saved/         programs that were rejected or compiled too slowly
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
 ```
 
-`watch.sh` exits when a log contains a failure and prints its name. It stops the run if more than 40 logs appear (workers failing at startup) or if less than 10GB of disk is free.
-
-# Layout
-
-```
-bin/fuzzycaml.ml      command line
-lib/text.ml           string search
-lib/run/              backend discovery and flags, compiling and running, checking
-lib/types/            types, literals, patterns, printers, drawing types
-lib/generator/        generation state, prelude, expressions and whole programs
-lib/generator/neon.ml arm64 vectors: NEON builtins, and lane-wise versions for the erased program
-lib/forms/            one module per generator feature
-lib/props/            versions of a program for --props: wrappers, EMI, zero_alloc tests
-run.sh, watch.sh      long runs
-```
-
-# Generated programs
-Programs are well typed, terminate, and have deterministic output:
-- Subexpressions with effects are let-bound, since evaluation order is unspecified.
-- NaNs print as `nan`, and `compare` results go through `sgn`.
-- Division, `mod` and `String.sub` go through total helpers in the prelude. Loop bounds and recursion counters are masked.
-- The only exceptions raised on purpose are `Exit`, `Invalid_argument` from out-of-bounds stores, and `Sys.Break` from interrupt callbacks, each only inside a handler for it.
-
-A program has a prelude, up to four type declarations, optional effect declarations and atomics, and one to six top-level bindings. Each binding is printed:
-
-```ocaml
-let v3 : (int * string) list = <expression>
-let () = print_endline (<printer for (int * string) list> v3)
-```
-
-Types are `int`, `bool`, `float`, `char`, `int64`, `string`, lists, options, pairs, functions, arrays, and declared records and variants (including polymorphic variants). With `--ox` there are also `float32`, small and unboxed integers, `float#` and other unboxed numbers, unboxed tuples and records, and `or_null`. The `layouts` feature puts unboxed values under kind annotations, in lists, options and refs, and in top-level bindings.
-
-Each program enables a random subset of features, listed on its first line as `(* features: ... *)`. Disabled features are never generated, and enabled ones are weighted up. With the `modules` feature, the program is split at each `(* module boundary *)` line into modules compiled without `-opaque`, and the variant version stays one module.
-
-The generator prefers variables that are not used yet, so that function parameters are not dead. Every choice is a Hegel draw and every expression is a span, so shrinking can remove features, flags and subexpressions and still produce a well-typed program.
-
-An expression's span consists of the choices for its type and for the actual expression. They are forced where the
-context fixes the type (e.g. the operands of `+`) and drawn where it does not (e.g. a `let`-bound expression). Whether
-an expression is a leaf is a choice to allow the shrinker to trim expression trees. Different choices can give the same
-program, so the fuzzer compiles each program once and caches the result.
+When `watch.sh` finds a failure, it prints the log name and exits. It stops the run if more than 40 logs appear or free disk space drops below 10 GB.
 
 ## Props mode
-With `--props`, each program is compiled in several versions that must print the same output:
-- Original: the program as generated, compiled by the toggles backend. It includes `[@zero_alloc]` functions, each called between two reads of the allocation counter; one that allocates prints a failure.
-- Variant: values wrapped in code that returns them unchanged, such as `(try raise (E x) with E v -> v)`. Some wrappers also print a failure if the value changed.
-- Erased: OxCaml syntax replaced by plain OCaml (`let local_ p = stack_ (a, b)` becomes `let p = (a, b)`), optimization hints removed, built with `-Oclassic` and by upstream OCaml.
-- EMI (equivalence modulo inputs): some expressions are marked as regions. A coverage run of the original, built by the toggles backend without its drawn flags, records which regions it evaluates. Each region it never reached is replaced by another expression generated for the same place, or kept, by a draw that shrinking can change. Since that code never runs, the output must not change, but the compiler sees a different program to optimize. If the coverage run does not finish, nothing is replaced.
 
-# Backends
-Each opam switch adds these backends:
-- Without `--ox` (OxCaml switches are skipped): `ocamlc`, `ocamlopt`, `ocamlopt -linscan`. Non-flambda switches add `ocamlopt -unsafe -inline 1000`, `-compact -no-float-const-prop -no-insn-sched` and `-inline 200 -g`. Flambda switches add `-O3`, `-Oclassic`, `-O3 -linscan`, and an aggressive `-O3`.
-- With `--ox` (flambda2 switches only): `ocamlc`, `ocamlopt` at `-Oclassic`, the default level and `-O3`, and a toggles backend that draws an optimization level and a set of flags for each program.
-- Both add the toplevel, `ocaml`, which runs the program as a script.
+With `--props`, fuzzycaml compiles several versions of each program and checks that they all print the same output. It uses the `toggles` backend, an OxCaml `ocamlopt` configuration that randomly picks an optimization level and extra flags for each program.
 
-`ocamlc` and one native backend per switch use the debug runtime. Each program's toggles build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends also with `-dflambda-invariants`. The first backend that compiles is the reference. A release `ocamlc` can be added as a second reference with `FUZZYCAML_EXTRA`; a mismatch against it alone may be a bug fixed in trunk.
+- Original. The `toggles` backend compiles the generated program. The program reads the allocation counter before and after calling each `[@zero_alloc]` function and prints a failure if the function allocates.
+- Variant. The generator wraps values in code that should return them unchanged, such as `(try raise (E x) with E v -> v)`. Some wrappers also check the returned value and print a failure if it changed.
+- Erased. The generator removes optimization hints and rewrites OxCaml syntax as plain OCaml (`let local_ p = stack_ (a, b)` becomes `let p = (a, b)`). The fuzzer builds this version with `-Oclassic` and with upstream OCaml.
+- EMI (equivalence modulo inputs). The generator marks some expressions as regions. The `toggles` backend builds the original without its drawn flags, and a coverage run records which regions the program evaluates. For each unvisited region, Hegel decides whether to keep it or generate a replacement expression. The compiler has different code to optimize, and the output should stay the same because the program never evaluates the replacements.
 
-Backends compile in parallel in separate temporary directories with `-w -a` and a cleaned environment. Compilation times out after 120 s and execution after 10 s. Programs that time out are discarded.
+## LLM workflow
 
-# Results
-For each program, in order:
-1. No backend compiled it: failure if any output has `Fatal error` or an assembler or linker error; otherwise a generator bug, which is saved and skipped.
-2. A run timed out: discarded.
-3. A backend was killed by a signal or raised an uncaught exception other than `Exit`: failure.
-4. Backends differ in compile result, exit status, or output: failure.
+The LLM starts a long run and keeps `watch.sh` running in the background. When the watcher reports a failure, the LLM first checks if the failure was caused by a buggy generator (e.g. generating an ill-typed program). Otherwise, the LLM:
 
-During shrinking, only the reference and the first disagreeing backend are run. The report shows the shrunk program, the backends grouped by result, and a `failure_blobs` line that reproduces it. At the end, the fuzzer prints how many programs it ran and compiled, timed out, and were rejected. Known compiler bugs are fixed in the switches the runs use, not matched.
+- moves the failing log out of the run and restarts the watcher,
+- finishes Hegel's shrinking from the run's database if the run was cut short, then shrinks compiler crashes further with Chamelon,
+- checks whether the failure reproduces on unpatched compilers,
+- searches existing issues and pull requests for the bug,
+- writes a bug report for review with only the failing program, the command to compile/run it, and any other information discovered from watching shrinking, such as which constructs and flags are necessary to reproduce the bug.
+- patch the bug in the local switch, so the same bug does not keep ending runs
+
+In some cases, if the generated program is still fairly large, I ask the LLM to use LLDB while stepping through the program to find a possible root cause, then have it construct a smaller program to trigger the bug. In the past, I only used an error message string match to check if a failure was already known, but this was brittle and caused numerous false positives and false negatives.
+
+## Backends
+
+- Without `--ox`, fuzzycaml skips OxCaml switches. It uses `ocamlc`, `ocamlopt`, and `ocamlopt -linscan`. Non-flambda switches add `ocamlopt -unsafe -inline 1000`, `-compact -no-float-const-prop -no-insn-sched` and `-inline 200 -g`. Flambda switches add `-O3`, `-Oclassic`, `-O3 -linscan`, and `-O3 -unbox-closures -inline 1000 -rounds 4 -inline-max-depth 3 -remove-unused-arguments -unsafe -runtime-variant d`.
+- With `--ox`, fuzzycaml uses flambda2 switches only. It runs `ocamlc`, three `ocamlopt` builds at `-Oclassic`, the default optimization level, and `-O3`, and a build with the `toggles` backend.
+- Each switch also adds the `ocaml` toplevel, which runs the program as a script.
+
+`ocamlc` and one native backend per switch use the debug runtime. Each program's `toggles` build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends with `-dflambda-invariants`. Use `FUZZYCAML_EXTRA` to include a release build of `ocamlc` in the comparison.
+
+fuzzycaml discards programs that hit the 120-second compilation timeout or the 10-second execution timeout.

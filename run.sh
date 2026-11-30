@@ -13,6 +13,8 @@ dune build bin/fuzzycaml.exe
 cp _build/default/bin/fuzzycaml.exe $L/fuzz.new && chmod +w $L/fuzz.new && mv -f $L/fuzz.new $L/fuzz.exe
 set +e
 echo $$ > $L/run.pid
+# workers ignore SIGINT as background jobs, so an interrupt stops the run as the stop file does
+trap 'touch $L/stop' INT TERM
 end=$(( $(date +%s) + hours * 3600 ))
 for w in $(seq 1 $workers); do
   ( i=0; while [ $(date +%s) -lt $end ] && [ ! -e $L/stop ]; do i=$((i+1))
