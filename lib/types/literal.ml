@@ -35,6 +35,7 @@ let rec float_literal ctx =
     ; (fun () -> "min_float")
     ; (fun () -> "epsilon_float")
     ; (fun () -> "0x0.0000000000001p-1022")
+    ; (fun () -> paren (Printf.sprintf "%h" (float_of_int (int_in ctx (-3) 2) +. 0.5)))
     ; (fun () ->
         paren
           (Printf.sprintf
@@ -43,20 +44,34 @@ let rec float_literal ctx =
     ; (fun () -> [%string "(Int64.float_of_bits %{float_bits ctx})"])
     ]
 
+(* Halves round differently to even and away from zero. Powers of two near the
+   integer widths bound conversions to integers, and NaNs carry any payload. *)
 and float_bits ctx =
+  let power exponent = Int64.bits_of_float (Float.ldexp 1. exponent) in
   let edge =
-    [ 1L
-    ; 0x000fffffffffffffL
-    ; 0x0010000000000000L
-    ; 0x7fefffffffffffffL
-    ; 0x7ff0000000000000L
-    ; 0x7ff0000000000001L
-    ; 0x7ff8000000000001L
-    ; 0x3ff0000000000000L
-    ; Int64.bits_of_float (Float.ldexp 1. (int_in ctx (-1074) 1023))
-    ]
+    choose
+      ctx
+      [ (fun () ->
+          pick
+            ctx
+            [ 1L
+            ; 0x000fffffffffffffL
+            ; 0x0010000000000000L
+            ; 0x7fefffffffffffffL
+            ; 0x7ff0000000000000L
+            ; 0x7ff0000000000001L
+            ; 0x7ff8000000000001L
+            ; 0x3ff0000000000000L
+            ])
+      ; (fun () -> power (int_in ctx (-1074) 1023))
+      ; (fun () -> power (pick ctx [ 7; 15; 31; 52; 53; 62; 63 ]))
+      ; (fun () ->
+          Int64.logor
+            0x7ff0000000000001L
+            (Int64.logand (Int64.of_int (Draw.unbounded ctx.tc)) 0x000fffffffffffffL))
+      ]
   in
-  let bits = Int64.add (pick ctx edge) (Int64.of_int (int_in ctx (-1) 1)) in
+  let bits = Int64.add edge (Int64.of_int (int_in ctx (-1) 1)) in
   show_int64 (if flip ctx then Int64.logor bits Int64.min_int else bits)
 ;;
 
