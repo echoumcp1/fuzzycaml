@@ -50,7 +50,6 @@ let start_program ~ox ~effect_syntax tc =
   if not (Draw.replaying ()) then Draw.recorded := [];
   if not !erase then Emi.regions := [];
   ox_mode := ox;
-  extended_variants := [];
   let listed name =
     let names =
       Option.fold ~none:[] ~some:(Text.split_nonempty ',') (Sys.getenv_opt name)
@@ -86,11 +85,8 @@ let start_program ~ox ~effect_syntax tc =
        (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
        all_features;
   effect_syntax_on := effect_syntax;
-  not_first_order_decls := [||];
-  unboxed_record_decls := [||];
-  unboxed_twins := [];
-  conversions := [];
-  inline_records := []
+  Declared.reset ();
+  conversions := []
 ;;
 
 (* The program's top-level items in reverse order, each with the names it
@@ -102,18 +98,18 @@ let add_item items ?(names = []) text = items.items <- (names, text) :: items.it
 let declare ctx items decl =
   let index = Array.length ctx.decls in
   ctx.decls <- Array.append ctx.decls [| decl |];
-  not_first_order_decls
+  Declared.not_first_order
   := Array.append
-       !not_first_order_decls
+       !Declared.not_first_order
        [| (match decl with
            | Record fields -> List.exists (fun field -> has_unboxed field.ty) fields
            | URecord _ -> true
            | Variant constructors ->
              List.exists (fun (_, args) -> List.exists has_unboxed args) constructors)
        |];
-  unboxed_record_decls
+  Declared.unboxed_records
   := Array.append
-       !unboxed_record_decls
+       !Declared.unboxed_records
        [| (match decl with
            | URecord _ -> true
            | _ -> false)
@@ -124,7 +120,7 @@ let declare ctx items decl =
          match ctx.decls.(parent) with
          | Variant constructors -> parent, constructors
          | Record _ | URecord _ -> assert false)
-      (List.assoc_opt index !extended_variants)
+      (List.assoc_opt index !Declared.extended_variants)
   in
   add_item items ~names:(decl_names index decl) (declaration ?parent index decl);
   index
@@ -163,7 +159,7 @@ let declare_types ctx items ~ox =
           items
           (URecord (List.map (fun field -> "u" ^ field.name, field.ty) fields))
       in
-      unboxed_twins := (index, unboxed) :: !unboxed_twins
+      Declared.unboxed_twins := (index, unboxed) :: !Declared.unboxed_twins
     | _ -> ())
 ;;
 
@@ -344,7 +340,7 @@ let program ~ox ~effect_syntax tc =
   in
   let gen = gen ctx depth in
   let upcast_candidates =
-    match !extended_variants with
+    match !Declared.extended_variants with
     | (child, _) :: _ -> [ Named child ]
     | [] -> []
   in

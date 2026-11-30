@@ -49,7 +49,7 @@ let rec printer = function
 let canonical_check fields =
   let multiword = function
     | UTuple _ -> true
-    | Named j -> !Config.unboxed_record_decls.(j)
+    | Named j -> !Declared.unboxed_records.(j)
     | _ -> false
   in
   let flat = function
@@ -128,7 +128,7 @@ let declaration ?parent i decl =
     let constr (c, args) =
       match args with
       | [] -> c
-      | _ when List.mem c !Config.inline_records ->
+      | _ when List.mem c !Declared.inline_records ->
         let fields = List.mapi (fun i t -> [%string "r%{i#Int} : %{t#Ty}"]) args in
         [%string {|%{c} of { %{String.concat "; " fields} }|}]
       | _ -> [%string {|%{c} of %{String.concat " * " (List.map show_ty args)}|}]

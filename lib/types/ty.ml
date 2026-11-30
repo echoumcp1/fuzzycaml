@@ -201,7 +201,7 @@ let to_string = show_ty
    *)
 let rec first_order = function
   | Int | Bool | Float | Char | Int64 | Str | Num (I8 | I16 | I32 | Nat) -> true
-  | Named i -> not !not_first_order_decls.(i)
+  | Named i -> not !Declared.not_first_order.(i)
   | Num F32 | Unboxed _ | UTuple _ | Or_null _ | Arr _ -> false
   | List t | Option t -> first_order t
   | Pair (a, b) -> first_order a && first_order b
@@ -210,7 +210,7 @@ let rec first_order = function
 
 let restricted = function
   | Unboxed _ | UTuple _ | Or_null _ -> true
-  | Named i -> !unboxed_record_decls.(i)
+  | Named i -> !Declared.unboxed_records.(i)
   | _ -> false
 ;;
 
@@ -225,7 +225,7 @@ let rec same_repr = function
 
 let rec has_unboxed t =
   match t with
-  | Named i -> !not_first_order_decls.(i)
+  | Named i -> !Declared.not_first_order.(i)
   | List t | Option t -> has_unboxed t
   | Pair (a, b) -> has_unboxed a || has_unboxed b
   | t ->

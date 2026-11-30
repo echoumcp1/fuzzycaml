@@ -373,7 +373,7 @@ let variant_upcasts env ty gen =
              [%string
                "(%{gen.expr env (Named parent)} : t%{parent#Int} :> t%{child#Int})"])
        else None)
-    !extended_variants
+    !Declared.extended_variants
 ;;
 
 (* Both branches are equal, so the optimizer can join them. *)

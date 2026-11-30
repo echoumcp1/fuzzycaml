@@ -283,7 +283,7 @@ let rec literal ctx ty =
 
 and construct constructor = function
   | [] -> constructor
-  | args when List.mem constructor !inline_records ->
+  | args when List.mem constructor !Declared.inline_records ->
     let fields = List.mapi (fun index arg -> [%string "r%{index#Int} = %{arg}"]) args in
     [%string {|(%{constructor} { %{String.concat "; " fields} })|}]
   | args -> [%string {|(%{constructor} (%{String.concat ", " args}))|}]

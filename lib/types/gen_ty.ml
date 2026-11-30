@@ -99,8 +99,8 @@ let slot_of = function
 let named ctx { first_order; unboxed; _ } =
   List.filter
     (fun i ->
-       ((not first_order) || not !not_first_order_decls.(i))
-       && (unboxed || not !unboxed_record_decls.(i)))
+       ((not first_order) || not !Declared.not_first_order.(i))
+       && (unboxed || not !Declared.unboxed_records.(i)))
     (List.init (Array.length ctx.decls) Fun.id)
 ;;
 
@@ -171,7 +171,7 @@ let product_parts ts = if List.for_all (fun t -> List.mem t (scanned ())) ts the
 
 let rec leaves ctx t =
   match t with
-  | Named i when !unboxed_record_decls.(i) ->
+  | Named i when !Declared.unboxed_records.(i) ->
     (match ctx.decls.(i) with
      | URecord fields -> List.concat_map (fun (_, t) -> leaves ctx t) fields
      | Record _ | Variant _ -> [ t ])
@@ -184,7 +184,7 @@ let rec leaves ctx t =
 let array_records ctx =
   List.filter
     (fun i ->
-       !unboxed_record_decls.(i)
+       !Declared.unboxed_records.(i)
        &&
        let ts = leaves ctx (Named i) in
        List.for_all (fun t -> not (restricted t)) ts
@@ -216,7 +216,7 @@ let elem_slot ctx t =
       | Elem_float_u, Unboxed UFloat when elem_allowed ctx 1 i -> i
       | Elem_arr, Arr _ -> i
       | Elem_product, UTuple _ -> i
-      | Elem_record, Named j when !unboxed_record_decls.(j) -> i
+      | Elem_record, Named j when !Declared.unboxed_records.(j) -> i
       | _ -> go (i + 1))
   in
   go 0
@@ -397,7 +397,7 @@ let gen_decl ctx =
       let float_ty = if !ox_mode && flip ctx then unboxed_float else Float in
       let unboxed_records =
         List.filter
-          (fun i -> !unboxed_record_decls.(i))
+          (fun i -> !Declared.unboxed_records.(i))
           (List.init (Array.length ctx.decls) Fun.id)
       in
       Record
@@ -423,7 +423,7 @@ let gen_decl ctx =
             else first_order_type ctx)
         in
         if (not poly) && args <> [] && flip ~p:0.3 ctx
-        then inline_records := constructor :: !inline_records;
+        then Declared.inline_records := constructor :: !Declared.inline_records;
         constructor, args)
     in
     let poly_variants =
@@ -438,7 +438,8 @@ let gen_decl ctx =
     if poly && poly_variants <> [] && flip ctx
     then (
       let parent, inherited = pick ctx poly_variants in
-      extended_variants := (Array.length ctx.decls, parent) :: !extended_variants;
+      Declared.extended_variants
+      := (Array.length ctx.decls, parent) :: !Declared.extended_variants;
       Variant (inherited @ own_constructors ()))
     else Variant (own_constructors ()))
 ;;

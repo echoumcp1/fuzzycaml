@@ -61,7 +61,7 @@ let unboxed_and_mutable ctx env ty gen =
     &&
     match ty with
     | UTuple _ | Or_null _ -> on "layouts"
-    | Named decl -> on "layouts" || not !unboxed_record_decls.(decl)
+    | Named decl -> on "layouts" || not !Declared.unboxed_records.(decl)
     | _ -> true
   then
     [ (fun () ->
@@ -122,7 +122,7 @@ let paths ctx =
               direct
               ::
               (match field.ty with
-               | Named inner when !unboxed_record_decls.(inner) ->
+               | Named inner when !Declared.unboxed_records.(inner) ->
                  (match ctx.decls.(inner) with
                   | URecord inner_fields ->
                     List.map

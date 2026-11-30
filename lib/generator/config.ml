@@ -30,12 +30,6 @@ let null_constructor () = ox_syntax "Null" "None"
 let this_constructor () = ox_syntax "This" "Some"
 let utuple xs = unboxed_hash () ^ "(" ^ String.concat ", " xs ^ ")"
 
-(* Pairs (i, j) where polymorphic variant type [i] extends type [j]. *)
-let extended_variants : (int * int) list ref = ref []
-
-(* Pairs (i, j) where unboxed record type [j] has the fields of record type [i]. *)
-let unboxed_twins : (int * int) list ref = ref []
-
 (* The forms of the layouts feature, each a feature of its own. *)
 let layout_forms =
   [ "identity"
@@ -117,14 +111,5 @@ let has feature = List.mem feature !available
 (* Whether the OxCaml backends target arm64, whose vector builtins [Neon] declares. *)
 let neon = ref false
 
-(* Variant constructors declared with an inline record. *)
-let inline_records : string list ref = ref []
-
 (* Repeats an enabled feature's choices so it is generated more often. *)
 let boost forms = List.concat (List.init 5 (fun _ -> forms))
-
-(* For each declared type, whether it holds a value that is not first-order. *)
-let not_first_order_decls : bool array ref = ref [||]
-
-(* For each declared type, whether it is an unboxed record. *)
-let unboxed_record_decls : bool array ref = ref [||]

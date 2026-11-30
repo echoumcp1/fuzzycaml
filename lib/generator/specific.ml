@@ -441,7 +441,7 @@ let named_forms ctx env ty gen decl =
                  let fields = String.concat "; " (List.map copy_field fields) in
                  let boxed = expr env (Named boxed) in
                  [%string "(let %{source} = %{boxed} in %{urecord fields})"]))
-        !unboxed_twins
+        !Declared.unboxed_twins
   | Variant constrs ->
     List.map (fun (c, args) () -> construct c (List.map (expr env) args)) constrs
     @ List.concat_map
@@ -453,7 +453,7 @@ let named_forms ctx env ty gen decl =
              in
              [ up; up; up ])
            else [])
-        !extended_variants
+        !Declared.extended_variants
   | Record fields ->
     let field_values_expr () = record_values ctx (expr env) fields in
     [ (fun () -> [%string "{ %{field_values_expr ()} }"])
@@ -476,7 +476,7 @@ let named_forms ctx env ty gen decl =
                  let fields = String.concat "; " (List.map copy_field fields) in
                  [%string
                    "(let %{source} = %{expr env (Named unboxed)} in { %{fields} })"]))
-        !unboxed_twins
+        !Declared.unboxed_twins
     @
     (* Only a record the expression allocates is mutated, and only before it
           is returned. *)
