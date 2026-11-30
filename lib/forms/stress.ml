@@ -61,32 +61,41 @@ let pressure ctx env ty gen =
 ;;
 
 (* More int and float parameters than arm64 passes in registers, in a
-   function that calls itself in tail position. Arguments are let-bound
-   because their evaluation order is unspecified. *)
+   function that calls itself in tail position. Sometimes there are more than
+   the registers and the domain state area hold together, so the rest go on
+   the stack and the call in tail position cannot be a tail call. Arguments
+   are let-bound because their evaluation order is unspecified. *)
 let many_args ctx env ty gen =
   let expr = gen.expr in
   let fn = fresh ctx "go" in
   let remaining = fresh ctx "n" in
   let env = closure env in
   let first_count = fresh ctx "m" in
+  let narrow = int_in ctx 9 14 in
+  let wide = if flip ~p:0.25 ctx then int_in ctx 1 200 else 0 in
   let first_args =
-    List.init (int_in ctx 9 14) (fun _ ->
+    List.init narrow (fun _ ->
       let var_ty, value =
         gen.of_shape ~candidates:[ Int; Float ] ~p:0.67 env (Any first_order_types)
       in
       { var = fresh ctx "b"; var_ty; value })
+    @ List.init wide (fun _ ->
+      let var_ty = pick ctx [ Int; Float ] in
+      { var = fresh ctx "b"; var_ty; value = Literal.literal ctx var_ty })
   in
   let params = List.map (fun arg -> fresh ctx "a", arg.var_ty) first_args in
   let body_env = bind_all (bind env remaining Int) params in
   (* Recursive calls mostly pass parameters through, to keep programs small. *)
-  let arg arg_ty =
+  let arg index arg_ty =
     let same_type = List.filter (fun (_, t') -> t' = arg_ty) params in
-    if flip ~p:0.3 ctx then expr body_env arg_ty else fst (pick ctx same_type)
+    if index < narrow && flip ~p:0.3 ctx
+    then expr body_env arg_ty
+    else fst (pick ctx same_type)
   in
   let inner_args =
-    List.map
-      (fun (_, var_ty) ->
-         let value = arg var_ty in
+    List.mapi
+      (fun index (_, var_ty) ->
+         let value = arg index var_ty in
          { var = fresh ctx "b"; var_ty; value })
       params
   in
