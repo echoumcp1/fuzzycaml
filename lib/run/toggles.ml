@@ -107,6 +107,10 @@ let supports compiler toggle =
   Text.contains text ("  " ^ List.hd (String.split_on_char ' ' toggle) ^ " ")
 ;;
 
+let unsupported compiler =
+  List.filter (fun toggle -> not (supports compiler toggle)) (ox_toggles @ reaper_toggles)
+;;
+
 let with_toggles tc backends =
   let levels = [ "-O3"; ""; "-O2"; "-Oclassic"; "-O4" ] in
   let level = Draw.pick tc levels in

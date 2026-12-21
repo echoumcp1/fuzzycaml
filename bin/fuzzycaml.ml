@@ -93,6 +93,15 @@ let () =
     List.iter
       (fun b -> Printf.printf "backend %s: %s\n%!" b.name (String.concat " " b.argv))
       backends;
+    if ox
+    then
+      List.iter
+        (fun b ->
+           match Toggles.unsupported (compiler b) with
+           | [] -> ()
+           | dropped ->
+             Printf.printf "unsupported by %s: %s\n%!" b.name (String.concat ", " dropped))
+        (List.filter toggles backends);
     let needed = if !Config.props then 1 else 2 in
     if List.length backends < needed
     then failwith (Printf.sprintf "need at least %d backends" needed);
