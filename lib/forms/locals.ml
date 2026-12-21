@@ -98,8 +98,8 @@ let local_binding ctx env ty gen =
     then local_call ~local:(bound, bound_ty) ctx body_env ty gen
     else expr body_env ty
   in
-  let local = ox_syntax "local_ " "" in
-  [%string "(let %{local}%{bound} : %{bound_ty#Ty} = %{source} in %{body})"]
+  let local = ox_syntax " @ local" "" in
+  [%string "(let %{bound} : %{bound_ty#Ty}%{local} = %{source} in %{body})"]
 ;;
 
 let forms ctx env ty gen =

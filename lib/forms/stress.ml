@@ -166,9 +166,9 @@ let loop ctx env ty gen =
                  [%string "Sys.opaque_identity (%{stack}%{build ()})"]
                | None -> value env x_ty
              in
-             let local = ox_syntax "local_ " "" in
+             let local = ox_syntax " @ local" "" in
              [%string
-               "(let %{local}%{x} : %{x_ty#Ty} = %{bound} in %{inner (bind_local env x \
+               "(let %{x} : %{x_ty#Ty}%{local} = %{bound} in %{inner (bind_local env x \
                 x_ty)})"])
          ]
        else [])
