@@ -41,18 +41,18 @@ FUZZYCAML_EXTRA="ocaml-5.5.1/ocamlc=$(opam var --switch ocaml-5.5.1 bin)/ocamlc 
 ./watch.sh <dir>
 ```
 
-`run.sh` copies the built binary to `<dir>/fuzz.exe` and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. At the time limit, fuzzers already shrinking a failure can finish, but the other ways end fuzzers mid-shrink. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
+`run.sh` copies the built binary to `<dir>/fuzz.exe` and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. Fuzzers run with `--defer-shrink`, so a failure costs no shrinking time during the run. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
 
 The run writes these files to `<dir>`.
 ```
-w<w>-<i>.log   log of worker w's i-th fuzzer. A failure ends with the shrunk program
+w<w>-<i>.log   log of worker w's i-th fuzzer. A failure ends with the unshrunk program
 db/w<w>-<i>/   its Hegel database, which keeps the failure even if the log is cut short
 saved/         programs that were rejected or compiled too slowly
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
 ```
 
-When `watch.sh` finds a failure, it prints the log name and exits. It stops the run if more than 40 logs appear or free disk space drops below 10 GB.
+When `watch.sh` finds a failure or a new rejected program, it prints the log or program name and exits. It stops the run if more than 40 logs appear or free disk space drops below 10 GB.
 
 ## Props mode
 
@@ -68,7 +68,7 @@ With `--props`, fuzzycaml compiles several versions of each program and checks t
 The LLM starts a long run and keeps `watch.sh` running in the background. When the watcher reports a failure, the LLM first checks if the failure was caused by a buggy generator (e.g. generating an ill-typed program). Otherwise, the LLM:
 
 - moves the failing log out of the run and restarts the watcher,
-- finishes Hegel's shrinking from the run's database if the run was cut short, then shrinks compiler crashes further with Chamelon,
+- shrinks the failure with `FUZZYCAML_DATABASE=<dir>/db/w<w>-<i> <dir>/fuzz.exe --shrink [fuzzer args]`, then shrinks compiler crashes further with Chamelon,
 - checks whether the failure reproduces on unpatched compilers,
 - searches existing issues and pull requests for the bug,
 - writes a bug report for review with only the failing program, the command to compile/run it, and any other information discovered from watching shrinking, such as which constructs and flags are necessary to reproduce the bug.
