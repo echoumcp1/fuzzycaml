@@ -19,6 +19,7 @@ dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 - `--sample` prints generated programs without testing them, separated by `(* ---- *)`.
 - `--ox` enables OxCaml-only features and limits testing to OxCaml (flambda2) switches.
 - `--props` enables Props mode, described below.
+- `--defer-shrink` stores a failure in `FUZZYCAML_DATABASE` without shrinking it, and `--shrink` later shrinks the failure stored there. Use the same binary, arguments and environment for both.
 
 ## Environment variables
 

@@ -2,25 +2,69 @@ open Hegel
 open Backend
 open Check
 
+(* shortcut: libhegel replays a stored failure without shrinking it unless the
+   failure is a secondary entry, so --shrink moves the run's failures there.
+   libhegel names a key's directory by the FNV-1a hash of "native:" and the key.
+   Drop this once libhegel resumes shrinking stored failures. *)
+let demote_failures dir =
+  let key_dir key =
+    let hash =
+      String.fold_left
+        (fun h c ->
+           Int64.mul (Int64.logxor h (Int64.of_int (Char.code c))) 0x100000001b3L)
+        0xcbf29ce484222325L
+        ("native:" ^ key)
+    in
+    Filename.concat dir (Printf.sprintf "%016Lx" hash)
+  in
+  let primary = key_dir "fuzzycaml" in
+  let secondary = key_dir "fuzzycaml.secondary" in
+  if Sys.file_exists primary
+  then (
+    if not (Sys.file_exists secondary) then Sys.mkdir secondary 0o755;
+    Array.iter
+      (fun f -> Sys.rename (Filename.concat primary f) (Filename.concat secondary f))
+      (Sys.readdir primary))
+;;
+
 let () =
   let args = List.tl (Array.to_list Sys.argv) in
   let sample = List.mem "--sample" args in
+  let shrink = List.mem "--shrink" args in
+  let defer_shrink = List.mem "--defer-shrink" args in
   Config.props := List.mem "--props" args;
   let ox = List.mem "--ox" args || !Config.props in
   let test_cases =
     match
-      List.filter (fun a -> not (List.mem a [ "--sample"; "--ox"; "--props" ])) args
+      List.filter
+        (fun a ->
+           not
+             (List.mem a [ "--sample"; "--ox"; "--props"; "--shrink"; "--defer-shrink" ]))
+        args
     with
     | [ n ] -> int_of_string n
     | _ -> if sample then 5 else 200
   in
+  let database = Sys.getenv_opt "FUZZYCAML_DATABASE" in
+  if shrink
+  then (
+    match database with
+    | Some dir -> demote_failures dir
+    | None -> failwith "--shrink needs FUZZYCAML_DATABASE");
+  let defaults = Settings.create ~test_cases () in
   let settings =
-    { (Settings.create ~test_cases ()) with
+    { defaults with
       suppress_health_check = [ Too_slow; Test_cases_too_large; Large_initial_test_case ]
     ; database =
-        (match Sys.getenv_opt "FUZZYCAML_DATABASE" with
+        (match database with
          | Some dir -> Path dir
          | None -> Disabled)
+    ; phases =
+        (if shrink
+         then [ Reuse; Shrink ]
+         else if defer_shrink
+         then List.filter (( <> ) Settings.Shrink) defaults.phases
+         else defaults.phases)
     }
   in
   if sample
