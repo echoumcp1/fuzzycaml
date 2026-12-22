@@ -97,6 +97,7 @@ let all_features =
   ; "letops"
   ; "marshal"
   ; "layouts"
+  ; "memory"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

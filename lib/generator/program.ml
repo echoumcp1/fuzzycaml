@@ -100,7 +100,8 @@ let start_program ~ox ~effect_syntax tc =
        all_features;
   effect_syntax_on := effect_syntax;
   Declared.reset ();
-  conversions := []
+  conversions := [];
+  Memory.externals := []
 ;;
 
 (* The program's top-level items in reverse order, each with the names it
@@ -388,7 +389,10 @@ let program ~ox ~effect_syntax tc =
       add_item items (Zero_alloc.test ctx !env gen));
   if on "effargs" then add_item items "let () = print_endline (string_of_int !ticks)\n";
   if on "observe" then add_item items "let () = print_endline (string_of_int !obs)\n";
-  head ^ conversion_definitions () ^ assemble (List.rev items.items)
+  head
+  ^ conversion_definitions ()
+  ^ Memory.declarations ()
+  ^ assemble (List.rev items.items)
 ;;
 
 (* The erased version is also compiled without optimization hints, as a
