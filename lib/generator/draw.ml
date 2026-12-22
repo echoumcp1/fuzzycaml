@@ -10,6 +10,40 @@ let recorded = ref []
 let to_replay = ref None
 let replaying () = Option.is_some !to_replay
 
+(* Hegel's records list the choices of a program without saying where the generator made
+   them. While records are on, each choice is named after the function and line that drew
+   it, and a note in the record lists the names in the same order as the choices. *)
+let observing = Option.is_some (Sys.getenv_opt "HEGEL_OBSERVABILITY")
+let choice_names : string list ref = ref []
+
+let call_site () =
+  let in_generator slot =
+    match Printexc.Slot.location slot, Printexc.Slot.name slot with
+    | Some { filename; line_number; _ }, Some name
+      when String.starts_with ~prefix:"lib/" filename
+           && not (List.mem (Filename.basename filename) [ "draw.ml"; "ctx.ml" ]) ->
+      Some [%string "%{name}:%{line_number#Int}"]
+    | _ -> None
+  in
+  Printexc.get_callstack 30
+  |> Printexc.backtrace_slots
+  |> Option.fold ~none:[] ~some:Array.to_list
+  |> List.find_map in_generator
+  |> Option.value ~default:"unknown"
+;;
+
+let new_choice draw =
+  if observing then choice_names := call_site () :: !choice_names;
+  draw ()
+;;
+
+let naming_choices tc generate =
+  choice_names := [];
+  let generated = generate () in
+  if observing then note tc ("choices: " ^ String.concat " " (List.rev !choice_names));
+  generated
+;;
+
 let next_replayed () =
   match !to_replay with
   | Some (value :: rest) ->
@@ -24,7 +58,7 @@ let replayable_int draw =
   | Some (Int_draw value) -> value
   | Some (Float_draw _) -> failwith "Draw: replayed a float as an int"
   | None ->
-    let value = draw () in
+    let value = new_choice draw in
     if !Config.props then recorded := Int_draw value :: !recorded;
     value
 ;;
@@ -46,7 +80,7 @@ let float tc generator =
   | Some (Float_draw value) -> value
   | Some (Int_draw _) -> failwith "Draw: replayed an int as a float"
   | None ->
-    let value = draw_silent tc generator in
+    let value = new_choice (fun () -> draw_silent tc generator) in
     if !Config.props then recorded := Float_draw value :: !recorded;
     value
 ;;
