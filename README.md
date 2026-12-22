@@ -41,12 +41,13 @@ FUZZYCAML_EXTRA="ocaml-5.5.1/ocamlc=$(opam var --switch ocaml-5.5.1 bin)/ocamlc 
 ./watch.sh <dir>
 ```
 
-`run.sh` copies the built binary to `<dir>/fuzz.exe` and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. Fuzzers run with `--defer-shrink`, so a failure costs no shrinking time during the run. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
+`run.sh` copies the built binary to `<dir>/fuzz.exe`, checks that the compilers accept a small batch of programs, and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. Fuzzers run with `--defer-shrink`, so a failure costs no shrinking time during the run. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
 
 The run writes these files to `<dir>`.
 ```
 w<w>-<i>.log   log of worker w's i-th fuzzer. A failure ends with the unshrunk program
 db/w<w>-<i>/   its Hegel database, which keeps the failure even if the log is cut short
+run.log        the fuzzycaml commit, arguments and compilers of the run
 saved/         programs that were rejected or compiled too slowly
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
