@@ -24,6 +24,7 @@ let rec kind ctx ty =
   | Or_null _ -> "value_or_null"
   | Named decl ->
     (match ctx.decls.(decl) with
+     | URecord [ (_, field_ty) ] -> kind ctx field_ty ^ " addressable"
      | URecord fields ->
        product (List.map (fun (_, field_ty) -> kind ctx field_ty) fields)
      | Record _ | Variant _ -> "value")
