@@ -136,6 +136,8 @@ let with_heaps tc backends =
 ;;
 
 let generate ~ox ~effect_syntax backends tc =
+  Draw.naming_choices tc
+  @@ fun () ->
   let upstreams, backends = List.partition upstream backends in
   let versions = { erased = ""; emi = ""; profiler = List.nth_opt backends 0 } in
   let backends = if ox then with_toggles tc backends else backends in
