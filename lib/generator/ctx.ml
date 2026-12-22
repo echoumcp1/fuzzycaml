@@ -84,16 +84,15 @@ let span ?(label = repeat_label) ctx f =
 ;;
 
 let repeat ctx lo hi f =
+  (* The stop flip is drawn after the last element too, so that shrinking can
+     delete any element without shifting the draws after the list. *)
+  let continue_p i = if i < lo then 1. else if i < hi then 0.7 else 0. in
   let rec go i =
-    if i >= hi
-    then []
-    else (
-      match
-        span ctx (fun () ->
-          if flip ~p:(if i < lo then 1. else 0.7) ctx then Some (f i) else None)
-      with
-      | Some x -> x :: go (i + 1)
-      | None -> [])
+    match
+      span ctx (fun () -> if flip ~p:(continue_p i) ctx then Some (f i) else None)
+    with
+    | Some x -> x :: go (i + 1)
+    | None -> []
   in
   go 0
 ;;
