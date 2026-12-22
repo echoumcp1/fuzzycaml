@@ -20,8 +20,7 @@ let primitive value_ty name ty =
 
 let declarations () = String.concat "" (List.rev_map snd !externals)
 
-(* Erased, an unboxed number is a boxed one, and upstream only has indices of type
-   [int]. *)
+(* The erased version has no unboxed numbers. *)
 let number ty = if !erase then boxed_of ty else ty
 
 let byte_swap ty value =
@@ -38,8 +37,8 @@ let byte_swap ty value =
   [%string "(%{swap} %{value})"]
 ;;
 
-(* In props mode upstream compiles the erased version, and lacks the others on
-   [int]. *)
+(* In props mode upstream OCaml compiles the erased version, and it has only the 16-bit
+   access on [int]. *)
 let widths ~store = function
   | Int when !props -> [ "16" ]
   | Int -> if store then [ "8"; "16" ] else [ "16"; "i8"; "i16" ]
@@ -57,7 +56,8 @@ let accessed () =
   List.filter is_accessed ([ Int; Int64 ] @ if on "numbers" then newer_numbers else [])
 ;;
 
-(* Memory that holds at least [padding] bytes. *)
+(* [create] must return at least [padding] bytes, so that unsafe accesses stay in bounds.
+   *)
 type container =
   { name : string
   ; container_ty : string
@@ -114,7 +114,8 @@ let anywhere ctx env gen =
   let index_ty = index_type ctx in
   let index = fresh ctx "j" in
   let value =
-    (* Erased, an index is an [int], which cannot hold every index. *)
+    (* The erased index is an [int], which cannot hold every value of the unboxed index
+       types. *)
     if !props || flip ctx
     then convert Int index_ty [%string "((%{gen.expr env Int} land 31) - 4)"]
     else gen.expr env index_ty
@@ -143,7 +144,8 @@ let load ctx env gen container memory base ty =
 let store ctx env gen container memory base =
   let ty = pick ctx (accessed ()) in
   let value = fresh ctx "w" in
-  (* A NaN's bits are unspecified, so a stored float comes from an integer. *)
+  (* The bits of a NaN are unspecified, and a load can make them visible. So stored floats
+     are converted from integers. *)
   let stored =
     if is_float ty
     then convert Int ty (gen.expr env Int)
@@ -248,8 +250,7 @@ let string ctx env gen =
   }
 ;;
 
-(* Sometimes a view that starts inside another bigstring, so its data is not
-   aligned. *)
+(* A view that starts inside another bigstring gives data that is not aligned. *)
 let bigstring ctx env gen =
   let create () =
     let index = fresh ctx "i" in

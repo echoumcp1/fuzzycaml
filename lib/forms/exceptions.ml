@@ -147,9 +147,9 @@ let exception_types ctx =
     (List.init (Array.length ctx.decls) Fun.id)
 ;;
 
-(* The exception is evaluated outside the handler, whose arms would also catch
-   what evaluating it raises. A callback can still raise [Sys.Break] at the call
-   inside. *)
+(* The exception value is computed before the [try]. Otherwise the handler would also
+   catch exceptions that are raised while computing it. An interrupt callback can still
+   raise [Sys.Break] inside the [try], so the handler raises that again. *)
 let raise_declared ctx env ty gen =
   let exn_ty = Named (pick ctx (exception_types ctx)) in
   let value = gen.expr env exn_ty in
