@@ -364,7 +364,7 @@ let program ~ox ~effect_syntax tc =
           "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
            let () = print_endline (%{printer ty} (Atomic.get %{global}))\n"]
   in
-  (* A group holds many expressions, so they are less deep than other values. *)
+  (* A group contains many expressions, so each one is less deep. *)
   let group_gen = gen ctx (depth - 3) in
   let gen = gen ctx depth in
   let upcast_candidates =

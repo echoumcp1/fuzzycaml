@@ -3,8 +3,8 @@ open Ty
 open Ctx
 open Env
 
-(* What an operation of [module_] applies to. [location] may be several
-   arguments. *)
+(* What the operations of [module_] update. [location] can be more than one argument, such
+   as an array and an index. *)
 type target =
   { module_ : string
   ; location : string
@@ -24,11 +24,11 @@ let call target operation args =
 
 let get target = call target "get" []
 
-(* Atomic.Array has only the operations of upstream OCaml's Atomic, without incr
-   and decr. *)
+(* Atomic.Array has no [incr], no [decr] and none of the operations that only OxCaml has.
+   *)
 let is_array target = target.module_ = "Atomic.Array"
 
-(* A function in an atomic could call the atomic's content, and so itself. *)
+(* A function stored in an atomic can read that atomic and call itself forever. *)
 let rec holds_function = function
   | Arrow _ -> true
   | List inner | Option inner | Or_null inner | Arr inner -> holds_function inner
@@ -37,8 +37,8 @@ let rec holds_function = function
   | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | Named _ -> false
 ;;
 
-(* Updates in a loop can double a string or a list each time. A declared type may
-   hold one. *)
+(* In a loop, an update such as [s ^ s] doubles a string or a list each time. A declared
+   type can contain one, so it is excluded too. *)
 let rec fixed_size = function
   | Int | Bool | Float | Char | Int64 | Num _ | Unboxed _ -> true
   | Option inner | Or_null inner -> fixed_size inner
@@ -47,8 +47,9 @@ let rec fixed_size = function
   | Str | List _ | Arr _ | Arrow _ | Named _ -> false
 ;;
 
-(* A value that is physically equal to the content on every backend or on none:
-   an immediate, or the content itself. *)
+(* Compare-and-set uses physical equality, and backends can disagree on whether two equal
+   blocks are the same block. So the expected value is an immediate or the content itself.
+   *)
 let expected_content ctx env target expr =
   let constants =
     match target.content_ty with
@@ -73,8 +74,7 @@ let expected_content ctx env target expr =
      @ if constants = [] then [] else [ (fun () -> pick ctx constants) ])
 ;;
 
-(* The operands are let-bound because argument evaluation order is unspecified
-   and differs between ocamlc and ocamlopt. *)
+(* The evaluation order of arguments is unspecified, so each operand is bound first. *)
 let compare_with ctx env target expr build =
   let expected = fresh ctx "c" in
   let desired = fresh ctx "c" in
@@ -124,7 +124,8 @@ let operations_with_result ctx env target expr =
   else []
 ;;
 
-(* The erased version does without the operations that only OxCaml has. *)
+(* The erased version must also compile with upstream OCaml, which does not have these
+   operations. *)
 let ox_arithmetic ctx env target expr =
   let operation, operator =
     pick
@@ -180,8 +181,8 @@ let final_result ctx env target expr =
      :: List.map (fun operation -> operation.build) returning_content)
 ;;
 
-(* No closure can capture a local, so the contents of a local target are read
-   into variables first. *)
+(* A closure cannot capture a local value, so the contents of a local atomic are read into
+   variables before the updates. *)
 let updates ctx env expr ~is_local ~can_loop ~reads operation =
   let loops = can_loop && flip ~p:0.7 ctx in
   let loop_var = fresh ctx "i" in
@@ -236,9 +237,8 @@ let atomic_reference ctx env ty expr =
      in %{updates}%{result})"]
 ;;
 
-(* A record of the prelude with an atomic field, updated through atomic
-   locations, block indices and plain writes. A mixed record has no atomic
-   locations. *)
+(* [%atomic.loc] does not accept a mixed record, so its atomic field is updated only
+   through block indices and plain writes. *)
 let atomic_field ctx env ty expr =
   let record = fresh ctx "ar" in
   let is_local = draw_local ctx in

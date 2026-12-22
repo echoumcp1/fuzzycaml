@@ -251,9 +251,9 @@ let rec has_unboxed t =
       | _ -> true)
 ;;
 
-(* A copy of a closure holds copies of what it captures, and what that is
-   depends on what the backend keeps in the closure rather than in a static
-   symbol. A copy of an extension constructor no longer matches. *)
+(* Marshal copies a value. The copy of a closure includes what the closure captured, and
+   backends differ in what they capture. The copy of an extension constructor no longer
+   matches the original. *)
 let rec marshalable = function
   | Arrow _ -> false
   | List t | Option t | Arr t | Or_null t -> marshalable t

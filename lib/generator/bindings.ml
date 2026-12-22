@@ -25,10 +25,10 @@ let lets bindings =
        bindings)
 ;;
 
-(* The [let] that a binding's use needs, and the operand to use. With the order
-   feature a value may be the operand itself, which a compiler must evaluate in
-   order. A value that cannot show the order gets no draw, which shrinking would
-   have to try. *)
+(* Returns a [let] and the operand to write where the value is used. With the order
+   feature, the operand can be the value itself, to test that the compiler keeps the
+   evaluation order. A value that cannot show a wrong order gets no draw, because the
+   shrinker would only waste time on it. *)
 let operand ctx ({ var; var_ty; value } as binding) =
   if shows_order value && flip ctx
   then "", [%string "(%{value} : %{var_ty#Ty})"]

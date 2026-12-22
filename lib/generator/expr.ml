@@ -116,11 +116,11 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
       match Option.bind alt (fun alt -> alt ty) with
       | Some build -> ty, build (), false
       | None ->
-        (* Unlike [ticks], [trace] depends on the order of its updates, so a form
-           must evaluate its operands in an order that every backend and version
-           keeps. Known exceptions, which are let-bound: the function of a call
-           ([Calls.sequenced_head]), a method's object, a bigarray stored to, and
-           a tuple matched on. *)
+        (* [trace] depends on the order of its updates, so the operands of every form must
+           run in the same order on all backends. Where they do not, the form
+           binds the operand first: the function of a call
+           ([Calls.sequenced_head]), the object of a method call, the bigarray of
+           a store, and a tuple that is matched on. *)
         let ordered = on "order" && (not env.in_fun) && !checks_on in
         let code =
           if ordered && ty = Int && flip ~p:0.1 ctx

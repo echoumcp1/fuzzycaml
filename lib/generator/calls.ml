@@ -7,10 +7,9 @@ let is_name =
     | _ -> false)
 ;;
 
-(* Without flambda, native code evaluates the function of a call before the
-   arguments and bytecode after them, so a function whose evaluation shows is
-   bound first. The parentheses keep it from being taken for a name, whose type
-   is known. *)
+(* Without flambda, native code computes the [f] of [f a] before [a], and bytecode
+   computes it after. So if computing [f] can show the order, [f] is bound first. The
+   parentheses stop [is_name] from taking the variable for a name with a known type. *)
 let sequenced_head ctx fn =
   if shows_order fn
   then (

@@ -29,9 +29,6 @@ let mutable_fields constructor =
   List.filter (fun field -> field.is_mutable) constructor.fields
 ;;
 
-(* Writes to a new constructor through its inline record. The body can
-   read the fields again, the whole value, and what the pattern bound before the
-   write. *)
 let write ctx env ty gen constructors =
   let constructor = pick ctx constructors in
   let value =

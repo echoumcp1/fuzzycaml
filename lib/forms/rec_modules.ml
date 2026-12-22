@@ -1,7 +1,8 @@
-(* Recursive modules. The compiler starts a module as placeholders that raise
-   [Undefined_recursive_module], and fills them in once the module's definition has run.
-   Values and exceptions have no placeholder, so the modules that have one are defined
-   first, in the order of their dependencies, which must not form a cycle. *)
+(* Recursive modules. While a group is being defined, its functions, lazies and classes
+   start as placeholders that raise [Undefined_recursive_module]. Values and exceptions
+   have no placeholder, so the compiler defines the modules that contain them first, each
+   one after the modules it depends on. Those modules must not depend on each other in a
+   cycle. *)
 open Config
 open Ty
 open Ctx
@@ -28,7 +29,7 @@ and kind =
   | Class of
       { init : ty
       ; result : ty
-      ; inherits : bool (* if another class can be its parent *)
+      ; inherits : bool (* inherits from another class if there is one *)
       }
   | Nested of member
 
@@ -47,8 +48,9 @@ let rec has_placeholder member =
 
 let starts_as_placeholders { members; _ } = List.for_all has_placeholder members
 
-(* A module without placeholders pulls every module that it mentions before it, so next to
-   one, the modules with placeholders may be defined out of order. *)
+(* The compiler defines a module without placeholders after every module that it mentions,
+   and this can move modules with placeholders forward. So the order of two modules with
+   placeholders is known only if the whole group has placeholders. *)
 let defined_before modules earlier later =
   match starts_as_placeholders earlier, starts_as_placeholders later with
   | false, true -> true
@@ -83,7 +85,8 @@ let rec signature_item { name; kind } =
   | Nested inner -> [%string "module %{name} : sig %{signature_item inner} end"]
 ;;
 
-(* In another order than the definition, the members are copied to a new block. *)
+(* If the signature lists the members in another order, the compiler copies them to a new
+   block. *)
 let signature ctx { members; _ } =
   let members = if flip ctx then List.rev members else members in
   [%string "sig %{String.concat \" \" (List.map signature_item members)} end"]
@@ -97,8 +100,8 @@ let draw_function ctx result =
 let rec draw_member ctx ty ~nested =
   let result () = draw_ty ctx ~candidates:[ ty ] (Any all_types) in
   let named prefix kind = { name = fresh ctx prefix; kind } in
-  (* Drawn here and not in the definition, so that the draws a removed member leaves behind
-     do not change it. *)
+  (* [inherits] is drawn here and not with the definition. Otherwise, when the shrinker
+     removes an earlier member, the draws that are left over would change it. *)
   let class_ () =
     let inherits = flip ~p:0.8 ctx in
     named "k" (Class { init = value_type ctx; result = ty; inherits })
@@ -115,15 +118,16 @@ let rec draw_member ctx ty ~nested =
      ]
      @ gate
          (not (restricted ty))
-         (* Inheritance needs a class in each of two modules. *)
+         (* Inheritance needs a class in two modules, so classes are drawn more often. *)
          [ class_; class_; class_ ]
      @ gate
          (not nested)
          [ (fun () -> named "N" (Nested (draw_member ctx ty ~nested:true))) ])
 ;;
 
-(* Up to two of what [draw] returns. Each is drawn before the coin that keeps it, and its
-   definition is a span, so the shrinker can lower the coin and delete the definition. *)
+(* Calls [draw] twice, and keeps each result if a coin says so. The coin comes after the
+   result, so the shrinker can turn the coin off first and then delete the draws of the
+   unused definition. *)
 let up_to_two ctx draw =
   List.filter_map
     (fun () ->
@@ -179,7 +183,8 @@ let callable { target_kind; _ } =
   | _ -> false
 ;;
 
-(* Bound to a variable, since a member that is still a placeholder raises. *)
+(* A call to a placeholder raises, so the call is bound to a variable to fix when it runs.
+   *)
 let bound_call ctx env gen targets count =
   match List.filter callable targets with
   | [] -> None
@@ -207,8 +212,8 @@ let bound_reads ctx env gen targets =
     | Function _ | Value _ | Class _ | Nested _ -> None
   in
   let reads = List.filter_map read targets in
-  (* The coins are drawn even if there is nothing to read, so the later draws stay in
-     place when the shrinker removes a member. *)
+  (* The coins are drawn even if there is nothing to read. Otherwise, removing a member
+     would shift all later draws. *)
   repeat ctx 0 2 (fun _ ->
     if reads = []
     then None
@@ -218,8 +223,8 @@ let bound_reads ctx env gen targets =
   |> List.filter_map Fun.id
 ;;
 
-(* The body of a function of [count], which every call to another member lowers. Other
-   groups call the function too, so a few levels already multiply. *)
+(* Every call to another member lowers [count], so the recursion ends. [count] stays small
+   because other groups call these functions too, and the number of calls multiplies. *)
 let function_body ctx env gen targets ~count result =
   let env = bind env count Int in
   let reads = bound_reads ctx env gen targets in
@@ -242,12 +247,13 @@ let function_body ctx env gen targets ~count result =
 ;;
 
 let class_definition ctx env gen modules targets ~user ~name ~init ~inherits result =
-  (* Objects capture only values. *)
+  (* An object cannot capture an unboxed value. *)
   let env = { env with vars = List.filter (fun (_, t) -> not (restricted t)) env.vars } in
   let init_var = fresh ctx "i" in
   let count = fresh ctx "n" in
   let env = bind env init_var init in
-  (* Inheriting reads the parent class when the module is defined. *)
+  (* A class reads its parent while its module is being defined, so the module of the
+     parent must be defined first. *)
   let parents =
     List.filter_map
       (fun { path; target_kind; owner } ->
@@ -289,7 +295,7 @@ let rec definition ctx env gen modules targets ~user { name; kind } =
     let closure_ty = Arrow (param, result) in
     [%string "let %{name} : %{closure_ty#Ty} = %{gen.expr env closure_ty}"]
   | Suspended content_ty ->
-    (* Only lazies of earlier modules, so that none forces itself. *)
+    (* A lazy reads only the lazies of earlier modules, so that it cannot force itself. *)
     let earlier =
       List.filter (fun { owner; _ } -> owner.position < user.position) targets
     in
@@ -312,8 +318,8 @@ let is_lazy { target_kind; _ } =
   | _ -> false
 ;;
 
-(* A value computed while the modules are being defined. A call may reach a placeholder,
-   which always happens at the same point. *)
+(* This runs while the modules are being defined, so a call can reach a placeholder. The
+   definition order is fixed, so every backend reaches the same one. *)
 let value_during_definition ctx env gen targets ty =
   let count = [%string "%{int_in ctx 0 3#Int}"] in
   match bound_call ctx env gen targets count with
@@ -389,12 +395,13 @@ let module_definition ctx env gen modules ~calls_early user =
 type group =
   { items : string
   ; names : string list
-  ; entry_call : string (* of the type that the group was drawn for *)
+  ; entry_call : string (* has the type that the caller asked for *)
   ; exports : (string * ty) list
   }
 
-(* What code after the group can use. Forcing a lazy earlier than the program does can
-   change the output, so no lazy is exported, nor a function that may force one. *)
+(* Code after the group must not force a lazy earlier than the program would, because that
+   can change the output. So lazies are not exported, and neither are functions that may
+   force one. *)
 let exported ~has_lazy { path; target_kind; _ } =
   match target_kind with
   | Function { second_param; result } when not has_lazy ->
@@ -405,7 +412,8 @@ let exported ~has_lazy { path; target_kind; _ } =
 ;;
 
 let group ctx env ty gen =
-  (* The members hold many expressions, so most are leaves to keep programs small. *)
+  (* A group contains many expressions, so most of them are only a variable or a literal.
+     *)
   let gen =
     { gen with
       expr = (fun env ty -> (if flip ~p:0.3 ctx then gen.expr else gen.leaf) env ty)
@@ -429,9 +437,10 @@ let group ctx env ty gen =
       (fun rec_module -> targets rec_module ~module_path:rec_module.module_name)
       modules
   in
-  (* A lazy keeps the exception that a placeholder raised. In reverse, a module that
-     mentions one more value can be defined after more modules, so what a call reaches
-     would depend on dead code. *)
+  (* Two kinds of groups make no calls while they are being defined. If a lazy reaches a
+     placeholder, it raises the same exception every time it is forced later. In a
+     reversed group, one more mention of a value, even in dead code, can change the
+     definition order and so what a call reaches. *)
   let has_lazy = List.exists is_lazy all_targets in
   let reversed = flip ctx && not (List.for_all starts_as_placeholders modules) in
   let calls_early = not (has_lazy || reversed) in

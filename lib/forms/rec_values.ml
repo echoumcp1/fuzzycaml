@@ -3,8 +3,8 @@ open Ty
 open Ctx
 open Env
 
-(* Compilers crash on a constant extension constructor bound by [let rec],
-   directly or in a [lazy]. *)
+(* Compilers crash on [let rec x = C] and [let rec x = lazy C] if [C] is an exception or
+   an extension constructor without arguments. *)
 let allowed_in_let_rec ty = not (restricted ty || is_extension ty)
 
 let rec_value ctx env ty expr =
@@ -53,8 +53,8 @@ let rec_value ctx env ty expr =
   | _ -> []
 ;;
 
-(* A constructor's block in the same [let rec] as a function that returns it and,
-   sometimes, as one of its arguments. *)
+(* One [let rec] defines the block and a function that returns it. Sometimes it also
+   defines an argument of the block. *)
 let rec_constructor ctx env ty gen (constructor, args) =
   let arguments =
     List.map

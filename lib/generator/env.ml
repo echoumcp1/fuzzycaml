@@ -13,7 +13,7 @@ type env =
   ; escapes : bool (* whether the top-level binding handles [Exit] *)
   ; handled_effects : effect_decl list
   ; mutables : (string * ty) list (* [let mutable]s, which no closure can use *)
-  ; in_fun : bool (* inside a function that may run more than once, or later *)
+  ; in_fun : bool (* inside a function that may run later or more than once *)
   }
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
@@ -21,19 +21,18 @@ let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) en
 let bind_local env var ty = { env with locals = (var, ty) :: env.locals }
 let closure env = { env with locals = []; mutables = []; in_fun = true }
 
-(* For the operands of a call that runs where it is written. With the order
-   feature they may tick, trace and use what is around the call, since every
-   backend evaluates them in the same order. *)
+(* The environment for the operands of a call. With the order feature they may have side
+   effects, because every backend evaluates them in the same order. *)
 let operand_env env = if on "order" then env else closure env
 
-(* For the body of a function that one call runs, where that call is written. *)
+(* The environment for the body of a function that is called once, where it is written. *)
 let called_once env =
   if on "order" then { (closure env) with in_fun = env.in_fun } else closure env
 ;;
 
-(* Whether running [code] earlier or later than its neighbours can change the
-   output. Only code with one of these words does something visible: the others
-   that raise catch what they raise, and [ticks] commutes. *)
+(* Whether the output can change if [code] runs before or after its neighbours. Only code
+   with one of these words can change it: other code catches what it raises, and the order
+   of updates to [ticks] does not matter. *)
 let shows_order code =
   on "order" && List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ]
 ;;
@@ -99,9 +98,9 @@ let elem_of = function
   | _ -> invalid_arg "elem_of"
 ;;
 
-(* The expression generators one level down. [leaf] only draws a variable or a literal;
-   [of_shape] draws the type too; [scrutinee] may return a local, and says whether it
-   did. *)
+(* Generators for the parts of an expression. [leaf] draws only a variable or a literal.
+   [of_shape] also draws the type. [scrutinee] may return a local value, and says whether
+   it did. *)
 type gen =
   { expr : env -> ty -> string
   ; leaf : env -> ty -> string
