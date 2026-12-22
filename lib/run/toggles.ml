@@ -16,7 +16,6 @@ let ox_toggles =
   ; "-cfg-prologue-shrink-wrap-threshold 1"
   ; "-no-cfg-value-propagation"
   ; "-no-cfg-peephole-optimize"
-  ; "-no-cfg-eliminate-dead-trap-handlers"
   ; "-cfg-stack-checks-threshold 0"
   ; "-caml-apply-inline-fast-path"
   ; "-flambda2-advanced-meet"
@@ -41,7 +40,6 @@ let ox_toggles =
   ; "-flambda2-expert-can-inline-recursive-functions"
   ; "-flambda2-match-in-match"
   ; "-flambda2-join-algorithm n-way"
-  ; "-experimental-optimizations"
   ; "-cfg-block-layout"
   ; "-cfg-copy-propagation"
   ; "-use-ssa -no-ssa-validate"
@@ -67,11 +65,7 @@ let slow_to_compile b = List.mem "-dflambda-heavy-invariants" b.argv
 
 (* Only drawn when the reaper runs, which they configure. *)
 let reaper_toggles =
-  [ "-reaper-preserve-direct-calls never"
-  ; "-reaper-preserve-direct-calls always"
-  ; "-reaper-preserve-direct-calls zero-alloc"
-  ; "-reaper-preserve-direct-calls auto"
-  ; "-reaper-local-fields"
+  [ "-reaper-local-fields"
   ; "-no-reaper-unbox"
   ; "-reaper-max-unbox-size 1"
   ; "-no-reaper-change-calling-conventions"
@@ -86,7 +80,6 @@ let aggressive_toggles =
   ; "-flambda2-expert-can-inline-recursive-functions"
   ; "-flambda2-match-in-match"
   ; "-flambda2-join-algorithm n-way"
-  ; "-experimental-optimizations"
   ; "-caml-apply-inline-fast-path"
   ]
 ;;
