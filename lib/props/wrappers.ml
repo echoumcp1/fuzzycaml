@@ -250,7 +250,7 @@ let rec layer ctx env ty gen x =
          (value ty
           ||
           match ty with
-          | Unboxed _ -> true
+          | Unboxed _ | UBool -> true
           | _ -> false)
          [ (fun () ->
              let before = List.init (up_to 2) (fun _ -> junk env ty gen) in

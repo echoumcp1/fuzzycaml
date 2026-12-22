@@ -354,7 +354,7 @@ let array_reads ctx env ty gen =
       is_num ty
       ||
       match ty with
-      | Arr _ -> true
+      | Arr _ | UBool -> true
       | UTuple component_tys -> on "arrays" && array_product component_tys
       | Named _ -> array_elem ctx ty
       | _ -> false

@@ -20,6 +20,8 @@ let rec kind ctx ty =
   | Unboxed UInt32 -> "bits32"
   | Unboxed UInt64 -> "bits64"
   | Unboxed UNativeint -> "word"
+  | UBool -> "bits8"
+  | UUnit -> "void"
   | UTuple component_tys -> product (List.map (kind ctx) component_tys)
   | Or_null _ -> "value_or_null"
   | Named decl ->
@@ -52,21 +54,17 @@ let bound ctx env gen prefix var_ty =
 ;;
 
 let unboxed_shape ctx =
-  let numbers =
-    if on "numbers"
-    then List.map (fun number -> Unboxed number) unboxed_numbers
-    else [ unboxed_float ]
-  in
   pick
     ctx
-    ([ Any { all_types with only = Some numbers } ]
+    ([ Any { all_types with only = Some (unboxed_scalars ()) } ]
      @ (if on "utuples" then [ UTuple_of [ Any all_types; Any all_types ] ] else [])
      @ if on "or_null" then [ Or_null_of (Any value_types) ] else [])
 ;;
 
 (* Most types are values, where these forms show little. At a value type
    [form] builds an unboxed value instead, and a branch on its printed form
-   makes a wrong one change the output. *)
+   makes a wrong one change the output. A type made only of [unit#] has one
+   value, so it gets no branch. *)
 let at_unboxed form ctx env ty gen =
   if restricted ty
   then form ctx env ty gen
@@ -76,7 +74,8 @@ let at_unboxed form ctx env ty gen =
     let value = form ctx env unboxed_ty gen in
     let env = bind env var unboxed_ty in
     let body = gen.expr env ty in
-    if !checks_on
+    let has_one_value = List.for_all (( = ) UUnit) (leaves ctx unboxed_ty) in
+    if !checks_on && not has_one_value
     then (
       let other = gen.expr env ty in
       [%string

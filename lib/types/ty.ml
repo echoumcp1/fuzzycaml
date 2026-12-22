@@ -13,10 +13,12 @@ type ty =
   | Arrow of ty * ty
   | Named of int
   (* OxCaml only. List, Option and Pair never hold an unboxed type (Unboxed,
-     UTuple, Or_null or an unboxed record). A form that puts an unboxed value
+     UBool, UUnit, UTuple, Or_null or an unboxed record). A form that puts an unboxed value
      in such a container spells the container's type itself. *)
   | Num of boxed_number
   | Unboxed of unboxed_number
+  | UBool
+  | UUnit
   | UTuple of ty list
   | Or_null of ty
   | Arr of ty
@@ -155,6 +157,14 @@ let newer_numbers =
   List.map (fun n -> Num n) boxed_numbers @ List.map (fun u -> Unboxed u) unboxed_numbers
 ;;
 
+let unboxed_scalars () =
+  (if on "numbers"
+   then List.map (fun number -> Unboxed number) unboxed_numbers
+   else [ unboxed_float ])
+  @ (if on "ubools" then [ UBool ] else [])
+  @ if on "uunits" then [ UUnit ] else []
+;;
+
 (* Float-to-integer conversions saturate, since out-of-range results are unspecified. *)
 let conversions = ref []
 
@@ -199,6 +209,8 @@ let rec show_ty = function
   | Num Nat -> "nativeint"
   | Unboxed UFloat -> ox_syntax "float#" "float"
   | (Num _ | Unboxed _) as t -> num_module t ^ ".t"
+  | UBool -> ox_syntax "bool#" "bool"
+  | UUnit -> ox_syntax "unit#" "unit"
   | UTuple ts -> unboxed_hash () ^ "(" ^ String.concat " * " (List.map show_ty ts) ^ ")"
   | Or_null t -> "(" ^ show_ty t ^ ox_syntax " or_null)" " option)"
   | Arr t -> [%string "(%{show_ty t} array)"]
@@ -212,7 +224,7 @@ let to_string = show_ty
 let rec first_order = function
   | Int | Bool | Float | Char | Int64 | Str | Num (I8 | I16 | I32 | Nat) -> true
   | Named i -> not !Declared.not_first_order.(i)
-  | Num F32 | Unboxed _ | UTuple _ | Or_null _ | Arr _ -> false
+  | Num F32 | Unboxed _ | UBool | UUnit | UTuple _ | Or_null _ | Arr _ -> false
   | List t | Option t -> first_order t
   | Pair (a, b) -> first_order a && first_order b
   | Arrow _ -> false
@@ -224,7 +236,7 @@ let is_extension = function
 ;;
 
 let restricted = function
-  | Unboxed _ | UTuple _ | Or_null _ -> true
+  | Unboxed _ | UBool | UUnit | UTuple _ | Or_null _ -> true
   | Named i -> !Declared.unboxed_records.(i)
   | _ -> false
 ;;
@@ -260,5 +272,5 @@ let rec marshalable = function
   | Pair (a, b) -> marshalable a && marshalable b
   | UTuple tys -> List.for_all marshalable tys
   | Named i -> not !Declared.unmarshalable.(i)
-  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ -> true
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit -> true
 ;;

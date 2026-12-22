@@ -34,13 +34,14 @@ let rec holds_function = function
   | List inner | Option inner | Or_null inner | Arr inner -> holds_function inner
   | Pair (first, second) -> holds_function first || holds_function second
   | UTuple component_tys -> List.exists holds_function component_tys
-  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | Named _ -> false
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit | Named _
+    -> false
 ;;
 
 (* In a loop, an update such as [s ^ s] doubles a string or a list each time. A declared
    type can contain one, so it is excluded too. *)
 let rec fixed_size = function
-  | Int | Bool | Float | Char | Int64 | Num _ | Unboxed _ -> true
+  | Int | Bool | Float | Char | Int64 | Num _ | Unboxed _ | UBool | UUnit -> true
   | Option inner | Or_null inner -> fixed_size inner
   | Pair (first, second) -> fixed_size first && fixed_size second
   | UTuple component_tys -> List.for_all fixed_size component_tys

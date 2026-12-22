@@ -270,6 +270,8 @@ let rec literal ctx ty =
       ; (fun () -> [%string "(unbox_float %{float_literal ctx})"])
       ]
   | Num _ | Unboxed _ -> num_literal ctx ty
+  | UBool -> ubool (flip ctx)
+  | UUnit -> uunit ()
   | UTuple ts -> utuple (List.map (literal ctx) ts)
   | Or_null elem_ty ->
     if flip ctx then this (literal ctx elem_ty) else null_constructor ()
@@ -311,6 +313,8 @@ let rec raise_at ctx ty =
   match ty with
   | Unboxed UFloat -> "(unbox_float (raise Exit))"
   | Unboxed _ -> convert (boxed_of ty) ty "(raise Exit)"
+  | UBool -> [%string "(if raise Exit then %{ubool true} else %{ubool false})"]
+  | UUnit -> [%string "(match raise Exit with () -> %{uunit ()})"]
   | UTuple ts -> utuple (List.map (raise_at ctx) ts)
   | Or_null _ -> this "(raise Exit)"
   | Named i ->

@@ -28,6 +28,8 @@ let ox_syntax ox ocaml = if !erase then ocaml else ox
 let unboxed_hash () = ox_syntax "#" ""
 let null_constructor () = ox_syntax "Null" "None"
 let this_constructor () = ox_syntax "This" "Some"
+let ubool value = unboxed_hash () ^ string_of_bool value
+let uunit () = unboxed_hash () ^ "()"
 let utuple xs = unboxed_hash () ^ "(" ^ String.concat ", " xs ^ ")"
 
 (* The forms of the layouts feature, each a feature of its own. *)
@@ -81,6 +83,8 @@ let all_features =
   ; "mutables"
   ; "numbers"
   ; "or_null"
+  ; "ubools"
+  ; "uunits"
   ; "urecords"
   ; "utuples"
   ; "objects"
