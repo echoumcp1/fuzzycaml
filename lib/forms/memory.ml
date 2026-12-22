@@ -248,6 +248,41 @@ let string ctx env gen =
   }
 ;;
 
+(* Sometimes a view that starts inside another bigstring, so its data is not
+   aligned. *)
+let bigstring ctx env gen =
+  let create () =
+    let index = fresh ctx "i" in
+    let size = gen.expr env Int in
+    let init = gen.expr (bind (closure env) index Int) Char in
+    let skipped = int_in ctx 0 7 in
+    let whole =
+      [%string
+        "Bigarray.Array1.init Bigarray.char Bigarray.c_layout (%{padding + skipped#Int} \
+         + (%{size} land 31)) (fun (%{index} : int) -> %{init})"]
+    in
+    if skipped = 0
+    then whole
+    else (
+      let outer = fresh ctx "m" in
+      [%string
+        "(let %{outer} = %{whole} in Bigarray.Array1.sub %{outer} %{skipped#Int} \
+         (Bigarray.Array1.dim %{outer} - %{skipped#Int}))"])
+  in
+  let length memory = [%string "Bigarray.Array1.dim %{memory}"] in
+  { name = "bigstring"
+  ; container_ty =
+      "(char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t"
+  ; writable = true
+  ; create
+  ; length
+  ; contents =
+      Some
+        (fun memory ->
+          [%string "String.init (%{length memory}) (fun i -> %{memory}.{i})"])
+  }
+;;
+
 let swappable = function
   | Int | Int64 | Num (I8 | I16 | I32 | Nat) -> true
   | Unboxed (UInt | UInt8 | UInt16 | UInt32 | UInt64 | UNativeint) -> true
@@ -265,5 +300,6 @@ let forms ctx env ty gen =
      else [])
     @ boost
         ((if on "memory" && (loaded || ty = Str) then form bytes else [])
-         @ if on "memory" && loaded then form string else [])
+         @ (if on "memory" && loaded then form string else [])
+         @ if on "bigstrings" && (loaded || ty = Str) then form bigstring else [])
 ;;
