@@ -1,4 +1,5 @@
 open Config
+open Ty
 
 (* Float-to-integer conversion that saturates, since the result of an
    out-of-range conversion is unspecified. *)
@@ -92,9 +93,18 @@ let prelude () =
       ; "arr_copy", {|let[@inline never] arr_copy a = Array.map (fun x -> x) a|}
       ]
   ^ (if has "atomic_loc"
-     then
-       "type atomics = { mutable ai : int [@atomic]; mutable ab : bool [@atomic]; \
-        mutable ap : int }\n"
+     then (
+       let content = if !ox_mode then ox_syntax "('a : value_or_null)" "'a" else "'a" in
+       let plain =
+         [%string
+           "type %{content} atomics = { mutable ap : int; mutable ax : 'a [@atomic] }\n"]
+       in
+       if !ox_mode && on "indices"
+       then
+         [%string
+           "%{plain}type %{content} mixed_atomics = { mutable mf : %{unboxed_float#Ty}; \
+            mutable mx : 'a [@atomic] }\n"]
+       else plain)
      else "")
   ^
   if !ox_mode && !erase

@@ -13,16 +13,13 @@ let module_boundary = "(* module boundary *)\n"
 (* The items in order, without the declarations no later item or EMI
    replacement mentions. *)
 let assemble items =
-  let replacements =
-    List.map (fun (region : Emi.region) -> region.replacement) !Emi.regions
-  in
   let rec keep = function
     | [] -> []
     | (names, text) :: rest ->
       let rest = keep rest in
       let used name =
         List.exists (fun (_, text) -> Text.mentions text name) rest
-        || List.exists (fun text -> Text.mentions text name) replacements
+        || Emi.replacement_mentions name
       in
       if names <> [] && not (List.exists used names) then rest else (names, text) :: rest
   in
@@ -275,7 +272,11 @@ let atomic_globals ctx items env =
     (if on "atomics" then int_in ctx 0 2 else 0)
     (fun _ ->
        let global = fresh ctx "g" in
-       let ty = if flip ctx then Bool else Int in
+       let ty =
+         choose
+           ctx
+           [ (fun () -> Int); (fun () -> Bool); (fun () -> first_order_type ctx) ]
+       in
        add_item
          items
          ~names:[ global ]
@@ -348,7 +349,7 @@ let program ~ox ~effect_syntax tc =
       add_item
         items
         [%string
-          "let () = %{Atomics.atomic_op ctx !env global ty expr}\n\
+          "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
            let () = print_endline (%{printer ty} (Atomic.get %{global}))\n"]
   in
   let gen = gen ctx depth in
