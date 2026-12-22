@@ -71,7 +71,7 @@ let () =
   then (
     let backends = discover ~ox in
     Config.available := probe backends;
-    let effect_syntax = effect_syntax ~ox backends in
+    let effect_syntax = effect_syntax backends in
     run_hegel_test ~settings (fun tc ->
       print_endline (Prelude.prune (Program.program ~ox ~effect_syntax tc));
       if !Config.props
@@ -116,7 +116,7 @@ let () =
         !compiled
         !timeouts
         !rejected);
-    let effect_syntax = effect_syntax ~ox backends in
+    let effect_syntax = effect_syntax backends in
     Printf.printf "effect syntax: %b\n%!" effect_syntax;
     let failure_blobs =
       match Sys.getenv_opt "FUZZYCAML_REPLAY" with
