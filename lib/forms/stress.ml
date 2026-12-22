@@ -249,47 +249,43 @@ let barrier ctx env ty gen =
 ;;
 
 (* The runtime copies, measures, weakly holds or finalises [x], walking it by its
-   layout. *)
+   layout. The address of a constant extension constructor is its identity, so
+   those are not copied. *)
 let walk ctx x ty =
+  let copyable = not (is_extension ty) in
   choose
     ctx
-    [ (fun () ->
-        [%string
-          "(if Obj.is_block (Obj.repr %{x}) then (Obj.obj (Obj.dup (Obj.repr %{x})) : \
-           %{ty#Ty}) else %{x})"])
-    ; (fun () -> [%string "(ignore (Obj.reachable_words (Obj.repr %{x})); %{x})"])
-    ; (fun () ->
-        let get = pick ctx [ "Weak.get"; "Weak.get_copy" ] in
-        [%string
-          "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); Gc.full_major (); match \
-           %{get} w 0 with Some y -> y | None -> %{x})"])
-    ; (fun () ->
-        [%string
-          "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in Gc.full_major (); match \
-           Ephemeron.K1.query e k with Some y -> y | None -> %{x})"])
-      (* Some values cannot be finalised, and when the finaliser runs depends on
+    (gate
+       copyable
+       [ (fun () ->
+           [%string
+             "(if Obj.is_block (Obj.repr %{x}) then (Obj.obj (Obj.dup (Obj.repr %{x})) : \
+              %{ty#Ty}) else %{x})"])
+       ]
+     @ [ (fun () -> [%string "(ignore (Obj.reachable_words (Obj.repr %{x})); %{x})"])
+       ; (fun () ->
+           let get =
+             pick ctx ("Weak.get" :: (if copyable then [ "Weak.get_copy" ] else []))
+           in
+           [%string
+             "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); Gc.full_major (); \
+              match %{get} w 0 with Some y -> y | None -> %{x})"])
+       ; (fun () ->
+           [%string
+             "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in Gc.full_major (); \
+              match Ephemeron.K1.query e k with Some y -> y | None -> %{x})"])
+         (* Some values cannot be finalised, and when the finaliser runs depends on
          the backend, so it does nothing visible. *)
-    ; (fun () ->
-        [%string
-          "((try Gc.finalise (fun v -> ignore (Sys.opaque_identity v)) %{x} with \
-           Invalid_argument _ -> ()); %{x})"])
-    ]
+       ; (fun () ->
+           [%string
+             "((try Gc.finalise (fun v -> ignore (Sys.opaque_identity v)) %{x} with \
+              Invalid_argument _ -> ()); %{x})"])
+       ])
 ;;
 
 let walked ctx env ty gen =
   let x = fresh ctx "x" in
   [%string "(let %{x} : %{ty#Ty} = %{gen.expr env ty} in %{walk ctx x ty})"]
-;;
-
-(* A copy of a closure holds copies of what it captures, and what that is
-   depends on what the backend keeps in the closure rather than in a static
-   symbol. Declared types hold no functions. *)
-let rec closure_free = function
-  | Arrow _ -> false
-  | List t | Option t | Arr t | Or_null t -> closure_free t
-  | Pair (a, b) -> closure_free a && closure_free b
-  | UTuple tys -> List.for_all closure_free tys
-  | Int | Bool | Float | Char | Int64 | Str | Named _ | Num _ | Unboxed _ -> true
 ;;
 
 (* Marshal walks [x] by its layout to copy it, and refuses mixed blocks, which
@@ -371,10 +367,11 @@ let forms ctx env ty gen =
       then [ (fun () -> walked_mixed ctx env ty gen decls ~walk) ]
       else [])
      @
+     let decls = List.filter (fun decl -> marshalable (Named decl)) decls in
      if on "marshal" && decls <> []
      then [ (fun () -> walked_mixed ctx env ty gen decls ~walk:marshal) ]
      else [])
-  @ (if value && on "marshal" && closure_free ty
+  @ (if value && on "marshal" && marshalable ty
      then [ (fun () -> marshaled ctx env ty gen) ]
      else [])
   @ boost

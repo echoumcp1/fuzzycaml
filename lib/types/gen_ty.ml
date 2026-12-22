@@ -412,20 +412,36 @@ let gen_decl ctx =
               else first_order_type ctx)))))
   else (
     let poly = (not !ox_mode) && on "poly" && flip ~p:0.35 ctx in
+    (* Extension constructors cannot hold unboxed values. *)
+    let extension =
+      if (not poly) && on "inline_records" && flip ~p:0.4 ctx
+      then Some (if on "exns" && flip ctx then Declared.Exception else Extensible)
+      else None
+    in
+    let inline_chance = if on "inline_records" then 0.6 else 0.3 in
     let own_constructors () =
       repeat ctx 1 4 (fun _ ->
         let constructor = fresh ctx (if poly then "`C" else "C") in
         (* Unboxed arguments make the constructor's block mixed. *)
         let args =
           repeat ctx 0 3 (fun _ ->
-            if !ox_mode && (not poly) && flip ~p:0.3 ctx
+            if !ox_mode && (not poly) && extension = None && flip ~p:0.3 ctx
             then unboxed ()
             else first_order_type ctx)
         in
-        if (not poly) && args <> [] && flip ~p:0.3 ctx
-        then Declared.inline_records := constructor :: !Declared.inline_records;
+        if (not poly) && args <> [] && flip ~p:inline_chance ctx
+        then (
+          let mutability =
+            List.map (fun _ -> on "inline_records" && flip ~p:0.4 ctx) args
+          in
+          Declared.inline_records := (constructor, mutability) :: !Declared.inline_records);
         constructor, args)
     in
+    Option.iter
+      (fun extension ->
+         Declared.extensions
+         := (Array.length ctx.decls, extension) :: !Declared.extensions)
+      extension;
     let poly_variants =
       List.filter_map
         (fun (parent, decl) ->

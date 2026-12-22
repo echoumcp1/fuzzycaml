@@ -63,6 +63,16 @@ type decl =
   | Variant of (string * ty list) list
   | URecord of (string * ty) list
 
+let inline_fields constructor args =
+  Option.map
+    (fun mutability ->
+       List.mapi
+         (fun index (ty, is_mutable) ->
+            { name = [%string "r%{index#Int}"]; ty; is_mutable })
+         (List.combine args mutability))
+    (List.assoc_opt constructor !Declared.inline_records)
+;;
+
 let field_types fields = List.map (fun field -> field.name, field.ty) fields
 
 let num_name = function
@@ -208,6 +218,11 @@ let rec first_order = function
   | Arrow _ -> false
 ;;
 
+let is_extension = function
+  | Named i -> List.mem_assoc i !Declared.extensions
+  | _ -> false
+;;
+
 let restricted = function
   | Unboxed _ | UTuple _ | Or_null _ -> true
   | Named i -> !Declared.unboxed_records.(i)
@@ -234,4 +249,16 @@ let rec has_unboxed t =
       (match t with
       | Arrow _ -> false
       | _ -> true)
+;;
+
+(* A copy of a closure holds copies of what it captures, and what that is
+   depends on what the backend keeps in the closure rather than in a static
+   symbol. A copy of an extension constructor no longer matches. *)
+let rec marshalable = function
+  | Arrow _ -> false
+  | List t | Option t | Arr t | Or_null t -> marshalable t
+  | Pair (a, b) -> marshalable a && marshalable b
+  | UTuple tys -> List.for_all marshalable tys
+  | Named i -> not !Declared.unmarshalable.(i)
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ -> true
 ;;
