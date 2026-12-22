@@ -12,6 +12,12 @@ type region =
 
 let regions : region list ref = ref []
 let region key = List.find (fun region -> region.key = key) !regions
+
+(* A replacement can use a variable that the original does not. *)
+let replacement_mentions name =
+  List.exists (fun region -> Text.mentions region.replacement name) !regions
+;;
+
 let hits_tag = "emi hits:"
 
 (* The original, recording which regions it evaluates and printing them to
