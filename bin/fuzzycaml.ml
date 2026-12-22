@@ -73,7 +73,9 @@ let () =
     Config.available := probe backends;
     let effect_syntax = effect_syntax backends in
     run_hegel_test ~settings (fun tc ->
-      print_endline (Prelude.prune (Program.program ~ox ~effect_syntax tc));
+      print_endline
+        (Prelude.prune
+           (Draw.naming_choices tc (fun () -> Program.program ~ox ~effect_syntax tc)));
       if !Config.props
       then (
         print_endline "(* ==== erased *)";
@@ -97,10 +99,15 @@ let () =
     then
       List.iter
         (fun b ->
-           match Toggles.unsupported (compiler b) with
-           | [] -> ()
-           | dropped ->
-             Printf.printf "unsupported by %s: %s\n%!" b.name (String.concat ", " dropped))
+           let report reason = function
+             | [] -> ()
+             | flags ->
+               Printf.printf "%s by %s: %s\n%!" reason b.name (String.concat ", " flags)
+           in
+           report "unsupported" (Toggles.unsupported (compiler b));
+           report
+             "rejected with the reaper or unboxed values"
+             (rejected_flags (compiler b) (unboxed_returns :: reaper_probes)))
         (List.filter toggles backends);
     let needed = if !Config.props then 1 else 2 in
     if List.length backends < needed
