@@ -100,6 +100,7 @@ let all_features =
   ; "memory"
   ; "bigstrings"
   ; "order"
+  ; "recmodules"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

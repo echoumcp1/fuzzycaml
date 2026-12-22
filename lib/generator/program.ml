@@ -352,15 +352,34 @@ let program ~ox ~effect_syntax tc =
           "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
            let () = print_endline (%{printer ty} (Atomic.get %{global}))\n"]
   in
+  (* A group holds many expressions, so they are less deep than other values. *)
+  let group_gen = gen ctx (depth - 3) in
   let gen = gen ctx depth in
   let upcast_candidates =
     match !Declared.extended_variants with
     | (child, _) :: _ -> [ Named child ]
     | [] -> []
   in
+  let add_value ty value =
+    let var = fresh ctx "v" in
+    add_item
+      items
+      [%string
+        "let %{var} : %{ty#Ty} = %{value}\n\
+         let () = print_endline (%{printer ty} %{var})\n"];
+    env := bind !env var ty
+  in
+  let add_recursive_modules () =
+    let ty = first_order_type ctx in
+    let group = Rec_modules.group ctx !env ty group_gen in
+    add_item items ~names:group.names group.items;
+    add_value ty group.entry_call;
+    env := bind_all !env group.exports
+  in
   ignore
   @@ repeat ctx 2 8 (fun _ ->
     maybe_split ctx items;
+    if flip ~p:(if on "recmodules" then 0.15 else 0.) ctx then add_recursive_modules ();
     if flip ~p:0.4 ctx then update_a_global ();
     let escapes = on "escapes" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
@@ -374,12 +393,7 @@ let program ~ox ~effect_syntax tc =
     let rhs =
       if escapes then [%string "(try %{rhs} with Exit -> %{literal ctx ty})"] else rhs
     in
-    let var = fresh ctx "v" in
-    add_item
-      items
-      [%string
-        "let %{var} : %{ty#Ty} = %{rhs}\nlet () = print_endline (%{printer ty} %{var})\n"];
-    env := bind !env var ty);
+    add_value ty rhs);
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
      do, which a zero_alloc test would see. *)
   if !props && (not (on "interrupts")) && not collecting_callbacks
