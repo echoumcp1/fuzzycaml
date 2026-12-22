@@ -148,16 +148,25 @@ let run_timeout = 10.
 let exe dir = Filename.concat dir "prog.exe"
 let show_output status out err = [%string "%{show_exit status}\n%{out}%{err}"]
 
+let without_memprof source =
+  String.split_on_char '\n' source
+  |> List.filter (fun line -> not (Text.contains line "Gc.Memprof.start"))
+  |> String.concat "\n"
+;;
+
 (* Writes each backend's version of the program into its own directory under
    [root], and returns the directory and the files. The toplevel takes one
-   script, so its program is not split into modules. *)
+   script, so its program is not split into modules. It also runs without
+   Memprof, which would sample the toplevel's own compiler. *)
 let write_sources root backends sources =
   List.mapi
     (fun index (b, source) ->
        let dir = Filename.concat root (string_of_int index) in
        Sys.mkdir dir 0o755;
        let files =
-         if is_toplevel b then [ "prog.ml", source ] else modules ~index source
+         if is_toplevel b
+         then [ "prog.ml", without_memprof source ]
+         else modules ~index source
        in
        List.iter
          (fun (file, text) -> Files.write_file (Filename.concat dir file) text)

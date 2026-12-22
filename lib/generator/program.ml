@@ -223,8 +223,6 @@ let memprof_callbacks ctx items =
   let collects = on "gc" && flip ctx in
   if interrupts || collects
   then (
-    (* The toplevel's own compiler allocates under the callbacks, and takes
-       nearly a minute at a full major collection per hundred words. *)
     let collect, rate =
       if collects
       then (
