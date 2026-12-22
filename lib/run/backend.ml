@@ -196,17 +196,16 @@ let extra () =
         })
 ;;
 
-let effect_syntax ~ox backends =
-  (not ox)
-  && List.for_all
-       (fun b ->
-          match read_process [| compiler b; "-vnum" |] with
-          | Some v ->
-            (match String.split_on_char '.' (String.trim v) with
-             | major :: minor :: _ -> (int_of_string major, int_of_string minor) >= (5, 3)
-             | _ -> false)
-          | None -> false)
-       backends
+let effect_syntax backends =
+  List.for_all
+    (fun b ->
+       match read_process [| compiler b; "-vnum" |] with
+       | Some v ->
+         (match String.split_on_char '.' (String.trim v) with
+          | major :: minor :: _ -> (int_of_string major, int_of_string minor) >= (5, 3)
+          | _ -> false)
+       | None -> false)
+    backends
 ;;
 
 let is_bytecode b =

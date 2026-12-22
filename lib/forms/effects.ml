@@ -43,12 +43,17 @@ let collection ?(p = 0.3) ctx =
 
 (* The computation starts with a perform, so every handler runs at least one
    effect; generated code performs too rarely on its own. *)
-let performing ctx body_env handled gen =
+let performing ?ty ctx body_env handled gen =
   let expr = gen.expr in
   let { constructor; arg; result } = pick ctx handled in
   let performed = fresh ctx "y" in
   let collect = collection ctx in
-  let body_ty, inner = computation ctx (bind body_env performed result) handled gen in
+  let inner_env = bind body_env performed result in
+  let body_ty, inner =
+    match ty with
+    | Some ty -> ty, expr inner_env ty
+    | None -> computation ctx inner_env handled gen
+  in
   ( body_ty
   , [%string
       "(let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{expr body_env \
@@ -175,22 +180,51 @@ let shallow ctx env ty gen =
 ;;
 
 let effect_match ctx env ty gen =
+  let env = without_captures env in
   let expr = gen.expr in
   let handled, catches_exit, body_env = handler_setup ctx env in
+  let as_try = flip ctx in
   let returned = fresh ctx "x" in
-  let body_ty, body = performing ctx body_env handled gen in
-  let arm ({ constructor; _ } as effect_) =
+  let body_ty, body =
+    if as_try
+    then performing ~ty ctx body_env handled gen
+    else performing ctx body_env handled gen
+  in
+  let arm ({ constructor; arg; _ } as effect_) =
+    let refutable =
+      if flip ~p:0.4 ctx
+      then (
+        let pattern, bound = Pattern.pattern ~at_root:true ctx arg 2 ~binds:true in
+        let arm_env = bind_all env bound in
+        let guard =
+          if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else ""
+        in
+        let { payload; continuation; body } =
+          arm_body ctx arm_env ty expr ~resume:deep_resume ~discontinue:true effect_
+        in
+        [%string
+          "| effect %{constructor} (%{pattern} as %{payload}), %{continuation}%{guard} \
+           -> %{body} "])
+      else ""
+    in
     let { payload; continuation; body } =
       arm_body ctx env ty expr ~resume:deep_resume ~discontinue:true effect_
     in
-    [%string "| effect %{constructor} %{payload}, %{continuation} -> %{body}"]
+    [%string "%{refutable}| effect %{constructor} %{payload}, %{continuation} -> %{body}"]
   in
   let exit_arm =
-    if catches_exit then [%string " | exception Exit -> %{expr env ty}"] else ""
+    if not catches_exit
+    then ""
+    else if as_try
+    then [%string " | Exit -> %{expr env ty}"]
+    else [%string " | exception Exit -> %{expr env ty}"]
   in
   let arms = String.concat " " (List.map arm handled) in
-  let ret = expr (bind env returned body_ty) ty in
-  [%string "(match %{body} with | %{returned} -> %{ret} %{arms}%{exit_arm})"]
+  if as_try
+  then [%string "(try %{body} with %{arms}%{exit_arm})"]
+  else (
+    let ret = expr (bind env returned body_ty) ty in
+    [%string "(match %{body} with | %{returned} -> %{ret} %{arms}%{exit_arm})"])
 ;;
 
 let forms ctx env ty gen =
