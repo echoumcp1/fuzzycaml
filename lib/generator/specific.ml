@@ -80,6 +80,13 @@ let int_forms ctx env gen =
   else []
 ;;
 
+let mapped_bool env gen ~from_ty ~if_true ~if_false () =
+  let pattern value = if from_ty = UBool then ubool value else string_of_bool value in
+  [%string
+    "(match %{gen.expr env from_ty} with %{pattern true} -> %{if_true} | %{pattern \
+     false} -> %{if_false})"]
+;;
+
 let bool_forms ctx env gen =
   let expr = gen.expr in
   [ call env gen "not" [ Bool ]
@@ -92,6 +99,9 @@ let bool_forms ctx env gen =
   ]
   @ (if !ox_mode && on "numbers"
      then [ (fun () -> Numbers.num_compare ctx env gen) ]
+     else [])
+  @ (if !ox_mode && on "ubools"
+     then [ mapped_bool env gen ~from_ty:UBool ~if_true:"true" ~if_false:"false" ]
      else [])
   @ List.map
       (fun op () ->
@@ -511,6 +521,13 @@ let specific ctx env ty gen =
   | Str -> string_forms ctx env gen
   | Unboxed UFloat -> unboxed_float_forms ctx env ty gen
   | Num _ | Unboxed _ -> Numbers.num_ops ctx env ty gen
+  | UBool ->
+    let if_true = ubool true
+    and if_false = ubool false in
+    [ mapped_bool env gen ~from_ty:Bool ~if_true ~if_false
+    ; mapped_bool env gen ~from_ty:UBool ~if_true:if_false ~if_false:if_true
+    ]
+  | UUnit -> [ uunit ]
   | UTuple ts -> [ (fun () -> utuple (List.map (expr env) ts)) ]
   | Or_null t -> [ (fun () -> null_constructor ()); (fun () -> this (expr env t)) ]
   | Arr t -> array_forms ctx env ty gen t

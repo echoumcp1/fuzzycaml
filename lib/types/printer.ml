@@ -20,6 +20,10 @@ let rec printer = function
   | Arr t ->
     [%string
       {|(fun a -> "[|" ^ String.concat "; " (List.init (array_length a) (fun i -> %{printer t} (array_get a i))) ^ "|]")|}]
+  | UBool ->
+    [%string
+      {|(function %{Config.ubool true} -> "true" | %{Config.ubool false} -> "false")|}]
+  | UUnit -> [%string {|(fun %{Config.uunit ()} -> "()")|}]
   | UTuple ts ->
     let xs = List.mapi (fun i _ -> "x" ^ string_of_int i) ts in
     let shown =
@@ -53,7 +57,7 @@ let canonical_check fields =
     | _ -> false
   in
   let flat = function
-    | Unboxed _ -> true
+    | Unboxed _ | UBool -> true
     | _ -> false
   in
   let check word { name; ty; is_mutable } =
@@ -66,13 +70,18 @@ let canonical_check fields =
         [%string
           "(let w = Obj.raw_field o %{word#Int} and n = Int64.to_nativeint %{as_int64} \
            in w = n || w = Nativeint.logand n %{mask})"]
+    | UBool when not is_mutable ->
+      Some
+        [%string
+          "Obj.raw_field o %{word#Int} = (match %{field} with #true -> 1n | #false -> 0n)"]
     | _ -> None
   in
+  let stored = List.filter (fun field -> field.ty <> UUnit) fields in
   if !Config.erase || List.exists (fun field -> multiword field.ty) fields
   then None
   else (
     (* A mixed record stores its value fields first. *)
-    let flats, values = List.partition (fun field -> flat field.ty) fields in
+    let flats, values = List.partition (fun field -> flat field.ty) stored in
     let first_flat = List.length values in
     match
       List.mapi (fun k f -> check (first_flat + k) f) flats |> List.filter_map Fun.id

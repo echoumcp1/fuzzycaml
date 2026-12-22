@@ -83,8 +83,18 @@ let rec body ctx env ty depth =
   else (
     let p_specific =
       match ty with
-      | Int | Bool | Float | Char | Int64 | Str | List _ | Num _ | Unboxed _ | Arr _ ->
-        0.7
+      | Int
+      | Bool
+      | Float
+      | Char
+      | Int64
+      | Str
+      | List _
+      | Num _
+      | Unboxed _
+      | UBool
+      | UUnit
+      | Arr _ -> 0.7
       | Option _ | Pair _ | Arrow _ | Named _ | UTuple _ | Or_null _ -> 0.4
     in
     match other_vars with

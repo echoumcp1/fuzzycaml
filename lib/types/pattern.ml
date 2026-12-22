@@ -64,6 +64,9 @@ let rec pattern ?(at_root = false) ctx ty depth ~binds =
       ]
     | Str -> [ (fun () -> without_vars (string_literal ctx)) ]
     | Float | Arrow _ | Num _ | Unboxed _ | Or_null _ | Arr _ -> []
+    | UBool ->
+      [ (fun () -> without_vars (ubool true)); (fun () -> without_vars (ubool false)) ]
+    | UUnit -> [ (fun () -> without_vars (uunit ())) ]
     | UTuple tys ->
       [ (fun () ->
           let parts = List.map smaller tys in
