@@ -244,23 +244,25 @@ let probes =
 (* The probes that the ocamlc next to every backend's compiler accepts. An
    upstream compiler only builds erased programs, so it is not asked about
    OxCaml syntax. *)
-let probe backends =
+let compiles compiler flags source =
   Files.with_temp_dir "probe"
   @@ fun dir ->
   let file = Filename.concat dir "probe.ml" in
+  Files.write_file file source;
+  Sys.command
+    (Filename.quote_command
+       ~stdout:"/dev/null"
+       ~stderr:"/dev/null"
+       compiler
+       (flags @ [ "-c"; "-w"; "-a"; file ]))
+  = 0
+;;
+
+let probe backends =
   let bins =
     List.sort_uniq compare (List.map (fun b -> Filename.dirname (compiler b)) backends)
   in
-  let compiles source bin =
-    Files.write_file file source;
-    Sys.command
-      (Filename.quote_command
-         ~stdout:"/dev/null"
-         ~stderr:"/dev/null"
-         (Filename.concat bin "ocamlc")
-         [ "-c"; "-w"; "-a"; "-o"; Filename.concat dir "probe.cmo"; file ])
-    = 0
-  in
+  let compiles source bin = compiles (Filename.concat bin "ocamlc") [] source in
   let ox_bins = List.filter (compiles "let x = #1.") bins in
   List.filter_map
     (fun probe ->
@@ -268,4 +270,61 @@ let probe backends =
        then Some probe.feature
        else None)
     probes
+;;
+
+(* Some OxCaml compilers reject correct programs when they are given [flag]. Each
+   [source] is such a program, so a compiler that accepts it can keep the flag. *)
+type flag_probe =
+  { flag : string
+  ; with_flags : string list
+  ; source : string
+  }
+
+let unboxed_returns =
+  { flag = "-dcmm-invariants"
+  ; with_flags = []
+  ; source =
+      "let[@inline never] swap x y = #(y, x)\n\
+       let swapped x = let #(a, b) = swap x (x + 1) in a - b\n\
+       let[@inline never] nothing (_ : int) : unit# = #()\n\
+       let one x = match nothing x with #() -> 1"
+  }
+;;
+
+let reaper_probes =
+  let local_module =
+    "let () = let module M = struct let f a = a + 1 end in print_int (M.f 1)"
+  in
+  [ { flag = "-dcmm-invariants"
+    ; with_flags = [ "-O3"; "-flambda2-reaper" ]
+    ; source =
+        "let v = if (let[@inline never] rec go n = if n <= 0 then false else go (n - 1) \
+         in go 1) then 0 else 0\n\
+         let () = print_int v"
+    }
+  ; { flag = "-flambda2-expert-phantom-lets"
+    ; with_flags = [ "-O4"; "-g" ]
+    ; source = local_module
+    }
+  ; { flag = "-gdwarf-may-alter-codegen-experimental"
+    ; with_flags = [ "-O4"; "-g"; "-gdwarf-may-alter-codegen" ]
+    ; source = local_module
+    }
+  ]
+;;
+
+let accepts =
+  let known = Hashtbl.create 8 in
+  fun compiler probe ->
+    match Hashtbl.find_opt known (compiler, probe) with
+    | Some accepted -> accepted
+    | None ->
+      let accepted = compiles compiler (probe.flag :: probe.with_flags) probe.source in
+      Hashtbl.add known (compiler, probe) accepted;
+      accepted
+;;
+
+let rejected_flags compiler probes =
+  List.filter (fun probe -> not (accepts compiler probe)) probes
+  |> List.map (fun probe -> probe.flag)
 ;;

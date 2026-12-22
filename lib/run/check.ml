@@ -185,12 +185,10 @@ let version_source versions b source =
   | Emi -> versions.emi
 ;;
 
-(* -dcmm-invariants rejects calls that return unboxed tuples or records. It
-   accepts [unit#], so its literal is not counted as a tuple. *)
 let checkable ~ox source b =
-  let has_unboxed_tuple () = Text.contains (Text.remove_all "#()" source) "#(" in
-  if ox && (has_unboxed_tuple () || Text.contains source "#{")
-  then without_flag "-dcmm-invariants" b
+  let has_unboxed_values = Text.contains source "#(" || Text.contains source "#{" in
+  if ox && has_unboxed_values && not (accepts (compiler b) unboxed_returns)
+  then without_flag unboxed_returns.flag b
   else b
 ;;
 

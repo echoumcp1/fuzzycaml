@@ -133,23 +133,11 @@ let with_toggles tc backends =
          let picked = List.filter (supports (compiler b)) picked in
          let flags = List.concat_map (Text.split_nonempty ' ') (level :: picked) in
          let reaper = List.mem "-flambda2-reaper" flags || List.mem "-O4" flags in
-         (* The reaper with phantom lets leaves dangling symbols, so they are
-            never combined; experimental DWARF codegen turns phantom lets on.
-            The reaper (also on at -O4) makes -dcmm-invariants and
-            -dcfg-invariants reject correct programs, so both checks are
-            dropped with it. *)
-         let drop banned l =
-           if reaper then List.filter (fun f -> not (List.mem f banned)) l else l
+         let rejected =
+           if reaper then rejected_flags (compiler b) reaper_probes else []
          in
-         let flags =
-           drop
-             [ "-flambda2-expert-phantom-lets"
-             ; "-gdwarf-may-alter-codegen-experimental"
-             ; "-dcfg-invariants"
-             ]
-             flags
-         in
-         let b = if reaper then without_flag "-dcmm-invariants" b else b in
+         let flags = List.filter (fun flag -> not (List.mem flag rejected)) flags in
+         let b = List.fold_left (fun b flag -> without_flag flag b) b rejected in
          { b with
            name = [%string {|%{b.name} %{String.concat " " flags}|}]
          ; argv = b.argv @ flags
