@@ -3,34 +3,41 @@ open Ty
 open Ctx
 open Env
 
+(* Compilers crash on a constant extension constructor bound by [let rec],
+   directly or in a [lazy]. *)
+let allowed_in_let_rec ty = not (restricted ty || is_extension ty)
+
 let rec_value ctx env ty expr =
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
   let body env = expr (bind (closure env) count Int) ty in
   (* The count's parity picks the result, so it reaches the output. *)
-  [ (fun () ->
-      let lazy_var = fresh ctx "lz" in
-      [%string
-        "(let rec %{lazy_var} : %{ty#Ty} Lazy.t = lazy %{expr (lazy_body env) ty} and \
-         %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then Lazy.force \
-         %{lazy_var} else if %{count} = 1 then %{body env} else %{fn} (%{count} - 2) in \
-         %{fn} (%{expr env Int} land 7))"])
-  ; (fun () ->
-      let value = fresh ctx "v" in
-      let pair = fresh ctx "pr" in
-      [%string
-        "(let %{value} : %{ty#Ty} = %{expr env ty} in let rec %{pair} = (%{fn}, \
-         %{value}) and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
-         snd %{pair} else if %{count} = 1 then %{body env} else (fst %{pair}) (%{count} \
-         - 2) in (fst %{pair}) (%{expr env Int} land 7))"])
-  ; (fun () ->
-      let other = fresh ctx "g" in
-      [%string
-        "(let rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} <= 0 then %{body env} \
-         else %{other} (%{count} - 1) and %{other} (%{count} : int) : %{ty#Ty} = if \
-         %{count} <= 0 then %{body env} else %{fn} (%{count} - 1) in %{fn} (%{expr env \
-         Int} land 15))"])
-  ]
+  gate
+    (allowed_in_let_rec ty)
+    [ (fun () ->
+        let lazy_var = fresh ctx "lz" in
+        [%string
+          "(let rec %{lazy_var} : %{ty#Ty} Lazy.t = lazy %{expr (lazy_body env) ty} and \
+           %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then Lazy.force \
+           %{lazy_var} else if %{count} = 1 then %{body env} else %{fn} (%{count} - 2) \
+           in %{fn} (%{expr env Int} land 7))"])
+    ]
+  @ [ (fun () ->
+        let value = fresh ctx "v" in
+        let pair = fresh ctx "pr" in
+        [%string
+          "(let %{value} : %{ty#Ty} = %{expr env ty} in let rec %{pair} = (%{fn}, \
+           %{value}) and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
+           snd %{pair} else if %{count} = 1 then %{body env} else (fst %{pair}) \
+           (%{count} - 2) in (fst %{pair}) (%{expr env Int} land 7))"])
+    ; (fun () ->
+        let other = fresh ctx "g" in
+        [%string
+          "(let rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} <= 0 then %{body \
+           env} else %{other} (%{count} - 1) and %{other} (%{count} : int) : %{ty#Ty} = \
+           if %{count} <= 0 then %{body env} else %{fn} (%{count} - 1) in %{fn} (%{expr \
+           env Int} land 15))"])
+    ]
   @
   match ty with
   | List elem_ty ->
@@ -46,7 +53,61 @@ let rec_value ctx env ty expr =
   | _ -> []
 ;;
 
+(* A constructor's block in the same [let rec] as a function that returns it and,
+   sometimes, as one of its arguments. *)
+let rec_constructor ctx env ty gen (constructor, args) =
+  let arguments =
+    List.map
+      (fun var_ty ->
+         let value = gen.expr env var_ty in
+         { Bindings.var = fresh ctx "a"; var_ty; value })
+      args
+  in
+  let values =
+    List.filter
+      (fun (argument : Bindings.binding) -> allowed_in_let_rec argument.var_ty)
+      arguments
+  in
+  let bound_with_block =
+    if values <> [] && flip ctx then Some (pick ctx values) else None
+  in
+  let before =
+    List.filter (fun argument -> Some argument <> bound_with_block) arguments
+  in
+  let bound_together =
+    match bound_with_block with
+    | Some { var; var_ty; value } -> [%string "and %{var} : %{var_ty#Ty} = %{value} "]
+    | None -> ""
+  in
+  let block = fresh ctx "v" in
+  let fn = fresh ctx "f" in
+  let count = fresh ctx "n" in
+  let body = gen.expr (bind (bind (closure env) block ty) count Int) ty in
+  [%string
+    "(%{Bindings.lets before}let rec %{block} : %{ty#Ty} = %{Literal.construct \
+     constructor (List.map (fun argument -> argument.Bindings.var) arguments)} \
+     %{bound_together}and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 \
+     then %{block} else if %{count} = 1 then %{body} else %{fn} (%{count} - 2) in %{fn} \
+     (%{gen.expr env Int} land 7))"]
+;;
+
+let constructor_forms ctx env ty gen =
+  match ty with
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | Variant constructors ->
+       List.filter_map
+         (fun (constructor, args) ->
+            if args = []
+            then None
+            else Some (fun () -> rec_constructor ctx env ty gen (constructor, args)))
+         constructors
+     | Record _ | URecord _ -> [])
+  | _ -> []
+;;
+
 let forms ctx env ty gen =
-  boost
-    (if (not (restricted ty)) && on "recvals" then rec_value ctx env ty gen.expr else [])
+  if (not (restricted ty)) && on "recvals"
+  then boost (rec_value ctx env ty gen.expr @ constructor_forms ctx env ty gen)
+  else []
 ;;

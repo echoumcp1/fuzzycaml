@@ -85,12 +85,13 @@ let canonical_check fields =
            && \" checks})"])
 ;;
 
+let field_decl { name; ty; is_mutable } =
+  [%string {|%{if is_mutable then "mutable " else ""}%{name} : %{ty#Ty}|}]
+;;
+
 let declaration ?parent i decl =
   match decl with
   | Record fields ->
-    let field_decl { name; ty; is_mutable } =
-      [%string {|%{if is_mutable then "mutable " else ""}%{name} : %{ty#Ty}|}]
-    in
     let show { name; ty; _ } = [%string {|"%{name} = " ^ %{printer ty} v.%{name}|}] in
     (* OxCaml requires a layout attribute on records of only boxed and unboxed
        floats. *)
@@ -126,12 +127,11 @@ let declaration ?parent i decl =
     ^ "\n"
   | Variant constrs ->
     let constr (c, args) =
-      match args with
-      | [] -> c
-      | _ when List.mem c !Declared.inline_records ->
-        let fields = List.mapi (fun i t -> [%string "r%{i#Int} : %{t#Ty}"]) args in
-        [%string {|%{c} of { %{String.concat "; " fields} }|}]
-      | _ -> [%string {|%{c} of %{String.concat " * " (List.map show_ty args)}|}]
+      match args, inline_fields c args with
+      | [], _ -> c
+      | _, Some fields ->
+        [%string {|%{c} of { %{String.concat "; " (List.map field_decl fields)} }|}]
+      | _, None -> [%string {|%{c} of %{String.concat " * " (List.map show_ty args)}|}]
     in
     let show (c, args) =
       match args with
@@ -147,12 +147,18 @@ let declaration ?parent i decl =
     in
     let alts cs = String.concat " | " (List.map constr cs) in
     let body =
-      match parent with
-      | Some (j, inherited) ->
+      match parent, List.assoc_opt i !Declared.extensions with
+      | Some (j, inherited), _ ->
         let own = List.filter (fun c -> not (List.mem c inherited)) constrs in
         [%string "[ t%{j#Int} | %{alts own} ]"]
-      | None when (fst (List.hd constrs)).[0] = '`' -> [%string "[ %{alts constrs} ]"]
-      | None -> alts constrs
+      | None, Some Extensible -> [%string "..\ntype t%{i#Int} += %{alts constrs}"]
+      | None, Some Exception ->
+        String.concat
+          "\n"
+          ("exn" :: List.map (fun c -> [%string "exception %{constr c}"]) constrs)
+      | None, None when (fst (List.hd constrs)).[0] = '`' ->
+        [%string "[ %{alts constrs} ]"]
+      | None, None -> alts constrs
     in
     let shows = String.concat " | " (List.map show constrs) in
     [%string

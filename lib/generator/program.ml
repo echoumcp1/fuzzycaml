@@ -126,6 +126,18 @@ let declare ctx items decl =
            | URecord _ -> true
            | _ -> false)
        |];
+  let held_types =
+    match decl with
+    | Record fields -> List.map (fun field -> field.ty) fields
+    | URecord fields -> List.map snd fields
+    | Variant constructors -> List.concat_map snd constructors
+  in
+  Declared.unmarshalable
+  := Array.append
+       !Declared.unmarshalable
+       [| List.mem_assoc index !Declared.extensions
+          || not (List.for_all marshalable held_types)
+       |];
   let parent =
     Option.map
       (fun parent ->

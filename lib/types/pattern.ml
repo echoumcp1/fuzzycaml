@@ -19,6 +19,10 @@ let pattern_int ctx =
     ]
 ;;
 
+let field_reads record fields =
+  List.map (fun field -> [%string "%{record}.%{field.name}"], field.ty) fields
+;;
+
 (* A pattern for [ty] and the variables it binds. At the root of a match it is
    never only a variable. Both sides of an or-pattern must bind the same
    variables, so they are drawn with [~binds:false], which binds none. *)
@@ -113,7 +117,13 @@ let rec pattern ?(at_root = false) ctx ty depth ~binds =
          List.map
            (fun (constructor, args) () ->
               let parts = List.map smaller args in
-              construct constructor (List.map fst parts), List.concat_map snd parts)
+              let patterns, bound = List.map fst parts, List.concat_map snd parts in
+              match inline_fields constructor args with
+              | Some fields when binds && on "inline_records" && flip ctx ->
+                let record = fresh ctx "r" in
+                ( [%string "(%{constructor} (%{inline_record patterns} as %{record}))"]
+                , field_reads record fields @ bound )
+              | _ -> construct constructor patterns, bound)
            constrs
        | URecord fields ->
          [ (fun () ->

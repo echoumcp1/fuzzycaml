@@ -8,9 +8,9 @@ open Pattern
 open Env
 
 (* A variable bound by matching a local value is local too, unless it is
-   immediate. *)
+   immediate. A closure that reads a field captures the whole local record. *)
 let bind_part local env var var_ty =
-  if local && not (immediate var_ty)
+  if local && ((not (immediate var_ty)) || String.contains var '.')
   then bind_local env var var_ty
   else bind env var var_ty
 ;;
@@ -474,6 +474,7 @@ let generic ctx env ty gen =
   @ Stress.forms ctx env ty gen
   @ Polyvariants.forms ctx env ty gen
   @ Exceptions.forms ctx env ty gen
+  @ Inline_records.forms ctx env ty gen
   @ boost (same_branches env ty gen)
   @ Loops.forms ctx env ty gen
 ;;

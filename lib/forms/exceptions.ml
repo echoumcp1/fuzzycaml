@@ -20,7 +20,23 @@ let local_exn ctx env ty gen =
       operand_env
       (Any first_order_types)
   in
-  let handler = expr (bind env payload payload_ty) ty in
+  let inline = on "inline_records" && flip ctx in
+  let is_mutable = inline && flip ctx in
+  let read = if inline then payload ^ ".r0" else payload in
+  let handler_env = bind env read payload_ty in
+  let write =
+    if is_mutable && flip ctx
+    then [%string "%{read} <- %{expr handler_env payload_ty}; "]
+    else ""
+  in
+  let handler = write ^ expr handler_env ty in
+  let declared, raised =
+    if inline
+    then (
+      let field = Printer.field_decl { name = "r0"; ty = payload_ty; is_mutable } in
+      [%string "{ %{field} }"], Literal.inline_record [ payload ])
+    else show_ty payload_ty, payload
+  in
   let condition = expr operand_env Bool in
   let no_raise = expr (bind (bind env should_raise Bool) payload payload_ty) ty in
   let raise = pick ctx [ "raise"; "raise_notrace" ] in
@@ -33,10 +49,10 @@ let local_exn ctx env ty gen =
       ]
   in
   [%string
-    "(let exception %{exn} of %{payload_ty#Ty} in let%{attr} %{thrower} (%{should_raise} \
-     : bool) (%{payload} : %{payload_ty#Ty}) : %{ty#Ty} = if %{should_raise} then \
-     %{raise} (%{exn} %{payload}) else %{no_raise} in %{lets}try %{thrower} \
-     %{String.concat \" \" args} with %{exn} %{payload} -> %{handler})"]
+    "(let exception %{exn} of %{declared} in let%{attr} %{thrower} (%{should_raise} : \
+     bool) (%{payload} : %{payload_ty#Ty}) : %{ty#Ty} = if %{should_raise} then %{raise} \
+     (%{exn} %{raised}) else %{no_raise} in %{lets}try %{thrower} %{String.concat \" \" \
+     args} with %{exn} %{payload} -> %{handler})"]
 ;;
 
 (* Older OxCaml compilers have no ref of an unboxed value. *)
@@ -125,10 +141,54 @@ let saved_read ctx env ty gen =
      %{record}; %{body} with Exit -> %{handler})"]
 ;;
 
+let exception_types ctx =
+  List.filter
+    (fun decl -> List.assoc_opt decl !Declared.extensions = Some Exception)
+    (List.init (Array.length ctx.decls) Fun.id)
+;;
+
+(* The exception is evaluated outside the handler, whose arms would also catch
+   what evaluating it raises. A callback can still raise [Sys.Break] at the call
+   inside. *)
+let raise_declared ctx env ty gen =
+  let exn_ty = Named (pick ctx (exception_types ctx)) in
+  let value = gen.expr env exn_ty in
+  let exn = fresh ctx "e" in
+  let raise = pick ctx [ "raise"; "raise_notrace" ] in
+  let arm () =
+    let pattern, bound = Pattern.pattern ~at_root:true ctx exn_ty 3 ~binds:true in
+    let arm_env = bind_all env bound in
+    let guard =
+      if flip ~p:0.3 ctx then [%string " when %{gen.expr arm_env Bool}"] else ""
+    in
+    [%string "| %{pattern}%{guard} -> %{gen.expr arm_env ty}"]
+  in
+  let arms = String.concat " " (List.init (int_in ctx 1 3) (fun _ -> arm ())) in
+  let otherwise = gen.expr (bind env exn exn_ty) ty in
+  let break_arm = if on "interrupts" then "| Sys.Break -> raise Sys.Break " else "" in
+  let body, thrower =
+    if flip ctx
+    then (
+      let thrower = fresh ctx "th" in
+      ( [%string "%{thrower} %{exn}"]
+      , [%string
+          "let[@inline never] %{thrower} (%{exn} : %{exn_ty#Ty}) : %{ty#Ty} = %{raise} \
+           %{exn} in "] ))
+    else [%string "%{raise} %{exn}"], ""
+  in
+  [%string
+    "(let %{exn} : %{exn_ty#Ty} = %{value} in %{thrower}try %{body} with \
+     %{break_arm}%{arms} | %{exn} -> %{otherwise})"]
+;;
+
 let forms ctx env ty gen =
   let value = not (restricted ty) in
   boost (if value && on "exns" then [ (fun () -> local_exn ctx env ty gen) ] else [])
   @ gate
       (value && on "exns" && savable ctx <> [])
       [ (fun () -> saved_read ctx env ty gen) ]
+  @ boost
+      (gate
+         (value && on "exns" && exception_types ctx <> [])
+         [ (fun () -> raise_declared ctx env ty gen) ])
 ;;

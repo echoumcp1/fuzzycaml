@@ -230,6 +230,11 @@ let nonzero ctx =
     ]
 ;;
 
+let inline_record args =
+  let fields = List.mapi (fun index arg -> [%string "r%{index#Int} = %{arg}"]) args in
+  [%string {|{ %{String.concat "; " fields} }|}]
+;;
+
 let rec literal ctx ty =
   match ty with
   | Int -> int_literal ctx
@@ -283,9 +288,8 @@ let rec literal ctx ty =
 
 and construct constructor = function
   | [] -> constructor
-  | args when List.mem constructor !Declared.inline_records ->
-    let fields = List.mapi (fun index arg -> [%string "r%{index#Int} = %{arg}"]) args in
-    [%string {|(%{constructor} { %{String.concat "; " fields} })|}]
+  | args when List.mem_assoc constructor !Declared.inline_records ->
+    [%string {|(%{constructor} %{inline_record args})|}]
   | args -> [%string {|(%{constructor} (%{String.concat ", " args}))|}]
 ;;
 
