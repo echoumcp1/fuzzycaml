@@ -171,10 +171,12 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
         else ty, code, false))
 
 and gen ctx depth =
-  { expr =
-      (fun env ty ->
-        let _, code, _ = at ctx env (Is ty) depth in
-        code)
+  let at_depth depth env ty =
+    let _, code, _ = at ctx env (Is ty) depth in
+    code
+  in
+  { expr = at_depth depth
+  ; leaf = at_depth 0
   ; of_shape =
       (fun ?candidates ?p env shape ->
         let ty, code, _ = at ctx env ?candidates ?p shape depth in

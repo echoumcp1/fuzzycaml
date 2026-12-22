@@ -99,10 +99,12 @@ let elem_of = function
   | _ -> invalid_arg "elem_of"
 ;;
 
-(* The expression generators one level down. [of_shape] draws the type too;
-   [scrutinee] may return a local, and says whether it did. *)
+(* The expression generators one level down. [leaf] only draws a variable or a literal;
+   [of_shape] draws the type too; [scrutinee] may return a local, and says whether it
+   did. *)
 type gen =
   { expr : env -> ty -> string
+  ; leaf : env -> ty -> string
   ; of_shape : ?candidates:ty list -> ?p:float -> env -> shape -> ty * string
   ; scrutinee :
       ?candidates:ty list
