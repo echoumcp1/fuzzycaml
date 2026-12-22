@@ -23,6 +23,71 @@ let field_reads record fields =
   List.map (fun field -> [%string "%{record}.%{field.name}"], field.ty) fields
 ;;
 
+(* [float_literal] draws these values too, so some matches succeed. *)
+let float_magnitude ctx =
+  choose
+    ctx
+    [ (fun () -> "0.")
+    ; (fun () -> "1.")
+    ; (fun () -> Printf.sprintf "%h" (float_of_int (int_in ctx 0 2) +. 0.5))
+    ; (fun () ->
+        pick
+          ctx
+          [ "0x1p-52"
+          ; "0x1p-1022"
+          ; "0x0.0000000000001p-1022"
+          ; "0x1.fffffffffffffp+1023"
+          ; "1e999"
+          ])
+    ]
+;;
+
+let pattern_number ctx num_ty =
+  let is_negative, magnitude =
+    if is_float num_ty
+    then (
+      let magnitude = float_magnitude ctx in
+      flip ctx, magnitude)
+    else (
+      let value = int_value ctx num_ty in
+      Int64.compare value 0L < 0, Printf.sprintf "%Lu" (Int64.abs value))
+  in
+  let hash =
+    match num_ty with
+    | Unboxed _ -> unboxed_hash ()
+    | _ -> ""
+  in
+  let unsigned = hash ^ magnitude ^ literal_suffix num_ty in
+  if is_negative then [%string "(-%{unsigned})"] else unsigned
+;;
+
+let pattern_char ctx =
+  let range first last = Printf.sprintf "(%C .. %C)" (Char.chr first) (Char.chr last) in
+  choose
+    ctx
+    [ (fun () -> char_literal ctx)
+    ; (fun () ->
+        let first = int_in ctx 0 255 in
+        range first (int_in ctx first (min 255 (first + int_in ctx 0 30))))
+    ; (fun () ->
+        let first = int_in ctx (Char.code 'a') (Char.code 'h') in
+        range first (int_in ctx first (Char.code 'h')))
+    ]
+;;
+
+(* OxCaml rejects float32 patterns. Small integer literals are an extension, and
+   the erased program in props mode is compiled without extensions. *)
+let constant_pattern = function
+  | Int -> Some pattern_int
+  | Char -> Some pattern_char
+  | Str -> Some string_literal
+  | Num F32 | Unboxed UFloat32 -> None
+  | (Num (I8 | I16) | Unboxed (UInt8 | UInt16)) when !props -> None
+  | (Float | Int64 | Num _ | Unboxed _) as num_ty ->
+    Some (fun ctx -> pattern_number ctx num_ty)
+  | _ -> None
+;;
+
 (* A pattern for [ty] and the variables it binds. At the root of a match it is
    never only a variable. Both sides of an or-pattern must bind the same
    variables, so they are drawn with [~binds:false], which binds none. *)
@@ -38,32 +103,25 @@ let rec pattern ?(at_root = false) ctx ty depth ~binds =
   let smaller elem_ty = pattern ctx elem_ty (depth - 1) ~binds in
   let structural =
     match ty with
-    | Int -> [ (fun () -> without_vars (pattern_int ctx)) ]
     | Bool -> [ (fun () -> without_vars "true"); (fun () -> without_vars "false") ]
-    | Char ->
-      [ (fun () -> without_vars (char_literal ctx))
+    | Int | Char | Str | Float | Int64 | Num _ | Unboxed _ ->
+      (match constant_pattern ty with
+       | None -> []
+       | Some constant ->
+         [ (fun () -> without_vars (constant ctx))
+         ; (fun () ->
+             let max_length = if flip ~p:0.1 ctx then 8 else 4 in
+             let constants = repeat ctx 2 max_length (fun _ -> constant ctx) in
+             without_vars [%string "(%{String.concat \" | \" constants})"])
+         ])
+    | Arrow _ | Or_null _ -> []
+    | Arr elem_ty ->
+      [ (fun () -> without_vars "[||]")
       ; (fun () ->
-          let first = int_in ctx 0 255 in
-          let second = int_in ctx first (min 255 (first + int_in ctx 0 30)) in
-          without_vars (Printf.sprintf "(%C .. %C)" (Char.chr first) (Char.chr second)))
-      ; (fun () ->
-          let first = int_in ctx (Char.code 'a') (Char.code 'h') in
-          let second = int_in ctx first (Char.code 'h') in
-          without_vars (Printf.sprintf "(%C .. %C)" (Char.chr first) (Char.chr second)))
+          let elems = repeat ctx 1 3 (fun _ -> smaller elem_ty) in
+          ( [%string "[| %{String.concat \"; \" (List.map fst elems)} |]"]
+          , List.concat_map snd elems ))
       ]
-    | Int64 ->
-      [ (fun () ->
-          without_vars
-            (choose
-               ctx
-               [ (fun () -> show_int64 (Int64.of_int (int_in ctx (-2) 5)))
-               ; (fun () -> "0L")
-               ; (fun () -> "9223372036854775807L")
-               ; (fun () -> show_int64 (Int64.shift_left 1L (int_in ctx 0 62)))
-               ]))
-      ]
-    | Str -> [ (fun () -> without_vars (string_literal ctx)) ]
-    | Float | Arrow _ | Num _ | Unboxed _ | Or_null _ | Arr _ -> []
     | UBool ->
       [ (fun () -> without_vars (ubool true)); (fun () -> without_vars (ubool false)) ]
     | UUnit -> [ (fun () -> without_vars (uunit ())) ]

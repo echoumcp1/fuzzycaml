@@ -235,15 +235,23 @@ let pattern_match ctx env ty gen =
       [%string "(let %{var} : %{scrutinee_ty#Ty} = %{scrutinee} in %{var})"]
     | _ -> scrutinee
   in
+  let earlier_patterns = ref [] in
   let arm () =
-    let pattern, bound = pattern ~at_root:true ctx scrutinee_ty 3 ~binds:true in
+    let pattern, bound =
+      if flip ~p:0.1 ctx && !earlier_patterns <> []
+      then pick ctx !earlier_patterns
+      else (
+        let drawn = pattern ~at_root:true ctx scrutinee_ty 3 ~binds:true in
+        earlier_patterns := drawn :: !earlier_patterns;
+        drawn)
+    in
     let arm_env =
       List.fold_left (fun env (var, var_ty) -> bind_part local env var var_ty) env bound
     in
     let guard = if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else "" in
     [%string "| %{pattern}%{guard} -> %{expr arm_env ty}"]
   in
-  let arms = List.init (int_in ctx 1 4) (fun _ -> arm ()) in
+  let arms = repeat ctx 1 3 (fun _ -> arm ()) in
   let in_arm = exn_arm && (not local) && not (restricted scrutinee_ty) in
   let arms =
     String.concat

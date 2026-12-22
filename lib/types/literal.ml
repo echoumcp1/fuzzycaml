@@ -92,50 +92,54 @@ let float32_bits ctx =
     (Printf.sprintf "%ldl" (if flip ctx then Int32.logor bits Int32.min_int else bits))
 ;;
 
-let num_literal ctx num_ty =
+let int_value ctx num_ty =
   let bit_width = width num_ty in
-  let int_value () =
-    let min =
-      if bit_width = 64
-      then Int64.min_int
-      else Int64.neg (Int64.shift_left 1L (bit_width - 1))
-    in
-    let max =
-      if bit_width = 64
-      then Int64.max_int
-      else Int64.pred (Int64.shift_left 1L (bit_width - 1))
-    in
-    choose
-      ctx
-      [ (fun () -> 0L)
-      ; (fun () -> 1L)
-      ; (fun () -> -1L)
-      ; (fun () -> Int64.of_int (int_in ctx (-100) 100))
-      ; (fun () -> min)
-      ; (fun () -> max)
-      ; (fun () -> Int64.shift_left 1L (int_in ctx 0 (bit_width - 2)))
-      ; (fun () ->
-          let drawn = Int64.of_int (Draw.unbounded ctx.tc) in
-          if bit_width = 64
-          then drawn
-          else Int64.rem drawn (Int64.shift_left 1L (bit_width - 1)))
-      ]
+  let min =
+    if bit_width = 64
+    then Int64.min_int
+    else Int64.neg (Int64.shift_left 1L (bit_width - 1))
   in
-  let suffix = function
-    | Num I8 | Unboxed UInt8 -> "s"
-    | Num I16 | Unboxed UInt16 -> "S"
-    | Num I32 | Unboxed UInt32 -> "l"
-    | Num Nat | Unboxed UNativeint -> "n"
-    | Int64 | Unboxed UInt64 -> "L"
-    | _ -> ""
+  let max =
+    if bit_width = 64
+    then Int64.max_int
+    else Int64.pred (Int64.shift_left 1L (bit_width - 1))
   in
+  choose
+    ctx
+    [ (fun () -> 0L)
+    ; (fun () -> 1L)
+    ; (fun () -> -1L)
+    ; (fun () -> Int64.of_int (int_in ctx (-100) 100))
+    ; (fun () -> min)
+    ; (fun () -> max)
+    ; (fun () -> Int64.shift_left 1L (int_in ctx 0 (bit_width - 2)))
+    ; (fun () ->
+        let drawn = Int64.of_int (Draw.unbounded ctx.tc) in
+        if bit_width = 64
+        then drawn
+        else Int64.rem drawn (Int64.shift_left 1L (bit_width - 1)))
+    ]
+;;
+
+let literal_suffix = function
+  | Num I8 | Unboxed UInt8 -> "s"
+  | Num I16 | Unboxed UInt16 -> "S"
+  | Num I32 | Unboxed UInt32 -> "l"
+  | Num Nat | Unboxed UNativeint -> "n"
+  | Int64 | Unboxed UInt64 -> "L"
+  | Unboxed UInt -> ox_syntax "m" ""
+  | _ -> ""
+;;
+
+let num_literal ctx num_ty =
+  let int_value () = int_value ctx num_ty in
   (* Small integer literals are an extension, so they are erased to a
      conversion. *)
   let boxed num_ty value =
     match num_ty with
     | Num ((I8 | I16) as small) when !erase ->
       [%string "(%{num_module (Num small)}.of_int %{paren (Int64.to_string value)})"]
-    | _ -> paren (Int64.to_string value ^ suffix num_ty)
+    | _ -> paren (Int64.to_string value ^ literal_suffix num_ty)
   in
   let float32_literal () =
     choose
@@ -155,7 +159,7 @@ let num_literal ctx num_ty =
   | Unboxed _ ->
     let value = int_value () in
     if Int64.compare value 0L >= 0 && not !erase
-    then Printf.sprintf "#%Ld%s" value (suffix num_ty)
+    then Printf.sprintf "#%Ld%s" value (literal_suffix num_ty)
     else convert (boxed_of num_ty) num_ty (boxed (boxed_of num_ty) value)
   | _ -> invalid_arg "num_literal"
 ;;

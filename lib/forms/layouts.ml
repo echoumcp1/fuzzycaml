@@ -217,14 +217,9 @@ let in_tuple ctx env ty gen =
    arm can be taken. *)
 let literal_match ctx env ty gen =
   let number = pick ctx [ UInt64; UInt32; UNativeint; UInt ] in
-  let suffix =
-    match number with
-    | UInt64 -> "L"
-    | UInt32 -> "l"
-    | UNativeint -> "n"
-    | _ -> ox_syntax "m" ""
+  let literal n =
+    unboxed_hash () ^ string_of_int n ^ Literal.literal_suffix (Unboxed number)
   in
-  let literal n = unboxed_hash () ^ string_of_int n ^ suffix in
   let scrutinee = gen.expr env (Unboxed number) in
   let zero = gen.expr env ty in
   let one = gen.expr env ty in
