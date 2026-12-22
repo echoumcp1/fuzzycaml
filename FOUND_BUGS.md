@@ -6,6 +6,7 @@ Compiler bugs found by fuzzycaml that had not been reported before.
 
 - [ocaml/ocaml#15196](https://github.com/ocaml/ocaml/issues/15196) (fixed): native code leaves a dangling minor-heap pointer in a shallow fiber's effect handler after a nested `perform`, and the GC later crashes.
 - [ocaml/ocaml#15202](https://github.com/ocaml/ocaml/issues/15202) (fixed): flambda `-Oclassic` reads a constant field of a block as the block itself, so a `char` read from it is garbage.
+- [ocaml/ocaml#15530](https://github.com/ocaml/ocaml/issues/15530): `ocamlc` and `ocamlopt` crash with `letrec: No size found for Static binding` on `let rec x = Not_found`.
 
 ## OxCaml
 
