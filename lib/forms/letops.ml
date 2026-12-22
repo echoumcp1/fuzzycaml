@@ -163,15 +163,15 @@ let lift ctx env gen monad ~final value_ty =
 ;;
 
 (* Groups of [let*] or [let+] bindings joined by [and*] or [and+]. The arguments
-   of an [and] operator are evaluated in an unspecified order, so every right-hand
-   side after a group's first is pure. *)
+   of an [and] operator are evaluated in an unspecified order, so without the order
+   feature every right-hand side after a group's first is pure. *)
 let rec chain ctx env gen monad ~final groups =
   let applicative = groups = 1 && flip ~p:0.3 ctx in
   let keyword, conjunction = if applicative then "let+", "and+" else "let*", "and*" in
   let values = candidates ctx env (fun t -> if restricted t then None else Some t) in
   let bindings =
     List.init (int_in ctx 1 3) (fun i ->
-      let rhs_env = if i = 0 then env else pure env in
+      let rhs_env = if i = 0 || (on "order" && flip ctx) then env else pure env in
       let var_ty = draw_ty ctx ~candidates:values (Any value_types) in
       let var = fresh ctx "x" in
       let rhs = lift ctx rhs_env gen monad ~final var_ty in

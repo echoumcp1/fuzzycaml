@@ -62,7 +62,7 @@ let application ctx env ty gen =
 let applied_lambda ctx env ty gen =
   let param_ty, arg = gen.of_shape env (Any all_types) in
   let param = fresh ctx "x" in
-  let body = gen.expr (bind (closure env) param param_ty) ty in
+  let body = gen.expr (bind (called_once env) param param_ty) ty in
   [%string "((fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg})"]
 ;;
 
@@ -126,8 +126,8 @@ let accumulating_recursion ctx env ty gen =
   let fn = fresh ctx "go" in
   let count = fresh ctx "n" in
   let acc = fresh ctx "acc" in
-  let env = closure env in
-  let body_env = bind (bind env count Int) acc ty in
+  let body_env = bind (bind (closure env) count Int) acc ty in
+  let env = operand_env env in
   let values = not (restricted ty) in
   let step = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"]; expr body_env ty ] in
   let call =
@@ -226,6 +226,14 @@ let pattern_match ctx env ty gen =
       ~alt:alternative_scrutinee
       (if exn_arm then { env with in_try = true } else env)
       (Any all_types)
+  in
+  let scrutinee =
+    match scrutinee_ty with
+    | Pair _ when tuple -> scrutinee
+    | (Pair _ | UTuple _) when shows_order scrutinee ->
+      let var = fresh ctx "s" in
+      [%string "(let %{var} : %{scrutinee_ty#Ty} = %{scrutinee} in %{var})"]
+    | _ -> scrutinee
   in
   let arm () =
     let pattern, bound = pattern ~at_root:true ctx scrutinee_ty 3 ~binds:true in

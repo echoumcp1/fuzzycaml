@@ -389,6 +389,7 @@ let program ~ox ~effect_syntax tc =
       maybe_split ctx items;
       add_item items (Zero_alloc.test ctx !env gen));
   if on "effargs" then add_item items "let () = print_endline (string_of_int !ticks)\n";
+  if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";
   if on "observe" then add_item items "let () = print_endline (string_of_int !obs)\n";
   head
   ^ conversion_definitions ()

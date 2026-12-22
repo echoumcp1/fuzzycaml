@@ -116,7 +116,22 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
       match Option.bind alt (fun alt -> alt ty) with
       | Some build -> ty, build (), false
       | None ->
-        let code = body ctx env ty depth in
+        (* Unlike [ticks], [trace] depends on the order of its updates, so a form
+           must evaluate its operands in an order that every backend and version
+           keeps. Known exceptions, which are let-bound: the function of a call
+           ([Calls.sequenced_head]), a method's object, a bigarray stored to, and
+           a tuple matched on. *)
+        let ordered = on "order" && (not env.in_fun) && !checks_on in
+        let code =
+          if ordered && ty = Int && flip ~p:0.1 ctx
+          then "!trace"
+          else body ctx env ty depth
+        in
+        let code =
+          if ordered && flip ~p:0.2 ctx
+          then [%string "(trace := (!trace * 31) + %{int_in ctx 1 99#Int}; %{code})"]
+          else code
+        in
         (* A value the program would drop still reaches the output through [track].
            Like [ticks], additions commute and only happen where order cannot matter. *)
         let code =

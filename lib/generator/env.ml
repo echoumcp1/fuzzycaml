@@ -1,6 +1,7 @@
 open Ty
 open Ctx
 open Gen_ty
+open Config
 
 (* What generated code can use at a point in the program. *)
 type env =
@@ -12,13 +13,30 @@ type env =
   ; escapes : bool (* whether the top-level binding handles [Exit] *)
   ; handled_effects : effect_decl list
   ; mutables : (string * ty) list (* [let mutable]s, which no closure can use *)
-  ; in_fun : bool (* inside a function, which may be called where order matters *)
+  ; in_fun : bool (* inside a function that may run more than once, or later *)
   }
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
 let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) env vars
 let bind_local env var ty = { env with locals = (var, ty) :: env.locals }
 let closure env = { env with locals = []; mutables = []; in_fun = true }
+
+(* For the operands of a call that runs where it is written. With the order
+   feature they may tick, trace and use what is around the call, since every
+   backend evaluates them in the same order. *)
+let operand_env env = if on "order" then env else closure env
+
+(* For the body of a function that one call runs, where that call is written. *)
+let called_once env =
+  if on "order" then { (closure env) with in_fun = env.in_fun } else closure env
+;;
+
+(* Whether running [code] earlier or later than its neighbours can change the
+   output. Only code with one of these words does something visible: the others
+   that raise catch what they raise, and [ticks] commutes. *)
+let shows_order code =
+  on "order" && List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ]
+;;
 
 (* A closure that escapes may run outside the try blocks and handlers around it. *)
 let escape env =
