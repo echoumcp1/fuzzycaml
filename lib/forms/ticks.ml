@@ -6,8 +6,9 @@ open Literal
 open Env
 
 (* Additions to [ticks] commute, so the total only changes if a compiler drops or repeats
-   one. They are only used outside functions and where nothing else can raise or perform,
-   so evaluation order cannot change the result. *)
+   one. They are only used outside functions that may run more than once or later, and
+   where nothing else can raise or perform, so evaluation order cannot change the
+   result. *)
 let effectful ctx env ty gen =
   let expr = gen.expr in
   let ticked t () =

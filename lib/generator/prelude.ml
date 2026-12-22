@@ -59,6 +59,7 @@ let prelude () =
       )
     ; "ticks", {|let ticks = ref 0|}
     ; "obs", {|let obs = ref 0|}
+    ; "trace", {|let trace = ref 0|}
     ; "track", {|let track s = obs := !obs + Hashtbl.hash s|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
     ; ( "take"

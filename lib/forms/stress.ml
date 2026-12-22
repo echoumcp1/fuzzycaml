@@ -46,14 +46,17 @@ let many_args ctx env ty gen =
   let expr = gen.expr in
   let fn = fresh ctx "go" in
   let remaining = fresh ctx "n" in
-  let env = closure env in
   let first_count = fresh ctx "m" in
   let narrow = int_in ctx 9 14 in
   let wide = if flip ~p:0.25 ctx then int_in ctx 1 200 else 0 in
   let first_args =
     List.init narrow (fun _ ->
       let var_ty, value =
-        gen.of_shape ~candidates:[ Int; Float ] ~p:0.67 env (Any first_order_types)
+        gen.of_shape
+          ~candidates:[ Int; Float ]
+          ~p:0.67
+          (operand_env env)
+          (Any first_order_types)
       in
       { var = fresh ctx "b"; var_ty; value })
     @ List.init wide (fun _ ->
@@ -61,7 +64,7 @@ let many_args ctx env ty gen =
       { var = fresh ctx "b"; var_ty; value = Literal.literal ctx var_ty })
   in
   let params = List.map (fun arg -> fresh ctx "a", arg.var_ty) first_args in
-  let body_env = bind_all (bind env remaining Int) params in
+  let body_env = bind_all (bind (closure env) remaining Int) params in
   (* Recursive calls mostly pass parameters through, to keep programs small. *)
   let arg index arg_ty =
     let same_type = List.filter (fun (_, t') -> t' = arg_ty) params in
@@ -76,16 +79,16 @@ let many_args ctx env ty gen =
          { var = fresh ctx "b"; var_ty; value })
       params
   in
-  let outer_lets = lets first_args in
-  let outer_args = String.concat " " (first_count :: names first_args) in
-  let inner_lets = lets inner_args in
+  let outer_lets, first_operands = Bindings.operands ctx first_args in
+  let outer_args = String.concat " " (first_count :: first_operands) in
+  let inner_lets, inner_operands = Bindings.operands ctx inner_args in
   let recursive_args =
-    String.concat " " ([%string "(%{remaining} - 1)"] :: names inner_args)
+    String.concat " " ([%string "(%{remaining} - 1)"] :: inner_operands)
   in
   let head =
     choose ctx [ (fun () -> fn); (fun () -> [%string "(%{fn} [@inlined never])"]) ]
   in
-  let count_expr = expr env Int in
+  let count_expr = expr (operand_env env) Int in
   let base = expr body_env ty in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let decls = param_decls params in

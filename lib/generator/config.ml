@@ -99,6 +99,7 @@ let all_features =
   ; "layouts"
   ; "memory"
   ; "bigstrings"
+  ; "order"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

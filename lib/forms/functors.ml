@@ -22,12 +22,14 @@ let functor_app ctx env ty gen =
   let second_k = expr env ty in
   let which = expr env Bool in
   let ty_name = show_ty ty in
+  let bind_head, head =
+    Calls.sequenced_head ctx [%string "(if %{which} then %{first}.g else %{second}.g)"]
+  in
   [%string
     "(let module %{functor_} (%{arg_module} : sig val k : %{ty_name} end) = struct \
      let%{attr} g (%{param} : %{param_ty#Ty}) : %{ty_name} = %{body} end in let module \
      %{first} = %{functor_} (struct let k = %{first_k} end) in let module %{second} = \
-     %{functor_} (struct let k = %{second_k} end) in (if %{which} then %{first}.g else \
-     %{second}.g) %{arg})"]
+     %{functor_} (struct let k = %{second_k} end) in %{bind_head}%{head} %{arg})"]
 ;;
 
 (* A first-class module chosen at run time and unpacked. *)

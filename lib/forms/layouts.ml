@@ -143,13 +143,13 @@ let kinded_functor ctx env ty gen =
   let condition = bound ctx env gen "c" Bool in
   let first = bound ctx env gen "a" ty in
   let second = bound ctx env gen "a" ty in
-  let args = [ condition; first; second ] in
+  let lets, args = Bindings.operands ctx [ condition; first; second ] in
   [%string
     "(let module %{functor_} (%{arg_module} : sig type t%{of_kind ctx ty} val choose : \
      bool -> t -> t -> t end) = struct let[@inline never] run c a b = \
      %{arg_module}.choose c a b end in let module %{instance} = %{functor_} (struct type \
      t = %{ty#Ty} let choose c (a : t) (b : t) = if c then a else b end) in \
-     %{Bindings.lets args}%{instance}.run %{String.concat \" \" (Bindings.names args)})"]
+     %{lets}%{instance}.run %{String.concat \" \" args})"]
 ;;
 
 (* A type that [@@unboxed] gives the layout of its only field. *)
@@ -176,11 +176,14 @@ let in_list ctx env ty gen =
   let second = bound ctx env gen "e" ty in
   let default = bound ctx env gen "e" ty in
   let index = gen.expr env Int in
+  let bind_first, first = Bindings.operand ctx first in
+  let bind_second, second = Bindings.operand ctx second in
+  let bind_default, default = Bindings.operand ctx default in
   [%string
     "(let rec %{nth} (l : %{ty#Ty} list) (n : int) (d : %{ty#Ty}) : %{ty#Ty} = match l \
      with [] -> d | x :: rest -> if n = 0 then x else %{nth} rest (n - 1) d in \
-     %{Bindings.lets [ first; second; default ]}%{nth} [ %{first.var}; %{second.var} ] \
-     (%{index} land 3) %{default.var})"]
+     %{bind_first}%{bind_second}%{bind_default}%{nth} [ %{first}; %{second} ] (%{index} \
+     land 3) %{default})"]
 ;;
 
 let in_option ctx env ty gen =
@@ -240,10 +243,10 @@ let many_args ctx env ty gen =
   let params = List.map (fun arg -> fresh ctx "a", arg.Bindings.var_ty) args in
   let body = gen.expr (bind_all (closure env) params) ty in
   let param_decls = Bindings.param_decls params in
-  let arg_names = String.concat " " (Bindings.names args) in
+  let lets, operands = Bindings.operands ctx args in
   [%string
-    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{Bindings.lets \
-     args}%{fn} %{arg_names})"]
+    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{lets}%{fn} \
+     %{String.concat \" \" operands})"]
 ;;
 
 (* A labeled argument and an optional one, which is passed in an option

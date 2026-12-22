@@ -12,24 +12,31 @@ let local_exn ctx env ty gen =
   let payload = fresh ctx "v" in
   let should_raise_arg = fresh ctx "c" in
   let payload_arg = fresh ctx "c" in
+  let operand_env = operand_env env in
   let env = closure env in
   let payload_ty, payload_value =
     gen.of_shape
-      ~candidates:(candidates ctx env first_order_ty)
-      env
+      ~candidates:(candidates ctx operand_env first_order_ty)
+      operand_env
       (Any first_order_types)
   in
   let handler = expr (bind env payload payload_ty) ty in
-  let condition = expr env Bool in
+  let condition = expr operand_env Bool in
   let no_raise = expr (bind (bind env should_raise Bool) payload payload_ty) ty in
   let raise = pick ctx [ "raise"; "raise_notrace" ] in
   let attr = pick ctx [ ""; "[@inline never]" ] in
+  let lets, args =
+    Bindings.operands
+      ctx
+      [ { var = should_raise_arg; var_ty = Bool; value = condition }
+      ; { var = payload_arg; var_ty = payload_ty; value = payload_value }
+      ]
+  in
   [%string
     "(let exception %{exn} of %{payload_ty#Ty} in let%{attr} %{thrower} (%{should_raise} \
      : bool) (%{payload} : %{payload_ty#Ty}) : %{ty#Ty} = if %{should_raise} then \
-     %{raise} (%{exn} %{payload}) else %{no_raise} in let %{should_raise_arg} = \
-     %{condition} in let %{payload_arg} = %{payload_value} in try %{thrower} \
-     %{should_raise_arg} %{payload_arg} with %{exn} %{payload} -> %{handler})"]
+     %{raise} (%{exn} %{payload}) else %{no_raise} in %{lets}try %{thrower} \
+     %{String.concat \" \" args} with %{exn} %{payload} -> %{handler})"]
 ;;
 
 (* Older OxCaml compilers have no ref of an unboxed value. *)
