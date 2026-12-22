@@ -40,6 +40,7 @@ let ox_toggles =
   ; "-flambda2-expert-can-inline-recursive-functions"
   ; "-flambda2-match-in-match"
   ; "-flambda2-join-algorithm n-way"
+  ; "-experimental-universe ai-reviewed"
   ; "-cfg-block-layout"
   ; "-cfg-copy-propagation"
   ; "-use-ssa -no-ssa-validate"
@@ -80,6 +81,7 @@ let aggressive_toggles =
   ; "-flambda2-expert-can-inline-recursive-functions"
   ; "-flambda2-match-in-match"
   ; "-flambda2-join-algorithm n-way"
+  ; "-experimental-universe ai-reviewed"
   ; "-caml-apply-inline-fast-path"
   ]
 ;;
