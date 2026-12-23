@@ -51,13 +51,16 @@ let switch_bin switch =
 
 (* NEON builtins compile to instructions, but the object file still names
    their symbols, so the linker needs empty definitions. Built once. *)
+let neon_stub_definitions symbols =
+  String.concat "" (List.map (Printf.sprintf "void %s(void) {}\n") symbols)
+;;
+
 let neon_stubs =
   lazy
     (let dir = Filename.temp_dir "fuzzycaml" "neon" in
      let c = Filename.concat dir "neon_stubs.c" in
      let o = Filename.concat dir "neon_stubs.o" in
-     Out_channel.with_open_bin c (fun oc ->
-       List.iter (fun s -> Printf.fprintf oc "void %s(void) {}\n" s) (Neon.symbols ()));
+     Files.write_file c (neon_stub_definitions (Neon.symbols ()));
      if Sys.command (Filename.quote_command "cc" [ "-c"; c; "-o"; o ]) <> 0
      then failwith "could not compile the NEON stubs";
      o)
