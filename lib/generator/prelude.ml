@@ -57,6 +57,9 @@ let prelude () =
     ; ( "ssub"
       , {|let ssub s i n = let l = String.length s in let i = (i land max_int) mod (l + 1) in String.sub s i ((n land max_int) mod (l - i + 1))|}
       )
+    ; ( "float_at"
+      , {|let float_at x position = if Float.abs x < 1000. then x +. float_of_int position else float_of_int position|}
+      )
     ; "ticks", {|let ticks = ref 0|}
     ; "obs", {|let obs = ref 0|}
     ; "trace", {|let trace = ref 0|}
