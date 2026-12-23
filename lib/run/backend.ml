@@ -233,6 +233,7 @@ let probes =
     ; source = "let f () = Atomic.Array.fetch_and_add (Atomic.Array.make 4 0) 1 2"
     ; ox_syntax = false
     }
+  ; { feature = "float16"; source = "let kind = Bigarray.float16"; ox_syntax = false }
   ; { feature = "popcount"
     ; source = "let f x = Int.popcount x + Int.leading_zeros x + Int.trailing_zeros x"
     ; ox_syntax = false
