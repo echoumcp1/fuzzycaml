@@ -119,9 +119,12 @@ let arg_patterns ctx tag ~binds =
   let pattern =
     match parts with
     | [] -> quoted tag
-    | parts -> [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst parts)}))"]
+    | parts ->
+      [%string
+        "(%{quoted tag} (%{String.concat \", \" (List.map (fun part -> \
+         part.Pattern.text) parts)}))"]
   in
-  pattern, List.concat_map snd parts
+  pattern, List.concat_map (fun part -> part.Pattern.bound) parts
 ;;
 
 let refined ctx env ty gen var tags =

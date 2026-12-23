@@ -92,26 +92,19 @@ let float32_bits ctx =
     (Printf.sprintf "%ldl" (if flip ctx then Int32.logor bits Int32.min_int else bits))
 ;;
 
+let min_value num_ty = Int64.shift_right Int64.min_int (64 - width num_ty)
+let max_value num_ty = Int64.lognot (min_value num_ty)
+
 let int_value ctx num_ty =
   let bit_width = width num_ty in
-  let min =
-    if bit_width = 64
-    then Int64.min_int
-    else Int64.neg (Int64.shift_left 1L (bit_width - 1))
-  in
-  let max =
-    if bit_width = 64
-    then Int64.max_int
-    else Int64.pred (Int64.shift_left 1L (bit_width - 1))
-  in
   choose
     ctx
     [ (fun () -> 0L)
     ; (fun () -> 1L)
     ; (fun () -> -1L)
     ; (fun () -> Int64.of_int (int_in ctx (-100) 100))
-    ; (fun () -> min)
-    ; (fun () -> max)
+    ; (fun () -> min_value num_ty)
+    ; (fun () -> max_value num_ty)
     ; (fun () -> Int64.shift_left 1L (int_in ctx 0 (bit_width - 2)))
     ; (fun () ->
         let drawn = Int64.of_int (Draw.unbounded ctx.tc) in
@@ -164,13 +157,12 @@ let num_literal ctx num_ty =
   | _ -> invalid_arg "num_literal"
 ;;
 
-let char_literal ctx =
+let char_value ctx =
   choose
     ctx
-    [ (fun () -> "'a'")
-    ; (fun () ->
-        Printf.sprintf "%C" (Char.chr (int_in ctx (Char.code 'a') (Char.code 'h'))))
-    ; (fun () -> Printf.sprintf "%C" (Char.chr (int_in ctx 0 255)))
+    [ (fun () -> 'a')
+    ; (fun () -> Char.chr (int_in ctx (Char.code 'a') (Char.code 'h')))
+    ; (fun () -> Char.chr (int_in ctx 0 255))
     ]
 ;;
 
@@ -191,14 +183,12 @@ let int64_literal ctx =
     ]
 ;;
 
-let string_literal ctx =
+let string_value ctx =
   let n = int_in ctx 0 8 in
-  Printf.sprintf
-    "%S"
-    (String.init n (fun _ ->
-       if flip ~p:0.2 ctx
-       then Char.chr (int_in ctx 0 255)
-       else Char.chr (int_in ctx (Char.code 'a') (Char.code 'e'))))
+  String.init n (fun _ ->
+    if flip ~p:0.2 ctx
+    then Char.chr (int_in ctx 0 255)
+    else Char.chr (int_in ctx (Char.code 'a') (Char.code 'e')))
 ;;
 
 let this x = "(" ^ this_constructor () ^ " " ^ x ^ ")"
@@ -244,9 +234,9 @@ let rec literal ctx ty =
   | Int -> int_literal ctx
   | Bool -> string_of_bool (flip ctx)
   | Float -> float_literal ctx
-  | Char -> char_literal ctx
+  | Char -> Printf.sprintf "%C" (char_value ctx)
   | Int64 -> int64_literal ctx
-  | Str -> string_literal ctx
+  | Str -> Printf.sprintf "%S" (string_value ctx)
   | List elem_ty ->
     choose
       ctx

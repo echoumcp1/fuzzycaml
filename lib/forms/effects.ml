@@ -194,7 +194,9 @@ let effect_match ctx env ty gen ~restore =
     let refutable =
       if flip ~p:0.4 ctx
       then (
-        let pattern, bound = Pattern.pattern ~at_root:true ctx arg 2 ~binds:true in
+        let { Pattern.text = pattern; bound; _ } =
+          Pattern.pattern ~at_root:true ctx arg 2 ~binds:true
+        in
         let arm_env = bind_all env bound in
         let guard =
           if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else ""
