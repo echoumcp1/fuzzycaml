@@ -30,7 +30,7 @@ dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 - `FUZZYCAML_FEATURES=a,b` enables these features in every program.
 - `FUZZYCAML_SWARM=a,b` limits each program's random feature selection to this list.
 - `FUZZYCAML_SWARM_P=0.2` sets the probability of enabling each feature. The default is 0.5.
-- `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out during compilation to `dir/slow<pid>-<n>.ml`.
+- `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out during compilation to `dir/slow<pid>-<n>.ml`. It also writes a bash script that repeats the reported failure to `dir/failure<pid>.sh`.
 
 ## Long runs
 

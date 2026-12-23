@@ -130,9 +130,14 @@ let () =
       | Some blob -> [ blob ]
       | None -> []
     in
-    run_hegel_test
-      ~settings
-      ~database_key:"fuzzycaml"
-      ~failure_blobs
-      (check ~ox ~effect_syntax backends))
+    try
+      run_hegel_test
+        ~settings
+        ~database_key:"fuzzycaml"
+        ~failure_blobs
+        (check ~ox ~effect_syntax backends)
+    with
+    | exn ->
+      save_script exn;
+      raise exn)
 ;;
