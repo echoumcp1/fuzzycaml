@@ -89,6 +89,7 @@ let all_features =
   ; "utuples"
   ; "objects"
   ; "functors"
+  ; "includes"
   ; "observe"
   ; "interrupts"
   ; "bigarrays"

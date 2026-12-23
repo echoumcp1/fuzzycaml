@@ -10,20 +10,8 @@ open Expr
 
 let module_boundary = "(* module boundary *)\n"
 
-(* The items in order, without the declarations no later item or EMI
-   replacement mentions. *)
 let assemble items =
-  let rec keep = function
-    | [] -> []
-    | (names, text) :: rest ->
-      let rest = keep rest in
-      let used name =
-        List.exists (fun (_, text) -> Text.mentions text name) rest
-        || Emi.replacement_mentions name
-      in
-      if names <> [] && not (List.exists used names) then rest else (names, text) :: rest
-  in
-  String.concat "" (List.map snd (keep items))
+  String.concat "" (List.map snd (Emi.without_unused items ~used_by:""))
 ;;
 
 let decl_names index decl =
@@ -402,6 +390,11 @@ let program ~ox ~effect_syntax tc =
     maybe_split ctx items;
     if flip ~p:(if on "recmodules" then 0.15 else 0.) ctx then add_recursive_modules ();
     if flip ~p:0.4 ctx then update_a_global ();
+    if flip ~p:(if on "includes" then 0.2 else 0.) ctx
+    then (
+      let text, vars = Includes.toplevel ctx !env gen in
+      add_item items text;
+      env := bind_all !env vars);
     let escapes = on "escapes" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
     let ty, rhs =

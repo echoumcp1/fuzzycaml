@@ -3,6 +3,11 @@ open Ty
 open Ctx
 open Env
 
+(* Objects capture only values. *)
+let capturable env =
+  { (closure env) with vars = List.filter (fun (_, t) -> not (restricted t)) env.vars }
+;;
+
 (* A class and a subclass that overrides a method and calls the parent's, in a
    local module; the object is one or the other. *)
 let objects ctx env ty gen =
@@ -11,10 +16,7 @@ let objects ctx env ty gen =
   let field = fresh ctx "v" in
   let step_arg = fresh ctx "n" in
   let parent_result = fresh ctx "s" in
-  (* Objects capture only values. *)
-  let env =
-    { (closure env) with vars = List.filter (fun (_, t) -> not (restricted t)) env.vars }
-  in
+  let env = capturable env in
   let get = expr (bind env field ty) ty in
   let step = expr (bind (bind env field ty) step_arg ty) ty in
   let get2 = expr (bind (bind env field ty) parent_result ty) ty in
