@@ -78,7 +78,7 @@ type save =
   ; add : env -> env
   }
 
-let saved_read ctx env ty gen =
+let saved_read ctx env ty gen ~restore =
   let expr = gen.expr in
   let decl, fields = pick ctx (savable ctx) in
   let fields =
@@ -127,7 +127,7 @@ let saved_read ctx env ty gen =
   [%string
     "(let %{record} = %{fresh_record ctx inner gen decl} in %{declare} let%{attr} \
      %{writer} (%{param} : t%{decl#Int}) = %{writes} in try %{assign}; %{writer} \
-     %{record}; %{body} with Exit -> %{handler})"]
+     %{record}; %{body} with Exit -> %{restore}%{handler})"]
 ;;
 
 let exception_types ctx =
@@ -175,7 +175,9 @@ let forms ctx env ty gen =
   boost (if value && on "exns" then [ (fun () -> local_exn ctx env ty gen) ] else [])
   @ gate
       (value && on "exns" && savable ctx <> [])
-      [ (fun () -> saved_read ctx env ty gen) ]
+      [ (fun () ->
+          with_rollback ctx env (fun restore -> saved_read ctx env ty gen ~restore))
+      ]
   @ boost
       (gate
          (value && on "exns" && exception_types ctx <> [])

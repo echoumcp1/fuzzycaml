@@ -300,7 +300,8 @@ let rec definition ctx env gen modules targets ~user { name; kind } =
       List.filter (fun { owner; _ } -> owner.position < user.position) targets
     in
     let reads = bound_reads ctx env gen earlier in
-    let content = gen.expr (bind_all env (Bindings.types reads)) content_ty in
+    let content_env = bind_all (unobserved env) (Bindings.types reads) in
+    let content = gen.expr content_env content_ty in
     [%string
       "let %{name} : %{content_ty#Ty} Lazy.t = lazy (%{Bindings.lets reads}%{content})"]
   | Value value_ty -> [%string "let %{name} : %{value_ty#Ty} = %{gen.expr env value_ty}"]
@@ -327,9 +328,10 @@ let value_during_definition ctx env gen targets ty =
   | Some call ->
     let returned = gen.expr (bind env call.var call.var_ty) ty in
     let undefined = gen.expr env ty in
-    [%string
-      "(try %{Bindings.lets [ call ]}%{returned} with Undefined_recursive_module _ -> \
-       %{undefined})"]
+    with_rollback ctx env (fun restore ->
+      [%string
+        "(try %{Bindings.lets [ call ]}%{returned} with Undefined_recursive_module _ -> \
+         %{restore}%{undefined})"])
 ;;
 
 type functor_param =

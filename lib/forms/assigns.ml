@@ -219,15 +219,16 @@ let declare ctx env ty gen =
   in
   let operation =
     if on "exits" && flip ctx
-    then (
-      let body = operation_in { env with in_try = true } in
-      let body =
-        if flip ctx
-        then [%string "let _ : %{ty#Ty} = %{body} in %{Literal.raise_at ctx ty}"]
-        else body
-      in
-      let handler = show_cells env ty cells (gen.leaf env ty) in
-      [%string "(try %{body} with Exit -> %{handler})"])
+    then
+      with_rollback ctx env (fun restore ->
+        let body = operation_in { env with in_try = true } in
+        let body =
+          if flip ctx
+          then [%string "let _ : %{ty#Ty} = %{body} in %{Literal.raise_at ctx ty}"]
+          else body
+        in
+        let handler = show_cells env ty cells (gen.leaf env ty) in
+        [%string "(try %{body} with Exit -> %{restore}%{handler})"])
     else operation_in env
   in
   let held = fresh ctx "held" in

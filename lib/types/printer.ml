@@ -6,13 +6,10 @@ let rec printer = function
   | Float -> "show_float"
   | Char -> "Char.escaped"
   | Int64 -> "Int64.to_string"
-  | Str -> {|(Printf.sprintf "%S")|}
-  | List t ->
-    [%string {|(fun l -> "[" ^ String.concat "; " (List.map %{printer t} l) ^ "]")|}]
-  | Option t ->
-    [%string {|(function None -> "None" | Some v -> "Some (" ^ %{printer t} v ^ ")")|}]
-  | Pair (a, b) ->
-    [%string {|(fun (a, b) -> "(" ^ %{printer a} a ^ ", " ^ %{printer b} b ^ ")")|}]
+  | Str -> "show_string"
+  | List t -> [%string "(show_list %{printer t})"]
+  | Option t -> [%string "(show_option %{printer t})"]
+  | Pair (a, b) -> [%string "(show_pair %{printer a} %{printer b})"]
   | Arrow _ -> {|(fun _ -> "<fun>")|}
   | Arr t when not (restricted t) ->
     [%string
@@ -44,6 +41,73 @@ let rec printer = function
     [%string
       {|(function %{null} -> "Null" | %{this} v -> "This (" ^ %{printer t} v ^ ")")|}]
   | _ -> {|(fun _ -> "<unprintable>")|}
+;;
+
+(* The program defines each of these functions once, under a name that belongs to its
+   type. *)
+type named_functions =
+  { prefix : string
+  ; mutable names : (ty * string) list
+  }
+
+let name_for functions ty =
+  match List.assoc_opt ty functions.names with
+  | Some name -> name
+  | None ->
+    let name = [%string "%{functions.prefix}%{List.length functions.names#Int}"] in
+    functions.names <- (ty, name) :: functions.names;
+    name
+;;
+
+let printers = { prefix = "show_a"; names = [] }
+let observers = { prefix = "seen_"; names = [] }
+
+(* The same function as [printer], but the text is short. *)
+let rec short_printer = function
+  | (Int | Bool | Float | Char | Int64 | Str | Named _) as ty -> printer ty
+  | List t -> [%string "(show_list %{short_printer t})"]
+  | Option t -> [%string "(show_option %{short_printer t})"]
+  | Pair (a, b) -> [%string "(show_pair %{short_printer a} %{short_printer b})"]
+  | ty -> name_for printers ty
+;;
+
+(* Code that shows its value to [track]. A polymorphic function such as [seen] cannot take
+   an unboxed value, so each unboxed type has its own function. *)
+let observed ty code =
+  if restricted ty
+  then [%string "(%{name_for observers ty} %{code})"]
+  else [%string "(seen %{short_printer ty} %{code})"]
+;;
+
+(* The definitions that the program uses, each with its name. Writing an observer can add a
+   printer to the list, so [printers] is read last. An observer calls a printer, so the
+   printers come first in the program. *)
+let definitions () =
+  let observers =
+    List.map
+      (fun (ty, name) ->
+         ( [ name ]
+         , [%string
+             "let[@inline never] %{name} (value : %{ty#Ty}) = track (%{short_printer ty} \
+              value); value\n"] ))
+      observers.names
+  in
+  let printers =
+    List.map
+      (fun (ty, name) ->
+         [ name ], [%string "let[@inline never] %{name} = %{printer ty}\n"])
+      printers.names
+  in
+  printers @ observers
+;;
+
+(* Whether the text that [printer] makes depends on the value. *)
+let rec shows = function
+  | Arrow _ | UUnit -> false
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool -> true
+  | List _ | Option _ | Or_null _ | Arr _ | Named _ -> true
+  | Pair (first, second) -> shows first || shows second
+  | UTuple component_tys -> List.exists shows component_tys
 ;;
 
 (* An int8#, int16# or int32# field takes a whole word, sign extended when the
@@ -121,7 +185,8 @@ let declaration ?parent i decl =
       | None -> ""
     in
     [%string "type t%{i#Int} = { %{decls} }%{flatten}\n"]
-    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"%{canonical}|}]
+    ^ [%string
+        {|let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"%{canonical}|}]
     ^ "\n"
   | URecord fields ->
     let field_decl (field, field_ty) = [%string "%{field} : %{field_ty#Ty}"] in
@@ -132,7 +197,8 @@ let declaration ?parent i decl =
     in
     let shows = String.concat {| ^ "; " ^ |} (List.map show fields) in
     [%string "type t%{i#Int} = %{hash}{ %{decls} }\n"]
-    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "#{" ^ %{shows} ^ "}"|}]
+    ^ [%string
+        {|let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = "#{" ^ %{shows} ^ "}"|}]
     ^ "\n"
   | Variant constrs ->
     let constr (c, args) =
@@ -172,5 +238,5 @@ let declaration ?parent i decl =
     let shows = String.concat " | " (List.map show constrs) in
     [%string
       "type t%{i#Int} = %{body}\n\
-       let show_t%{i#Int} (v : t%{i#Int}) = match v with %{shows}\n"]
+       let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = match v with %{shows}\n"]
 ;;

@@ -79,7 +79,7 @@ let at_unboxed form ctx env ty gen =
     then (
       let other = gen.expr env ty in
       [%string
-        "(let %{var} : %{unboxed_ty#Ty} = %{value} in if Hashtbl.hash (%{printer \
+        "(let %{var} : %{unboxed_ty#Ty} = %{value} in if Hashtbl.hash (%{short_printer \
          unboxed_ty} %{var}) land 1 = 0 then %{body} else %{other})"])
     else [%string "(let %{var} : %{unboxed_ty#Ty} = %{value} in %{body})"])
 ;;

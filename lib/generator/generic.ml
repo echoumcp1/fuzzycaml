@@ -165,12 +165,13 @@ let non_tail_recursion ctx env ty gen =
      <= 0 then %{base} else (let %{result} : %{ty#Ty} = %{inner} in %{step}) in %{call})"]
 ;;
 
-let exit_handler env ty gen =
+let exit_handler ctx env ty gen =
   let expr = gen.expr in
   if on "exits"
-  then (
-    let body = expr { env with in_try = true } ty in
-    [%string "(try %{body} with Exit -> %{expr env ty})"])
+  then
+    with_rollback ctx env (fun restore ->
+      let body = expr { env with in_try = true } ty in
+      [%string "(try %{body} with Exit -> %{restore}%{expr env ty})"])
   else [%string "(if %{expr env Bool} then %{expr env ty} else %{expr env ty})"]
 ;;
 
@@ -193,7 +194,7 @@ let match_in_match ctx env gen ~variants decl =
   [%string "(match Sys.opaque_identity %{expr env (Named inner_decl)} with %{arms})"]
 ;;
 
-let pattern_match ctx env ty gen =
+let pattern_match ctx env ty gen ~restore =
   let expr = gen.expr in
   let named =
     candidates ctx env (function
@@ -256,7 +257,9 @@ let pattern_match ctx env ty gen =
   let arms =
     String.concat
       " "
-      (if in_arm then arms @ [ [%string "| exception Exit -> %{expr env ty}"] ] else arms)
+      (if in_arm
+       then arms @ [ [%string "| exception Exit -> %{restore}%{expr env ty}"] ]
+       else arms)
   in
   let whole =
     if flip ~p:0.6 ctx
@@ -272,7 +275,7 @@ let pattern_match ctx env ty gen =
         "(try (match %{scrutinee} with %{arms}) with Match_failure _ -> %{expr env ty})"]
   in
   if exn_arm && not in_arm
-  then [%string "(try %{whole} with Exit -> %{expr env ty})"]
+  then [%string "(try %{whole} with Exit -> %{restore}%{expr env ty})"]
   else whole
 ;;
 
@@ -441,8 +444,9 @@ let generic ctx env ty gen =
   ; (fun () -> pair_destructure ctx env ty gen)
   ; (fun () -> accumulating_recursion ctx env ty gen)
   ; (fun () -> non_tail_recursion ctx env ty gen)
-  ; (fun () -> exit_handler env ty gen)
-  ; (fun () -> pattern_match ctx env ty gen)
+  ; (fun () -> exit_handler ctx env ty gen)
+  ; (fun () ->
+      with_rollback ctx env (fun restore -> pattern_match ctx env ty gen ~restore))
   ]
   @ (if restricted ty
      then []
