@@ -85,10 +85,10 @@ let span ?(label = repeat_label) ctx f =
       (Generators.Ppx_internal.composite_with_label ~label (fun _ -> f ()))
 ;;
 
-let repeat ctx lo hi f =
+let repeat ?(p = 0.7) ctx lo hi f =
   (* The stop flip is drawn after the last element too, so that shrinking can
      delete any element without shifting the draws after the list. *)
-  let continue_p i = if i < lo then 1. else if i < hi then 0.7 else 0. in
+  let continue_p i = if i < lo then 1. else if i < hi then p else 0. in
   let rec go i =
     match
       span ctx (fun () -> if flip ~p:(continue_p i) ctx then Some (f i) else None)

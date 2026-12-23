@@ -145,7 +145,9 @@ let raise_declared ctx env ty gen =
   let exn = fresh ctx "e" in
   let raise = pick ctx [ "raise"; "raise_notrace" ] in
   let arm () =
-    let pattern, bound = Pattern.pattern ~at_root:true ctx exn_ty 3 ~binds:true in
+    let { Pattern.text = pattern; bound; _ } =
+      Pattern.pattern ~at_root:true ctx exn_ty 3 ~binds:true
+    in
     let arm_env = bind_all env bound in
     let guard =
       if flip ~p:0.3 ctx then [%string " when %{gen.expr arm_env Bool}"] else ""

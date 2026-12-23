@@ -390,16 +390,34 @@ let program ~ox ~effect_syntax tc =
     add_value ty group.entry_call;
     env := bind_all !env group.exports
   in
-  ignore
-  @@ repeat ctx 2 8 (fun _ ->
-    maybe_split ctx items;
-    if flip ~p:(if on "recmodules" then 0.15 else 0.) ctx then add_recursive_modules ();
-    if flip ~p:0.4 ctx then update_a_global ();
-    if flip ~p:(if on "includes" then 0.2 else 0.) ctx
-    then (
-      let text, vars = Includes.toplevel ctx !env gen in
-      add_item items text;
-      env := bind_all !env vars);
+  (* The result of a match deep in an expression is often lost, so a wrong arm would not
+     show. These matches run on several examples and print every result. *)
+  let add_constant_match () =
+    let ty = if flip ctx then first_order_type ctx else Int in
+    let { Generic.scrutinee_ty; subject; code; examples } =
+      Generic.draw_constant_match ctx (closure !env) ty (Expr.gen ctx 1)
+    in
+    let show_case = fresh ctx "case" in
+    add_item
+      items
+      ~names:[ show_case ]
+      [%string
+        "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{code \
+         subject} : %{ty#Ty})\n"];
+    (* The order must not depend on the text, which differs in the erased version. *)
+    let shown = ref [] in
+    let show value =
+      if not (List.mem value !shown)
+      then (
+        shown := value :: !shown;
+        add_item items [%string "let () = print_endline (%{show_case} %{value})\n"])
+    in
+    List.iter
+      (fun example ->
+         List.iter show (repeat ctx 0 3 (fun _ -> Generic.example_value ctx example)))
+      examples
+  in
+  let add_expression () =
     let escapes = on "escapes" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
     let ty, rhs =
@@ -416,7 +434,22 @@ let program ~ox ~effect_syntax tc =
           [%string "(try %{rhs} with Exit -> %{restore}%{literal ctx ty})"])
       else rhs
     in
-    add_value ty rhs);
+    add_value ty rhs
+  in
+  ignore
+  @@ repeat ctx 2 8 (fun _ ->
+    maybe_split ctx items;
+    let matches = flip ~p:0.4 ctx in
+    if matches then add_constant_match ();
+    if flip ~p:(if on "recmodules" then 0.15 else 0.) ctx then add_recursive_modules ();
+    if flip ~p:0.4 ctx then update_a_global ();
+    if flip ~p:(if on "includes" then 0.2 else 0.) ctx
+    then (
+      let text, vars = Includes.toplevel ctx !env gen in
+      add_item items text;
+      env := bind_all !env vars);
+    (* Some matches take the place of a value, so that programs stay the same size. *)
+    if (not matches) || flip ~p:0.4 ctx then add_expression ());
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
      do, which a zero_alloc test would see. *)
   if !props && (not (on "interrupts")) && not collecting_callbacks
