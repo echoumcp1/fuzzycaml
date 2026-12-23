@@ -11,7 +11,7 @@ let is_name =
    computes it after. So if computing [f] can show the order, [f] is bound first. The
    parentheses stop [is_name] from taking the variable for a name with a known type. *)
 let sequenced_head ctx fn =
-  if shows_order fn
+  if shows_order ctx fn
   then (
     let head = fresh ctx "h" in
     [%string "let %{head} = %{fn} in "], [%string "(%{head})"])

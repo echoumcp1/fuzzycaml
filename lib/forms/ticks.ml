@@ -11,9 +11,11 @@ open Env
    result. *)
 let effectful ctx env ty gen =
   let expr = gen.expr in
-  let ticked t () =
+  let ticked_in env t () =
     [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{expr env t})"]
   in
+  let ticked = ticked_in env in
+  let raising_ticked = ticked_in (raising_operand_env env) in
   let value = not (restricted ty) in
   [ ticked ty ]
   @ (if value
@@ -57,7 +59,7 @@ let effectful ctx env ty gen =
                 [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{nonzero ctx})"])
             ]
         in
-        let numerator = choose ctx [ (fun () -> "0"); ticked Int ] in
+        let numerator = choose ctx [ (fun () -> "0"); raising_ticked Int ] in
         [%string
           "(try %{numerator} %{op} %{denominator} with Division_by_zero -> %{expr env \
            Int})"])
@@ -76,8 +78,8 @@ let effectful ctx env ty gen =
             ]
         in
         [%string
-          "(try %{fn} %{ticked Int64 ()} %{denominator} with Division_by_zero -> %{expr \
-           env Int64})"])
+          "(try %{fn} %{raising_ticked Int64 ()} %{denominator} with Division_by_zero -> \
+           %{expr env Int64})"])
     ]
   | _ -> []
 ;;

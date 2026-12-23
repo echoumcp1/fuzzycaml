@@ -37,7 +37,9 @@ let int_forms ctx env gen =
     ; (fun () -> [%string "(%{expr env Int} mod %{nonzero ctx})"])
     ; (fun () ->
         let op = pick ctx [ "/"; "mod" ] in
-        [%string "(try %{expr env Int} %{op} 0 with Division_by_zero -> %{expr env Int})"])
+        [%string
+          "(try %{expr (raising_operand_env env) Int} %{op} 0 with Division_by_zero -> \
+           %{expr env Int})"])
     ; (fun () ->
         let op = pick ctx [ "lsl"; "lsr"; "asr" ] in
         let amount =
@@ -249,11 +251,13 @@ let string_forms ctx env gen =
       let past_end = flip ctx in
       let offsets = if past_end then "16" else "1" in
       let offset =
+        let env = if past_end then raising_operand_env env else env in
         [%string
           "((%{expr env Int} land max_int) mod (String.length %{string_var} + \
            %{offsets}))"]
       in
       let store =
+        let env = if past_end then raising_operand_env env else env in
         choose
           ctx
           [ (fun () -> [%string "Bytes.set_uint8 %{buffer} %{offset} %{expr env Int}"])
@@ -318,9 +322,10 @@ let array_forms ctx env ty gen elem_ty =
   ; (fun () ->
       (* The index may be past the end. *)
       let array_var = fresh ctx "a" in
+      let store_env = raising_operand_env env in
       [%string
         "(let %{array_var} = array_make %{length ()} %{elem ()} in (try array_set \
-         %{array_var} (%{expr env Int} land 15) %{expr env elem_ty} with \
+         %{array_var} (%{expr store_env Int} land 15) %{expr store_env elem_ty} with \
          Invalid_argument _ -> ()); %{array_var})"])
   ]
   @ (match elem_ty with

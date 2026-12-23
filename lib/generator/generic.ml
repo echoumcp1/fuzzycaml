@@ -230,7 +230,7 @@ let pattern_match ctx env ty gen =
   let scrutinee =
     match scrutinee_ty with
     | Pair _ when tuple -> scrutinee
-    | (Pair _ | UTuple _) when shows_order scrutinee ->
+    | (Pair _ | UTuple _) when shows_order ctx scrutinee ->
       let var = fresh ctx "s" in
       [%string "(let %{var} : %{scrutinee_ty#Ty} = %{scrutinee} in %{var})"]
     | _ -> scrutinee
@@ -459,7 +459,9 @@ let generic ctx env ty gen =
   @ array_reads ctx env ty gen
   @ Ox.forms ctx env ty gen
   @ Layouts.forms ctx env ty gen
-  @ gate env.in_try [ (fun () -> raise_at ctx ty) ]
+  @ gate
+      env.in_try
+      [ (fun () -> Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)) ]
   @ Locals.forms ctx env ty gen
   @ Partial.forms ctx env ty gen
   @ Ticks.forms ctx env ty gen
@@ -485,4 +487,5 @@ let generic ctx env ty gen =
   @ Inline_records.forms ctx env ty gen
   @ boost (same_branches env ty gen)
   @ Loops.forms ctx env ty gen
+  @ Assigns.forms ctx env ty gen
 ;;

@@ -10,6 +10,8 @@ type ctx =
   ; mutable decls : decl array
   ; mutable effects : effect_decl list
   ; used : (string, unit) Hashtbl.t
+  ; mutable all_cells : string list (* every local [ref] and [let mutable] so far *)
+  ; mutable let_mutables : string list (* those that are [let mutable]s *)
   }
 
 let fresh ctx prefix =

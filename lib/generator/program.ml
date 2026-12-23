@@ -39,7 +39,16 @@ let decl_names index decl =
      List.map (fun (constructor, _) -> without_backquote constructor) constructors)
 ;;
 
-let new_ctx tc = { tc; next = 0; decls = [||]; effects = []; used = Hashtbl.create 64 }
+let new_ctx tc =
+  { tc
+  ; next = 0
+  ; decls = [||]
+  ; effects = []
+  ; used = Hashtbl.create 64
+  ; all_cells = []
+  ; let_mutables = []
+  }
+;;
 
 (* Which features programs draw from, read once from FUZZYCAML_FEATURES (always
    on), FUZZYCAML_SWARM (the pool, all of them by default) and
@@ -347,7 +356,7 @@ let program ~ox ~effect_syntax tc =
       ; in_try = false
       ; escapes = false
       ; handled_effects = []
-      ; mutables = []
+      ; cells = []
       ; in_fun = false
       }
   in
@@ -416,7 +425,8 @@ let program ~ox ~effect_syntax tc =
       add_item items (Zero_alloc.test ctx !env gen));
   if on "effargs" then add_item items "let () = print_endline (string_of_int !ticks)\n";
   if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";
-  if on "observe" then add_item items "let () = print_endline (string_of_int !obs)\n";
+  if on "observe" || on "assigns"
+  then add_item items "let () = print_endline (string_of_int !obs)\n";
   head
   ^ conversion_definitions ()
   ^ Memory.declarations ()

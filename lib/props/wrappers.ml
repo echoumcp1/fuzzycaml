@@ -120,7 +120,9 @@ let rec layer ctx env ty gen x =
       (indexed_decls ctx)
   in
   let wider_types = List.filter (lossless ty) numbers in
-  let closable = env.mutables = [] && env.locals = [] in
+  let closable =
+    List.for_all (fun cell -> not cell.let_mutable) env.cells && env.locals = []
+  in
   choose
     ctx
     ([ (fun () ->
@@ -213,9 +215,14 @@ let rec layer ctx env ty gen x =
          ; (fun () -> [%string "(Sys.opaque_identity %{x})"])
          ; (fun () ->
              let exn = fresh ctx "E" in
+             let bind_payload, payload =
+               if env.cells = []
+               then "", x
+               else Bindings.raising_operand ctx { var; var_ty = ty; value = x }
+             in
              [%string
-               "(let exception %{exn} of %{ty_name} in try raise (%{exn} %{x}) with \
-                %{exn} %{var} -> %{var})"])
+               "(let exception %{exn} of %{ty_name} in try %{bind_payload}raise (%{exn} \
+                %{payload}) with %{exn} %{var} -> %{var})"])
          ]
      (* A closure cannot use a [let mutable] or a local in scope. *)
      @ gate
@@ -362,7 +369,7 @@ let neutral ctx env ty gen s =
       Markers.wrapper key before ^ "(" ^ s ^ ")" ^ Markers.wrapper key after
     | _ -> assert false
   in
-  let saved_mutables = List.filter (fun (_, elem_ty) -> value elem_ty) env.mutables in
+  let saved_cells = List.filter (fun cell -> value cell.cell_ty) env.cells in
   let arrays =
     List.filter_map
       (function
@@ -420,13 +427,13 @@ let neutral ctx env ty gen s =
                   {|(let %{original} = %{hole} in let %{round_trip} = %{round_trip_expr} in if compare %{round_trip} %{original} <> 0 then print_endline "%{Markers.failure}%{key} changed a value"; %{round_trip})|}])
             ]
         @ gate
-            (saved_mutables <> [])
+            (saved_cells <> [])
             [ (fun () ->
-                let original, elem_ty = pick ctx saved_mutables in
+                let cell = pick ctx saved_cells in
                 let saved = fresh ctx "saved" in
                 [%string
-                  "(let %{saved} = %{original} in %{original} <- %{junk env elem_ty \
-                   gen}; %{original} <- %{saved}; %{hole})"])
+                  "(let %{saved} = %{read_cell cell} in %{assign_cell cell (junk env \
+                   cell.cell_ty gen)}; %{assign_cell cell saved}; %{hole})"])
             ]
         @ gate
             (arrays <> [])

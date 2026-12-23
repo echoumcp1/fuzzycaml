@@ -120,12 +120,12 @@ let perform_let ctx env expr { constructor; arg; result } ty =
   let collect = collection ctx in
   let body = expr (bind env performed result) ty in
   [%string
-    "(let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{expr env arg}) \
-     in %{collect}%{body})"]
+    "(let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{expr \
+     (raising_operand_env env) arg}) in %{collect}%{body})"]
 ;;
 
 (* The computation, arms and [retc] are closures. *)
-let without_captures env = { env with locals = []; mutables = [] }
+let without_captures env = { env with locals = []; cells = [] }
 
 let handler ctx env ty gen =
   let env = without_captures env in
