@@ -68,23 +68,20 @@ let unboxed_and_mutable ctx env ty gen =
     | _ -> true
   then
     [ (fun () ->
-        let var = fresh ctx "mu" in
+        let cell = new_cell ctx ty ~let_mutable:true in
         let loop_var = fresh ctx "i" in
-        (* Erased, the mutable is a ref. *)
-        let read = ox_syntax var ("!" ^ var) in
+        (* The loop overwrites the cell after each step, so an assignment to it inside the
+           step would hardly show. *)
+        let cell_in_step = { cell with assignable = false } in
         let loop_env =
-          { (bind env loop_var Int) with mutables = (read, ty) :: env.mutables }
+          { (bind env loop_var Int) with cells = cell_in_step :: env.cells }
         in
         let step = expr loop_env ty in
         let count = expr env Int in
         let init = expr env ty in
-        ox_syntax
-          [%string
-            "(let mutable %{var} : %{ty#Ty} = %{init} in for %{loop_var} = 0 to \
-             (%{count} land 7) do %{var} <- %{step} done; %{var})"]
-          [%string
-            "(let %{var} = ref (%{init} : %{ty#Ty}) in for %{loop_var} = 0 to (%{count} \
-             land 7) do %{var} := %{step} done; !%{var})"])
+        [%string
+          "(%{declare_cell cell init}for %{loop_var} = 0 to (%{count} land 7) do \
+           %{assign_cell cell step} done; %{read_cell cell})"])
     ]
   else []
 ;;

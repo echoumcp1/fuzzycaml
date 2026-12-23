@@ -3,6 +3,15 @@ open Ctx
 open Gen_ty
 open Config
 
+(* A local [ref] or [let mutable] that operands can read, and assign if it is
+   [assignable]. *)
+type cell =
+  { cell_name : string
+  ; cell_ty : ty
+  ; let_mutable : bool
+  ; assignable : bool
+  }
+
 (* What generated code can use at a point in the program. *)
 type env =
   { vars : (string * ty) list
@@ -12,29 +21,97 @@ type env =
   ; in_try : bool (* whether a handler for [Exit] is around *)
   ; escapes : bool (* whether the top-level binding handles [Exit] *)
   ; handled_effects : effect_decl list
-  ; mutables : (string * ty) list (* [let mutable]s, which no closure can use *)
+  ; cells : cell list
   ; in_fun : bool (* inside a function that may run later or more than once *)
   }
+
+let new_cell ctx cell_ty ~let_mutable =
+  let cell_name = fresh ctx "cell" in
+  ctx.all_cells <- cell_name :: ctx.all_cells;
+  if let_mutable then ctx.let_mutables <- cell_name :: ctx.let_mutables;
+  { cell_name; cell_ty; let_mutable; assignable = true }
+;;
+
+(* Erased, a [let mutable] is a [ref]. *)
+let printed_as_ref cell = !erase || not cell.let_mutable
+let read_cell cell = if printed_as_ref cell then "!" ^ cell.cell_name else cell.cell_name
+
+let assign_cell cell value =
+  let arrow = if printed_as_ref cell then ":=" else "<-" in
+  [%string "%{cell.cell_name} %{arrow} (%{value})"]
+;;
+
+let declare_cell cell init =
+  let { cell_name; cell_ty; _ } = cell in
+  if printed_as_ref cell
+  then [%string "let %{cell_name} = ref (%{init} : %{cell_ty#Ty}) in "]
+  else [%string "let mutable %{cell_name} : %{cell_ty#Ty} = %{init} in "]
+;;
+
+(* Without flambda, ocamlopt can move a plain read of a local [ref] past an assignment in
+   another operand. It does not move a call to [Sys.opaque_identity]. *)
+let read_in_operand cell =
+  let read = read_cell cell in
+  if has "ordered_reads" || (!ox_mode && not !erase)
+  then read
+  else [%string "(Sys.opaque_identity %{read})"]
+;;
+
+let declares_cell code name =
+  List.exists (Text.mentions code) [ "let " ^ name; "let mutable " ^ name ]
+;;
+
+(* Whether [code] uses a cell that is declared outside it. *)
+let uses_outer_cell ctx code =
+  List.exists
+    (fun name -> Text.mentions code name && not (declares_cell code name))
+    ctx.all_cells
+;;
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
 let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) env vars
 let bind_local env var ty = { env with locals = (var, ty) :: env.locals }
-let closure env = { env with locals = []; mutables = []; in_fun = true }
+let closure env = { env with locals = []; cells = []; in_fun = true }
 
-(* The environment for the operands of a call. With the order feature they may have side
-   effects, because every backend evaluates them in the same order. *)
-let operand_env env = if on "order" then env else closure env
+(* Whether operands may have side effects whose order the output shows. *)
+let ordered_effects () = on "order" || on "assigns"
+
+(* The environment for the operands of a call. They may have side effects if every backend
+   evaluates them in the same order. *)
+let operand_env env = if ordered_effects () then env else closure env
+
+(* OxCaml's flambda2 loses an assignment to a cell if it is inside an operand of a primitive
+   that raises and a handler in the same function catches the exception. The generator
+   leaves this shape out, so that the known bug does not stop every run. Set this to [true]
+   when the bug is fixed. *)
+let assigns_in_raising_operands = false
+
+(* The environment for the operands of a primitive that can raise. *)
+let raising_operand_env env =
+  if assigns_in_raising_operands
+  then env
+  else
+    { env with cells = List.map (fun cell -> { cell with assignable = false }) env.cells }
+;;
 
 (* The environment for the body of a function that is called once, where it is written. *)
 let called_once env =
-  if on "order" then { (closure env) with in_fun = env.in_fun } else closure env
+  if ordered_effects ()
+  then
+    { (closure env) with
+      in_fun = env.in_fun
+    ; cells = List.filter (fun cell -> not cell.let_mutable) env.cells
+    }
+  else closure env
 ;;
 
 (* Whether the output can change if [code] runs before or after its neighbours. Only code
    with one of these words can change it: other code catches what it raises, and the order
    of updates to [ticks] does not matter. *)
-let shows_order code =
-  on "order" && List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ]
+let shows_order ctx code =
+  ordered_effects ()
+  && (uses_outer_cell ctx code
+      || List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ])
 ;;
 
 (* A closure that escapes may run outside the try blocks and handlers around it. *)
@@ -56,7 +133,7 @@ let without_lazies vars =
 let pure env =
   { vars = without_lazies env.vars
   ; locals = []
-  ; mutables = []
+  ; cells = []
   ; in_try = false
   ; escapes = false
   ; handled_effects = []

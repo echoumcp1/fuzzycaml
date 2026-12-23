@@ -63,9 +63,13 @@ let rec_constructor ctx env ty gen (constructor, args) =
          { Bindings.var = fresh ctx "a"; var_ty; value })
       args
   in
+  (* OxCaml fails with "letrec: No size found" if a value in the [let rec] declares a
+     [let mutable]. *)
   let values =
     List.filter
-      (fun (argument : Bindings.binding) -> allowed_in_let_rec argument.var_ty)
+      (fun (argument : Bindings.binding) ->
+         allowed_in_let_rec argument.var_ty
+         && not (List.exists (declares_cell argument.value) ctx.let_mutables))
       arguments
   in
   let bound_with_block =

@@ -11,7 +11,9 @@ open Generic
 let rec body ctx env ty depth =
   let gen = gen ctx (depth - 1) in
   let expr = gen.expr in
-  let vars = List.filter (fun (_, var_ty) -> var_ty = ty) (env.vars @ env.mutables) in
+  let cell_reads = List.map (fun cell -> read_in_operand cell, cell.cell_ty) env.cells in
+  let readable = env.vars @ cell_reads in
+  let vars = List.filter (fun (_, var_ty) -> var_ty = ty) readable in
   let unused = unused ctx vars in
   let use (var, _) =
     Hashtbl.replace ctx.used var ();
@@ -23,7 +25,7 @@ let rec body ctx env ty depth =
       List.filter
         (fun (_, var_ty) ->
            first_order var_ty && (is_num var_ty || not (restricted var_ty)))
-        env.vars
+        readable
     else []
   in
   (* Either value about half the time, depending on [var]. *)
@@ -61,7 +63,7 @@ let rec body ctx env ty depth =
     List.filter
       (fun (var, var_ty) ->
          var_ty <> ty && first_order var_ty && not (Hashtbl.mem ctx.used var))
-      env.vars
+      readable
   in
   let use_other = flip ~p:(if other_vars = [] then 0. else 0.3) ctx in
   let performs = List.filter (fun effect_ -> effect_.result = ty) env.handled_effects in
@@ -71,13 +73,13 @@ let rec body ctx env ty depth =
   let performs_one = flip ~p:(if performs = [] then 0. else 0.2) ctx in
   let performs_let = flip ~p:(if env.handled_effects = [] then 0. else 0.35) ctx in
   if raises
-  then raise_at ctx ty
+  then Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)
   else if is_leaf
   then leaf ()
   else if performs_one
   then (
     let { constructor; arg; _ } = pick ctx performs in
-    [%string "(Effect.perform (%{constructor} %{expr env arg}))"])
+    [%string "(Effect.perform (%{constructor} %{expr (raising_operand_env env) arg}))"])
   else if performs_let
   then Effects.perform_let ctx env expr (pick ctx env.handled_effects) ty
   else (
@@ -142,6 +144,7 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
           then [%string "(trace := (!trace * 31) + %{int_in ctx 1 99#Int}; %{code})"]
           else code
         in
+        let code = Assigns.in_operand ctx env ty (gen ctx (depth - 1)) code in
         (* A value the program would drop still reaches the output through [track].
            Like [ticks], additions commute and only happen where order cannot matter. *)
         let code =

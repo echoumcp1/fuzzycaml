@@ -91,30 +91,19 @@ let saved_read ctx env ty gen =
   let param = fresh ctx "p" in
   let inner = pure env in
   let save (field : record_field) =
-    let saved = fresh ctx "sv" in
     let read = [%string "%{record}.%{field.name}"] in
     let init = expr inner field.ty in
-    let ref_version = [%string "let %{saved} = ref (%{init} : %{field.ty#Ty}) in"] in
-    let ref_assign = [%string "%{saved} := %{read}"] in
-    let ref_use = "!" ^ saved in
-    if !ox_mode && flip ctx
-    then (
-      (* Erased, the [let mutable] is a ref. No closure may capture it. *)
-      let use = ox_syntax saved ref_use in
-      { declare =
-          ox_syntax
-            [%string "let mutable %{saved} : %{field.ty#Ty} = %{init} in"]
-            ref_version
-      ; assign = ox_syntax [%string "%{saved} <- %{read}"] ref_assign
-      ; add =
-          (fun env ->
-            bind { env with mutables = (use, field.ty) :: env.mutables } read field.ty)
-      })
-    else
-      { declare = ref_version
-      ; assign = ref_assign
-      ; add = (fun env -> bind (bind env ref_use field.ty) read field.ty)
-      }
+    let let_mutable = !ox_mode && flip ctx in
+    let saved = new_cell ctx field.ty ~let_mutable in
+    let add env =
+      let env =
+        if let_mutable
+        then { env with cells = saved :: env.cells }
+        else bind env (read_cell saved) field.ty
+      in
+      bind env read field.ty
+    in
+    { declare = declare_cell saved init; assign = assign_cell saved read; add }
   in
   let saves = List.map save fields in
   let declare = String.concat " " (List.map (fun save -> save.declare) saves) in

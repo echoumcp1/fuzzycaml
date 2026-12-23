@@ -202,7 +202,7 @@ let bound_reads ctx env gen targets =
     | Exception var_ty ->
       Some
         (fun () ->
-          let payload = gen.expr env var_ty in
+          let payload = gen.expr (raising_operand_env env) var_ty in
           let caught = fresh ctx "e" in
           ( var_ty
           , [%string

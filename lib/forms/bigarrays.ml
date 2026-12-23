@@ -350,7 +350,7 @@ let bigarray ctx env ty gen =
     else "", whole
   in
   let whole_or_view () = if view != whole && flip ctx then whole else view in
-  let new_element () =
+  let new_element ?(env = env) () =
     let shift =
       if flip ~p:0.8 ctx then Some (string_of_int (int_in ctx 0 127)) else None
     in
@@ -377,7 +377,8 @@ let bigarray ctx env ty gen =
            ]))
        @ [ (fun () ->
              let index_lets, indices = possibly_out_of_bounds_indices view in
-             let store = set ~checked:true view indices (new_element ()) in
+             let value = new_element ~env:(raising_operand_env env) () in
+             let store = set ~checked:true view indices value in
              [%string
                "%{index_lets}(try %{store} with Invalid_argument \"index out of bounds\" \
                 -> ()); %{read (whole_or_view ())}"])

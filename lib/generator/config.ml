@@ -104,6 +104,7 @@ let all_features =
   ; "memory"
   ; "bigstrings"
   ; "order"
+  ; "assigns"
   ; "recmodules"
   ; "inline_records"
   ]

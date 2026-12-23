@@ -268,12 +268,22 @@ let probe backends =
   in
   let compiles source bin = compiles (Filename.concat bin "ocamlc") [] source in
   let ox_bins = List.filter (compiles "let x = #1.") bins in
-  List.filter_map
-    (fun probe ->
-       if List.for_all (compiles probe.source) (if probe.ox_syntax then ox_bins else bins)
-       then Some probe.feature
-       else None)
-    probes
+  let has_flambda bin =
+    match read_process [| Filename.concat bin "ocamlopt"; "-config" |] with
+    | None -> false
+    | Some config ->
+      List.exists (Text.contains config) [ "flambda: true"; "flambda2: true" ]
+  in
+  (if List.for_all has_flambda bins then [ "ordered_reads" ] else [])
+  @ List.filter_map
+      (fun probe ->
+         if
+           List.for_all
+             (compiles probe.source)
+             (if probe.ox_syntax then ox_bins else bins)
+         then Some probe.feature
+         else None)
+      probes
 ;;
 
 (* Some OxCaml compilers reject correct programs when they are given [flag]. Each
