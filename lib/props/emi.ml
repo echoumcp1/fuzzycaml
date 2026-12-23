@@ -18,6 +18,22 @@ let replacement_mentions name =
   List.exists (fun region -> Text.mentions region.replacement name) !regions
 ;;
 
+(* Drops each declaration whose names appear neither in [used_by], nor in a later
+   declaration, nor in an EMI replacement. One without names always stays. *)
+let without_unused declarations ~used_by =
+  let rec keep = function
+    | [] -> []
+    | (names, text) :: rest ->
+      let rest = keep rest in
+      let used name =
+        List.exists (fun text -> Text.mentions text name) (used_by :: List.map snd rest)
+        || replacement_mentions name
+      in
+      if names <> [] && not (List.exists used names) then rest else (names, text) :: rest
+  in
+  keep declarations
+;;
+
 let hits_tag = "emi hits:"
 
 (* The original, recording which regions it evaluates and printing them to

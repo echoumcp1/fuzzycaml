@@ -481,6 +481,7 @@ let generic ctx env ty gen =
   @ Simd.forms ctx env ty gen
   @ Functors.forms ctx env ty gen
   @ Rec_modules.forms ctx env ty gen
+  @ Includes.forms ctx env ty gen
   @ Stress.forms ctx env ty gen
   @ Polyvariants.forms ctx env ty gen
   @ Exceptions.forms ctx env ty gen
