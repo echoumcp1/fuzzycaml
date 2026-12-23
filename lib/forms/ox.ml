@@ -28,8 +28,11 @@ let unboxed_and_mutable ctx env ty gen =
          let components = List.map (fun t -> fresh ctx "u", t) component_tys in
          let names = String.concat ", " (List.map fst components) in
          let hash = unboxed_hash () in
+         (* Without the type, OxCaml rejects a tuple of addressable parts from a function such
+            as [fun (type a : (void addressable & void addressable)) (x : a) -> x]. *)
          [%string
-           "(let %{hash}(%{names}) = %{tuple} in %{expr (bind_all env components) ty})"])
+           "(let (%{hash}(%{names}) : %{utuple_ty#Ty}) = %{tuple} in %{expr (bind_all \
+            env components) ty})"])
      ]
    else [])
   @ (if on "or_null"
