@@ -22,23 +22,53 @@ let array_externals ~layout_poly =
   let any, poly =
     if layout_poly then "('a : any mod separable). ", " [@@layout_poly]" else "", ""
   in
+  let copies =
+    if layout_poly
+    then
+      [ ( "array_make_uninit"
+        , [%string
+            {|external array_make_uninit : %{any}int -> 'a array = "%makearray_dynamic_uninit"%{poly}|}]
+        )
+      ; ( "array_blit"
+        , [%string
+            {|external array_blit : %{any}'a array -> int -> 'a array -> int -> int -> unit = "%arrayblit"%{poly}|}]
+        )
+      ; ( "iarray_blit"
+        , [%string
+            {|external iarray_blit : %{any}'a iarray -> int -> 'a array -> int -> int -> unit = "%arrayblit_src_immut"%{poly}|}]
+        )
+      ; ( "iarray_get"
+        , [%string
+            {|external iarray_get : %{any}'a iarray -> int -> 'a = "%array_safe_get"%{poly}|}]
+        )
+      ; ( "iarray_length"
+        , [%string
+            {|external iarray_length : %{any}'a iarray -> int = "%array_length"%{poly}|}]
+        )
+      ]
+    else
+      [ ( "array_blit"
+        , "let array_blit a start b b_start count = Array.blit a start b b_start count" )
+      ]
+  in
   let make = if layout_poly then "%makearray_dynamic" else "caml_make_vect" in
   Markers.definitions
-    [ ( "array_make"
-      , [%string {|external array_make : %{any}int -> 'a -> 'a array = "%{make}"%{poly}|}]
-      )
-    ; ( "array_get"
-      , [%string
-          {|external array_get : %{any}'a array -> int -> 'a = "%array_safe_get"%{poly}|}]
-      )
-    ; ( "array_set"
-      , [%string
-          {|external array_set : %{any}'a array -> int -> 'a -> unit = "%array_safe_set"%{poly}|}]
-      )
-    ; ( "array_length"
-      , [%string
-          {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
-    ]
+    ([ ( "array_make"
+       , [%string
+           {|external array_make : %{any}int -> 'a -> 'a array = "%{make}"%{poly}|}] )
+     ; ( "array_get"
+       , [%string
+           {|external array_get : %{any}'a array -> int -> 'a = "%array_safe_get"%{poly}|}]
+       )
+     ; ( "array_set"
+       , [%string
+           {|external array_set : %{any}'a array -> int -> 'a -> unit = "%array_safe_set"%{poly}|}]
+       )
+     ; ( "array_length"
+       , [%string
+           {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
+     ]
+     @ copies)
 ;;
 
 (* Constant folding does not preserve NaN's sign, so all NaNs print as nan.
@@ -65,6 +95,10 @@ let prelude () =
     ; "trace", {|let trace = ref 0|}
     ; "track", {|let track s = obs := !obs + Hashtbl.hash s|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
+    ; ( "check_copy"
+      , [%string
+          {|let check_copy count copied expected = for i = 0 to count - 1 do if not (String.equal (copied i) (expected i)) then print_endline "%{Markers.failure}wrong copy" done|}]
+      )
     ; ( "take"
       , {|let rec take n l = if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r|}
       )
