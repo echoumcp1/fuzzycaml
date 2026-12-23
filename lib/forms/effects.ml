@@ -66,7 +66,7 @@ type arm =
   ; body : string
   }
 
-let arm_body ctx env ty expr ~resume ~discontinue { arg; result; _ } =
+let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
   let payload = fresh ctx "v" in
   let continuation = fresh ctx "k" in
   let arm_env = bind env payload arg in
@@ -95,7 +95,7 @@ let arm_body ctx env ty expr ~resume ~discontinue { arg; result; _ } =
                 arm_env resumed_result ty) ty})"])
          ; (fun () ->
              let collect = collection ctx in
-             [%string "(ignore %{continuation}; %{collect}%{expr arm_env ty})"])
+             [%string "(ignore %{continuation}; %{restore}%{collect}%{expr arm_env ty})"])
          ]
          @ (if on "gc" then [ stored ] else [])
          @
@@ -109,9 +109,9 @@ let deep_resume continuation value result =
   [%string "Effect.Deep.continue %{continuation} (%{value} : %{result#Ty})"]
 ;;
 
-let exception_handler env ty expr catches_exit =
+let exception_handler env ty expr ~restore catches_exit =
   if catches_exit
-  then [%string "(function Exit -> %{expr env ty} | ex -> raise ex)"]
+  then [%string "(function Exit -> %{restore}%{expr env ty} | ex -> raise ex)"]
   else "raise"
 ;;
 
@@ -127,15 +127,15 @@ let perform_let ctx env expr { constructor; arg; result } ty =
 (* The computation, arms and [retc] are closures. *)
 let without_captures env = { env with locals = []; cells = [] }
 
-let handler ctx env ty gen =
+let handler ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
   let handled, catches_exit, body_env = handler_setup ctx env in
   let returned = fresh ctx "x" in
-  let exnc = exception_handler env ty expr catches_exit in
+  let exnc = exception_handler env ty expr ~restore catches_exit in
   let arm ({ constructor; _ } as effect_) =
     let { payload; continuation; body } =
-      arm_body ctx env ty expr ~resume:deep_resume ~discontinue:true effect_
+      arm_body ctx env ty expr ~restore ~resume:deep_resume ~discontinue:true effect_
     in
     [%string
       "| %{constructor} %{payload} -> Some (fun (%{continuation} : (a, %{ty#Ty}) \
@@ -150,19 +150,19 @@ let handler ctx env ty gen =
      : a Effect.t) -> match eff with %{arms} | _ -> None) })"]
 ;;
 
-let shallow ctx env ty gen =
+let shallow ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
   let handled, catches_exit, body_env = handler_setup ctx env in
   let continue_ = fresh ctx "go" in
   let type_var = fresh ctx "c" in
   let returned = fresh ctx "x" in
-  let exnc = exception_handler env ty expr catches_exit in
+  let exnc = exception_handler env ty expr ~restore catches_exit in
   let body_ty, body = performing ctx body_env handled gen in
   let arm ({ constructor; _ } as effect_) =
     let resume continuation value _ = [%string "%{continue_} %{continuation} %{value}"] in
     let { payload; continuation; body } =
-      arm_body ctx env ty expr ~resume ~discontinue:false effect_
+      arm_body ctx env ty expr ~restore ~resume ~discontinue:false effect_
     in
     [%string
       "| %{constructor} %{payload} -> Some (fun (%{continuation} : (a, %{body_ty#Ty}) \
@@ -179,7 +179,7 @@ let shallow ctx env ty gen =
      () -> %{body})) ())"]
 ;;
 
-let effect_match ctx env ty gen =
+let effect_match ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
   let handled, catches_exit, body_env = handler_setup ctx env in
@@ -200,7 +200,15 @@ let effect_match ctx env ty gen =
           if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else ""
         in
         let { payload; continuation; body } =
-          arm_body ctx arm_env ty expr ~resume:deep_resume ~discontinue:true effect_
+          arm_body
+            ctx
+            arm_env
+            ty
+            expr
+            ~restore
+            ~resume:deep_resume
+            ~discontinue:true
+            effect_
         in
         [%string
           "| effect %{constructor} (%{pattern} as %{payload}), %{continuation}%{guard} \
@@ -208,7 +216,7 @@ let effect_match ctx env ty gen =
       else ""
     in
     let { payload; continuation; body } =
-      arm_body ctx env ty expr ~resume:deep_resume ~discontinue:true effect_
+      arm_body ctx env ty expr ~restore ~resume:deep_resume ~discontinue:true effect_
     in
     [%string "%{refutable}| effect %{constructor} %{payload}, %{continuation} -> %{body}"]
   in
@@ -216,8 +224,8 @@ let effect_match ctx env ty gen =
     if not catches_exit
     then ""
     else if as_try
-    then [%string " | Exit -> %{expr env ty}"]
-    else [%string " | exception Exit -> %{expr env ty}"]
+    then [%string " | Exit -> %{restore}%{expr env ty}"]
+    else [%string " | exception Exit -> %{restore}%{expr env ty}"]
   in
   let arms = String.concat " " (List.map arm handled) in
   if as_try
@@ -229,11 +237,25 @@ let effect_match ctx env ty gen =
 
 let forms ctx env ty gen =
   let available = first_order ty && ctx.effects <> [] in
-  boost (if available && on "deep" then [ (fun () -> handler ctx env ty gen) ] else [])
+  boost
+    (if available && on "deep"
+     then
+       [ (fun () ->
+           with_rollback ctx env (fun restore -> handler ctx env ty gen ~restore))
+       ]
+     else [])
   @ boost
-      (if available && on "shallow" then [ (fun () -> shallow ctx env ty gen) ] else [])
+      (if available && on "shallow"
+       then
+         [ (fun () ->
+             with_rollback ctx env (fun restore -> shallow ctx env ty gen ~restore))
+         ]
+       else [])
   @ boost
       (if available && !effect_syntax_on && on "effect_syntax"
-       then [ (fun () -> effect_match ctx env ty gen) ]
+       then
+         [ (fun () ->
+             with_rollback ctx env (fun restore -> effect_match ctx env ty gen ~restore))
+         ]
        else [])
 ;;

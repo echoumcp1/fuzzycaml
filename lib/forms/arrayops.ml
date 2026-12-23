@@ -385,9 +385,9 @@ let step ctx gen stage =
       let collect = Effects.collection ctx in
       then_run
         [%string
-          "%{collect}let %{show} = %{Printer.printer c.elem_ty} in check_copy %{count} \
-           (fun %{index} -> %{show} (%{m}.get %{next} %{index})) (fun %{index} -> \
-           %{show} (%{expected index})); "]
+          "%{collect}let %{show} = %{Printer.short_printer c.elem_ty} in check_copy \
+           %{count} (fun %{index} -> %{show} (%{m}.get %{next} %{index})) (fun %{index} \
+           -> %{show} (%{expected index})); "]
         stage)
   in
   let written mutation =
@@ -661,7 +661,7 @@ let digest { array; container = c; failures; _ } =
     else array
   in
   let elements_hash =
-    [%string "Hashtbl.hash (%{Printer.printer (Arr c.elem_ty)} %{elements})"]
+    [%string "Hashtbl.hash (%{Printer.short_printer (Arr c.elem_ty)} %{elements})"]
   in
   "(" ^ String.concat " + " (elements_hash :: failures) ^ ")"
 ;;
@@ -793,8 +793,8 @@ let polymorphic ctx env ty gen =
       if checked
       then
         [%string
-          "%{check} %{Printer.printer stage.container.elem_ty} %{stage.array} %{shift} \
-           %{result}; "]
+          "%{check} %{Printer.short_printer stage.container.elem_ty} %{stage.array} \
+           %{shift} %{result}; "]
       else ""
     in
     { stage with

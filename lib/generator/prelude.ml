@@ -74,11 +74,24 @@ let array_externals ~layout_poly =
 (* Constant folding does not preserve NaN's sign, so all NaNs print as nan.
    compare only specifies the sign (flambda folds it to the difference of
    chars), so its result goes through sgn. Types are not marked, since programs
-   use their constructors and fields without naming them. *)
+   use their constructors and fields without naming them. The functions that print or
+   observe a value are never inlined, because compiling the copies takes much time and
+   tests little. *)
 let prelude () =
   Markers.definitions
     [ ( "show_float"
-      , {|let show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f|} )
+      , {|let[@inline never] show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f|}
+      )
+    ; "show_string", {|let[@inline never] show_string s = Printf.sprintf "%S" s|}
+    ; ( "show_list"
+      , {|let[@inline never] show_list show l = "[" ^ String.concat "; " (List.map show l) ^ "]"|}
+      )
+    ; ( "show_option"
+      , {|let[@inline never] show_option show = function None -> "None" | Some v -> "Some (" ^ show v ^ ")"|}
+      )
+    ; ( "show_pair"
+      , {|let[@inline never] show_pair show_first show_second (a, b) = "(" ^ show_first a ^ ", " ^ show_second b ^ ")"|}
+      )
     ; "sdiv", {|let sdiv a b = if b = 0 then a else a / b|}
     ; "smod", {|let smod a b = if b = 0 then a else a mod b|}
     ; "sgn", {|let sgn c = if c < 0 then -1 else if c > 0 then 1 else 0|}
@@ -93,7 +106,8 @@ let prelude () =
     ; "ticks", {|let ticks = ref 0|}
     ; "obs", {|let obs = ref 0|}
     ; "trace", {|let trace = ref 0|}
-    ; "track", {|let track s = obs := !obs + Hashtbl.hash s|}
+    ; "track", {|let[@inline never] track s = obs := !obs + Hashtbl.hash s|}
+    ; "seen", {|let[@inline never] seen show value = track (show value); value|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
     ; ( "check_copy"
       , [%string

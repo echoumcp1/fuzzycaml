@@ -7,6 +7,14 @@ open Env
 open Specific
 open Generic
 
+(* [computes] is false for a variable, a constant or a raise. The text of the code cannot
+   show this, because the erased version writes some constants differently but must make the
+   same draws. *)
+type body =
+  { code : string
+  ; computes : bool
+  }
+
 (* An expression of type [ty], at most [depth] levels deep. *)
 let rec body ctx env ty depth =
   let gen = gen ctx (depth - 1) in
@@ -30,7 +38,7 @@ let rec body ctx env ty depth =
   in
   (* Either value about half the time, depending on [var]. *)
   let parity ((_, var_ty) as var) =
-    [%string "Hashtbl.hash (%{Printer.printer var_ty} %{use var}) land 1 = 0"]
+    [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{use var}) land 1 = 0"]
   in
   let leaf () =
     let choice = int_in ctx 0 (List.length vars) in
@@ -72,16 +80,21 @@ let rec body ctx env ty depth =
   in
   let performs_one = flip ~p:(if performs = [] then 0. else 0.2) ctx in
   let performs_let = flip ~p:(if env.handled_effects = [] then 0. else 0.35) ctx in
+  let computing code = { code; computes = true } in
   if raises
-  then Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)
+  then
+    { code = Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)
+    ; computes = false
+    }
   else if is_leaf
-  then leaf ()
+  then { code = leaf (); computes = false }
   else if performs_one
   then (
     let { constructor; arg; _ } = pick ctx performs in
-    [%string "(Effect.perform (%{constructor} %{expr (raising_operand_env env) arg}))"])
+    computing
+      [%string "(Effect.perform (%{constructor} %{expr (raising_operand_env env) arg}))"])
   else if performs_let
-  then Effects.perform_let ctx env expr (pick ctx env.handled_effects) ty
+  then computing (Effects.perform_let ctx env expr (pick ctx env.handled_effects) ty)
   else (
     let p_specific =
       match ty with
@@ -107,13 +120,18 @@ let rec body ctx env ty depth =
         then parity (var, var_ty)
         else [%string "%{use (var, var_ty)} = %{literal ctx var_ty}"]
       in
-      [%string "(if %{condition} then %{expr env ty} else %{expr env ty})"]
+      computing [%string "(if %{condition} then %{expr env ty} else %{expr env ty})"]
     | _ ->
       if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
-      then Locals.local_binding ctx env ty gen
+      then computing (Locals.local_binding ctx env ty gen)
       else if flip ~p:p_specific ctx
-      then choose ctx (specific ctx env ty gen)
-      else choose ctx (leaf :: generic ctx env ty gen))
+      then computing (choose ctx (specific ctx env ty gen))
+      else (
+        let leaf_form () = { code = leaf (); computes = false } in
+        let forms =
+          List.map (fun form () -> computing (form ())) (generic ctx env ty gen)
+        in
+        choose ctx (leaf_form :: forms)))
 
 (* An expression of a type drawn from [shape]: a local of that type when [local]
    allows it, else [alt]'s expression when it has one, else a new one. The
@@ -134,9 +152,9 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
            ([Calls.sequenced_head]), the object of a method call, the bigarray of
            a store, and a tuple that is matched on. *)
         let ordered = on "order" && (not env.in_fun) && !checks_on in
-        let code =
+        let { code; computes } =
           if ordered && ty = Int && flip ~p:0.1 ctx
-          then "!trace"
+          then { code = "!trace"; computes = false }
           else body ctx env ty depth
         in
         let code =
@@ -145,23 +163,17 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
           else code
         in
         let code = Assigns.in_operand ctx env ty (gen ctx (depth - 1)) code in
-        (* A value the program would drop still reaches the output through [track].
-           Like [ticks], additions commute and only happen where order cannot matter. *)
+        (* A value the program would drop still reaches the output through [track]. The
+           additions commute, so their order does not matter. *)
         let code =
           if
             on "observe"
-            && first_order ty
-            && (not (restricted ty))
-            && (not (handles_exit env))
-            && (not env.in_fun)
-            && env.handled_effects = []
+            && computes
+            && Printer.shows ty
+            && env.observable
             && !checks_on
-            && flip ~p:0.1 ctx
-          then (
-            let observed = fresh ctx "o" in
-            [%string
-              "(let %{observed} = %{code} in track (%{Printer.printer ty} %{observed}); \
-               %{observed})"])
+            && flip ~p:0.4 ctx
+          then Printer.observed ty code
           else code
         in
         let code =

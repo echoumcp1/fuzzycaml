@@ -95,6 +95,8 @@ let start_program ~ox ~effect_syntax tc =
   effect_syntax_on := effect_syntax;
   Declared.reset ();
   conversions := [];
+  printers.names <- [];
+  observers.names <- [];
   Memory.externals := []
 ;;
 
@@ -333,6 +335,8 @@ let program ~ox ~effect_syntax tc =
   let head = [%string "(* features: %{enabled} *)\n%{prelude ()}"] in
   let items = { items = [] } in
   declare_types ctx items ~ox;
+  let type_declarations = items.items in
+  items.items <- [];
   if on "interrupts" then interrupt_callbacks ctx items;
   let collecting_callbacks = memprof_callbacks ctx items in
   let depth = int_in ctx 3 7 in
@@ -346,6 +350,7 @@ let program ~ox ~effect_syntax tc =
       ; handled_effects = []
       ; cells = []
       ; in_fun = false
+      ; observable = true
       }
   in
   let globals = atomic_globals ctx items env in
@@ -359,7 +364,7 @@ let program ~ox ~effect_syntax tc =
         items
         [%string
           "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
-           let () = print_endline (%{printer ty} (Atomic.get %{global}))\n"]
+           let () = print_endline (%{short_printer ty} (Atomic.get %{global}))\n"]
   in
   (* A group contains many expressions, so each one is less deep. *)
   let group_gen = gen ctx (depth - 3) in
@@ -375,7 +380,7 @@ let program ~ox ~effect_syntax tc =
       items
       [%string
         "let %{var} : %{ty#Ty} = %{value}\n\
-         let () = print_endline (%{printer ty} %{var})\n"];
+         let () = print_endline (%{short_printer ty} %{var})\n"];
     env := bind !env var ty
   in
   let add_recursive_modules () =
@@ -405,7 +410,11 @@ let program ~ox ~effect_syntax tc =
         (Any { first_order_types with unboxed })
     in
     let rhs =
-      if escapes then [%string "(try %{rhs} with Exit -> %{literal ctx ty})"] else rhs
+      if escapes
+      then
+        with_rollback ctx !env (fun restore ->
+          [%string "(try %{rhs} with Exit -> %{restore}%{literal ctx ty})"])
+      else rhs
     in
     add_value ty rhs);
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
@@ -423,7 +432,8 @@ let program ~ox ~effect_syntax tc =
   head
   ^ conversion_definitions ()
   ^ Memory.declarations ()
-  ^ assemble (List.rev items.items)
+  ^ assemble
+      (List.rev_append type_declarations (Printer.definitions () @ List.rev items.items))
 ;;
 
 (* The erased version is also compiled without optimization hints, as a

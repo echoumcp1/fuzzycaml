@@ -23,6 +23,7 @@ type env =
   ; handled_effects : effect_decl list
   ; cells : cell list
   ; in_fun : bool (* inside a function that may run later or more than once *)
+  ; observable : bool (* whether [track] may run here *)
   }
 
 let new_cell ctx cell_ty ~let_mutable =
@@ -119,8 +120,22 @@ let escape env =
   { (closure env) with handled_effects = []; in_try = false; escapes = false }
 ;;
 
+(* Compilers may run this code at different times, or not at all, so it must not change
+   [obs]. Functions from outside are left out because they may call [track]. *)
+let unobserved env =
+  if on "observe"
+  then
+    { env with
+      vars = List.filter (fun (_, var_ty) -> marshalable var_ty) env.vars
+    ; observable = false
+    }
+  else env
+;;
+
 (* A lazy must not perform an effect, as that could leave it unfinished. *)
-let lazy_body env = { (escape env) with in_try = env.in_try; escapes = env.escapes }
+let lazy_body env =
+  unobserved { (escape env) with in_try = env.in_try; escapes = env.escapes }
+;;
 
 (* Code that cannot raise, perform, tick, or use a local or a mutable, so that
    evaluating it anywhere does not change the output. Generated code only
@@ -131,19 +146,36 @@ let without_lazies vars =
 ;;
 
 let pure env =
-  { vars = without_lazies env.vars
-  ; locals = []
-  ; cells = []
-  ; in_try = false
-  ; escapes = false
-  ; handled_effects = []
-  ; in_fun = true
-  }
+  unobserved
+    { vars = without_lazies env.vars
+    ; locals = []
+    ; cells = []
+    ; in_try = false
+    ; escapes = false
+    ; handled_effects = []
+    ; in_fun = true
+    ; observable = env.observable
+    }
 ;;
 
 (* Whether a raise of [Exit] here can skip code, so the order of side effects is
    visible. *)
 let handles_exit env = env.in_try || env.escapes
+
+(* Compilers run operands in different orders. When one operand raises, another may or may
+   not have called [track] before it. So a handler starts with [restore], which cancels
+   every call since the start of [build restore], and all compilers print the same total. *)
+let with_rollback ctx env build =
+  if on "observe" && env.observable
+  then (
+    let saved = fresh ctx "o" in
+    let restore = [%string "obs := %{saved}; "] in
+    let code = build restore in
+    if Text.contains code restore
+    then [%string "(let %{saved} = !obs in %{code})"]
+    else code)
+  else build ""
+;;
 
 let immediate = function
   | Int | Bool -> true
