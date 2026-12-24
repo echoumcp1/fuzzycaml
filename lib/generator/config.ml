@@ -108,6 +108,7 @@ let all_features =
   ; "assigns"
   ; "recmodules"
   ; "inline_records"
+  ; "reruns"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

@@ -10,7 +10,7 @@ let allowed_in_let_rec ty = not (restricted ty || is_extension ty)
 let rec_value ctx env ty expr =
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
-  let body env = expr (bind (closure env) count Int) ty in
+  let body env = expr (bind_varying (closure env) count Int) ty in
   (* The count's parity picks the result, so it reaches the output. *)
   gate
     (allowed_in_let_rec ty)
@@ -86,7 +86,7 @@ let rec_constructor ctx env ty gen (constructor, args) =
   let block = fresh ctx "v" in
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
-  let body = gen.expr (bind (bind (closure env) block ty) count Int) ty in
+  let body = gen.expr (bind_varying (bind (closure env) block ty) count Int) ty in
   [%string
     "(%{Bindings.lets before}let rec %{block} : %{ty#Ty} = %{Literal.construct \
      constructor (List.map (fun argument -> argument.Bindings.var) arguments)} \

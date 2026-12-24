@@ -160,7 +160,7 @@ let operation_with_assignments ctx env ty gen =
          let loop_var = fresh ctx "i" in
          let first = small_operand 1 in
          let last = small_operand 3 in
-         let body = operand Int (leaf ~env:(bind env loop_var Int) Int) in
+         let body = operand Int (leaf ~env:(bind_varying env loop_var Int) Int) in
          [%string
            "(for %{loop_var} = %{first} to %{last} do ignore (%{body} : int) done; \
             %{gen.expr env ty})"])

@@ -24,6 +24,9 @@ type env =
   ; cells : cell list
   ; in_fun : bool (* inside a function that may run later or more than once *)
   ; observable : bool (* whether [track] may run here *)
+  ; varying : (string * string option) list
+    (* Variables that usually have another value each time this code runs, some with one of
+       their values. *)
   }
 
 let new_cell ctx cell_ty ~let_mutable =
@@ -70,6 +73,11 @@ let uses_outer_cell ctx code =
 ;;
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
+
+let bind_varying ?known_value env var ty =
+  { (bind env var ty) with varying = (var, known_value) :: env.varying }
+;;
+
 let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) env vars
 let bind_local env var ty = { env with locals = (var, ty) :: env.locals }
 let closure env = { env with locals = []; cells = []; in_fun = true }
@@ -153,6 +161,7 @@ let pure env =
     ; handled_effects = []
     ; in_fun = true
     ; observable = env.observable
+    ; varying = env.varying
     }
 ;;
 

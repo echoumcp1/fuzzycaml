@@ -44,6 +44,19 @@ let naming_choices tc generate =
   generated
 ;;
 
+let captured = ref []
+
+(* What [generate] makes, with its draws. To see if two values are equal, compare the draws: the
+   text can differ when the program is generated again without OxCaml's syntax. *)
+let with_draws generate =
+  let outer = !captured in
+  captured := [];
+  let generated = generate () in
+  let draws = !captured in
+  captured := draws @ outer;
+  generated, draws
+;;
+
 let next_replayed () =
   match !to_replay with
   | Some (value :: rest) ->
@@ -55,10 +68,13 @@ let next_replayed () =
 
 let replayable_int draw =
   match next_replayed () with
-  | Some (Int_draw value) -> value
+  | Some (Int_draw value as drawn) ->
+    captured := drawn :: !captured;
+    value
   | Some (Float_draw _) -> failwith "Draw: replayed a float as an int"
   | None ->
     let value = new_choice draw in
+    captured := Int_draw value :: !captured;
     if !Config.props then recorded := Int_draw value :: !recorded;
     value
 ;;
@@ -77,10 +93,13 @@ let unbounded tc = replayable_int (fun () -> draw_silent tc (integers ()))
 
 let float tc generator =
   match next_replayed () with
-  | Some (Float_draw value) -> value
+  | Some (Float_draw value as drawn) ->
+    captured := drawn :: !captured;
+    value
   | Some (Int_draw _) -> failwith "Draw: replayed an int as a float"
   | None ->
     let value = new_choice (fun () -> draw_silent tc generator) in
+    captured := Float_draw value :: !captured;
     if !Config.props then recorded := Float_draw value :: !recorded;
     value
 ;;

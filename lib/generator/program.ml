@@ -27,14 +27,19 @@ let decl_names index decl =
      List.map (fun (constructor, _) -> without_backquote constructor) constructors)
 ;;
 
+let preference tc feature = if on feature then Draw.pick tc [ 0.3; 0.6; 1. ] else 0.
+
 let new_ctx tc =
+  let rerun_chance = preference tc "reruns" in
   { tc
   ; next = 0
   ; decls = [||]
   ; effects = []
   ; used = Hashtbl.create 64
+  ; decides = Hashtbl.create 64
   ; all_cells = []
   ; let_mutables = []
+  ; rerun_chance
   }
 ;;
 
@@ -85,6 +90,7 @@ let listed_in names f =
    uses. *)
 let start_program ~ox ~effect_syntax tc =
   if not (Draw.replaying ()) then Draw.recorded := [];
+  Draw.captured := [];
   if not !erase then Emi.regions := [];
   ox_mode := ox;
   let { forced; pool; chance } = Lazy.force swarm in
@@ -328,9 +334,16 @@ let conversion_definitions () =
        !conversions)
 ;;
 
+type rerun_param =
+  { param : string
+  ; param_ty : ty
+  ; first : string (* its value in the first call *)
+  ; second : string option (* its value in one later call *)
+  }
+
 let program ~ox ~effect_syntax tc =
-  let ctx = new_ctx tc in
   start_program ~ox ~effect_syntax tc;
+  let ctx = new_ctx tc in
   let enabled = String.concat " " !features in
   let head = [%string "(* features: %{enabled} *)\n%{prelude ()}"] in
   let items = { items = [] } in
@@ -351,6 +364,7 @@ let program ~ox ~effect_syntax tc =
       ; cells = []
       ; in_fun = false
       ; observable = true
+      ; varying = []
       }
   in
   let globals = atomic_globals ctx items env in
@@ -417,24 +431,102 @@ let program ~ox ~effect_syntax tc =
          List.iter show (repeat ctx 0 3 (fun _ -> Generic.example_value ctx example)))
       examples
   in
-  let add_expression () =
+  let expression env =
     let escapes = on "escapes" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
     let ty, rhs =
       gen.of_shape
         ~candidates:upcast_candidates
         ~p:0.5
-        { !env with escapes }
+        { env with escapes }
         (Any { first_order_types with unboxed })
     in
     let rhs =
       if escapes
       then
-        with_rollback ctx !env (fun restore ->
+        with_rollback ctx env (fun restore ->
           [%string "(try %{rhs} with Exit -> %{restore}%{literal ctx ty})"])
       else rhs
     in
+    ty, rhs
+  in
+  let add_expression () =
+    let ty, rhs = expression !env in
     add_value ty rhs
+  in
+  (* A new function with a first call, and then one call for each parameter that changes only
+     that argument. Every parameter decides something, so that the calls take different
+     paths. *)
+  let add_rerun_function () =
+    let fn = fresh ctx "f" in
+    let draw_param _ =
+      let param_ty = draw_ty ctx ~candidates:[ Int ] ~p:0.4 (Any first_order_types) in
+      let param = fresh ctx "p" in
+      let draw () = Draw.with_draws (fun () -> literal ctx param_ty) in
+      let first, first_draws = draw () in
+      let second =
+        span ctx (fun () -> if flip ~p:0.85 ctx then Some (draw ()) else None)
+      in
+      let second =
+        match second with
+        | Some (value, draws) when compare draws first_draws <> 0 -> Some value
+        | _ -> None
+      in
+      { param; param_ty; first; second }
+    in
+    let params = repeat ctx 1 3 draw_param in
+    let body_env =
+      List.fold_left
+        (fun env { param; param_ty; first; _ } ->
+           bind_varying ~known_value:first env param param_ty)
+        !env
+        params
+    in
+    let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
+    let ty, body = expression body_env in
+    let use_param body { param; param_ty; first; _ } =
+      if Hashtbl.mem ctx.decides param
+      then body
+      else (
+        let condition =
+          if restricted param_ty || flip ~p:0.3 ctx
+          then [%string "Hashtbl.hash (%{short_printer param_ty} %{param}) land 1 = 0"]
+          else [%string "%{param} = %{paren first}"]
+        in
+        let other = gen.leaf body_env ty in
+        if Hashtbl.mem ctx.used param
+        then (
+          let result = fresh ctx "r" in
+          [%string
+            "(let %{result} : %{ty#Ty} = %{body} in if %{condition} then %{result} else \
+             %{other})"])
+        else [%string "(if %{condition} then %{body} else %{other})"])
+    in
+    let body = List.fold_left use_param body params in
+    let decls =
+      Bindings.param_decls
+        (List.map (fun { param; param_ty; _ } -> param, param_ty) params)
+    in
+    add_item
+      items
+      ~names:[ fn ]
+      [%string "let%{attribute} %{fn} %{decls} : %{ty#Ty} = %{body}\n"];
+    let call arguments =
+      String.concat " " (fn :: List.map (fun (_, argument) -> paren argument) arguments)
+    in
+    let first_arguments = List.map (fun { param; first; _ } -> param, first) params in
+    add_value ty (call first_arguments);
+    let show_call changed argument =
+      let arguments =
+        List.map
+          (fun (param, first) -> param, if param = changed then argument else first)
+          first_arguments
+      in
+      add_item
+        items
+        [%string "let () = print_endline (%{short_printer ty} (%{call arguments}))\n"]
+    in
+    List.iter (fun { param; second; _ } -> Option.iter (show_call param) second) params
   in
   ignore
   @@ repeat ctx 2 8 (fun _ ->
@@ -449,7 +541,8 @@ let program ~ox ~effect_syntax tc =
       add_item items text;
       env := bind_all !env vars);
     (* Some matches take the place of a value, so that programs stay the same size. *)
-    if (not matches) || flip ~p:0.4 ctx then add_expression ());
+    if (not matches) || flip ~p:0.4 ctx
+    then if flip ~p:ctx.rerun_chance ctx then add_rerun_function () else add_expression ());
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
      do, which a zero_alloc test would see. *)
   if !props && (not (on "interrupts")) && not collecting_callbacks

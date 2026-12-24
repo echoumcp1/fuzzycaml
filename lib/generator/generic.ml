@@ -126,7 +126,7 @@ let accumulating_recursion ctx env ty gen =
   let fn = fresh ctx "go" in
   let count = fresh ctx "n" in
   let acc = fresh ctx "acc" in
-  let body_env = bind (bind (closure env) count Int) acc ty in
+  let body_env = bind_varying (bind_varying (closure env) count Int) acc ty in
   let env = operand_env env in
   let values = not (restricted ty) in
   let step = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"]; expr body_env ty ] in
@@ -158,7 +158,7 @@ let non_tail_recursion ctx env ty gen =
       [ [%string "(%{count_expr} land 15)"] ]
   in
   let inner = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"] ] in
-  let step = expr (bind (bind env count Int) result ty) ty in
+  let step = expr (bind_varying (bind_varying env count Int) result ty) ty in
   let base = expr (bind env count Int) ty in
   [%string
     "(let%{recursion_attribute ctx} rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} \
@@ -473,7 +473,7 @@ let list_fold ctx env ty gen =
   let acc = fresh ctx "acc" in
   let elem = fresh ctx "x" in
   let init = expr env ty in
-  let step = expr (bind (bind (closure env) acc ty) elem elem_ty) ty in
+  let step = expr (bind_varying (bind_varying (closure env) acc ty) elem elem_ty) ty in
   [%string
     "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem} : %{elem_ty#Ty}) -> %{step}) \
      %{init} %{list})"]

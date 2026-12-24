@@ -222,7 +222,7 @@ let source ctx env gen c =
     let elem =
       if flip ~p:0.75 ctx
       then indexed ctx c.elem_ty index
-      else expr (bind (closure env) index Int) c.elem_ty
+      else expr (bind_varying (closure env) index Int) c.elem_ty
     in
     [%string "(%{m}.init %{length} (fun (%{index} : int) -> %{elem}))"]
   in
@@ -518,7 +518,9 @@ let step ctx gen stage =
          ; (fun () ->
              let index = fresh ctx "i" in
              let body =
-               expr (bind (bind (closure env) index Int) elem_var c.elem_ty) c.elem_ty
+               expr
+                 (bind_varying (bind_varying (closure env) index Int) elem_var c.elem_ty)
+                 c.elem_ty
              in
              made
                [%string
@@ -534,7 +536,9 @@ let step ctx gen stage =
          ; (fun () ->
              let index = fresh ctx "i" in
              let current = [%string "(%{m}.get %{next} %{index})"] in
-             let body = expr (bind (bind env index Int) current c.elem_ty) c.elem_ty in
+             let body =
+               expr (bind (bind_varying env index Int) current c.elem_ty) c.elem_ty
+             in
              written
                [%string
                  "for %{index} = 0 to %{length} - 1 do %{m}.set %{next} %{index} %{body} \
@@ -619,7 +623,7 @@ let reduce ctx ty gen { array; container = c; stage_env = env; _ } =
         let body =
           expr
             (bind
-               (bind (bind (closure env) [%string "!%{result}"] ty) index Int)
+               (bind_varying (bind (closure env) [%string "!%{result}"] ty) index Int)
                elem_var
                c.elem_ty)
             ty
@@ -826,7 +830,7 @@ let unboxed_floats ctx env gen =
   let length = expr env Int in
   let init = expr env Float in
   let shift_value = expr env Int in
-  let body = expr (bind env index Int) Float in
+  let body = expr (bind_varying env index Int) Float in
   let read = expr env Int in
   let array_ty = Arr unboxed_float in
   [%string

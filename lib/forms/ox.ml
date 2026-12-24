@@ -74,7 +74,7 @@ let unboxed_and_mutable ctx env ty gen =
            step would hardly show. *)
         let cell_in_step = { cell with assignable = false } in
         let loop_env =
-          { (bind env loop_var Int) with cells = cell_in_step :: env.cells }
+          { (bind_varying env loop_var Int) with cells = cell_in_step :: env.cells }
         in
         let step = expr loop_env ty in
         let count = expr env Int in
