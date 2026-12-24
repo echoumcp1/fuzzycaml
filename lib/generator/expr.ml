@@ -56,7 +56,7 @@ let rec body ctx env ty depth =
     match List.assoc name env.varying, var_ty with
     | _, Bool -> decide var
     | Some known_value, _ when (not (restricted var_ty)) && flip ctx ->
-      [%string "(%{decide var} = %{paren known_value})"]
+      [%string "(%{equals var_ty (decide var) known_value})"]
     | _, Int ->
       choose
         ctx

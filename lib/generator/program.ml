@@ -505,7 +505,7 @@ let program ~ox ~effect_syntax tc =
         let condition =
           if restricted param_ty || flip ~p:0.3 ctx
           then [%string "Hashtbl.hash (%{short_printer param_ty} %{param}) land 1 = 0"]
-          else [%string "%{param} = %{paren first}"]
+          else equals param_ty param first
         in
         let other = gen.leaf body_env ty in
         if Hashtbl.mem ctx.used param
