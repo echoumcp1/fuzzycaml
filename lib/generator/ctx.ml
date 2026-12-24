@@ -68,6 +68,13 @@ let subset ctx n l =
 let unused ctx vars = List.filter (fun (x, _) -> not (Hashtbl.mem ctx.used x)) vars
 let paren s = if String.length s > 0 && s.[0] = '-' then [%string "(%{s})"] else s
 
+(* [=] is false for nan, also when it is inside another value. *)
+let equals ty value known_value =
+  match ty with
+  | Int | Bool | Char | Int64 | Str -> [%string "%{value} = %{paren known_value}"]
+  | _ -> [%string "compare %{value} (%{known_value}) = 0"]
+;;
+
 (* The [f = v; ...] inside a record expression, with each value drawn by [value]. *)
 let field_values value fields =
   String.concat
