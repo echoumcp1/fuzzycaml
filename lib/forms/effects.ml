@@ -45,19 +45,21 @@ let collection ?(p = 0.3) ctx =
    effect; generated code performs too rarely on its own. *)
 let performing ?ty ctx body_env handled gen =
   let expr = gen.expr in
-  let { constructor; arg; result } = pick ctx handled in
-  let performed = fresh ctx "y" in
+  let effect_ = pick ctx handled in
+  let inner_env, perform = perform ctx body_env effect_ ~argument:(expr body_env) in
   let collect = collection ctx in
-  let inner_env = bind body_env performed result in
+  let survives = flip ~p:(0.8 *. ctx.survivor_chance) ctx in
   let body_ty, inner =
     match ty with
+    | Some ty when survives && Survivors.can_show inner_env ty ->
+      ty, Survivors.across ctx inner_env ty gen
     | Some ty -> ty, expr inner_env ty
+    | None when survives ->
+      let ty = pick ctx [ Int; Str; Float ] in
+      ty, Survivors.across ctx inner_env ty gen
     | None -> computation ctx inner_env handled gen
   in
-  ( body_ty
-  , [%string
-      "(let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{expr body_env \
-       arg}) in %{collect}%{inner})"] )
+  body_ty, [%string "(%{perform}%{collect}%{inner})"]
 ;;
 
 type arm =
@@ -98,6 +100,8 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
              [%string "(ignore %{continuation}; %{restore}%{collect}%{expr arm_env ty})"])
          ]
          @ (if on "gc" then [ stored ] else [])
+         (* Values survive an effect only if the handler resumes it. *)
+         @ (if ctx.survivor_chance > 0. then [ resumed; resumed; resumed ] else [])
          @
          if discontinue && env.in_try
          then [ (fun () -> [%string "Effect.Deep.discontinue %{continuation} Exit"]) ]
@@ -115,13 +119,11 @@ let exception_handler env ty expr ~restore catches_exit =
   else "raise"
 ;;
 
-let perform_let ctx env expr { constructor; arg; result } ty =
-  let performed = fresh ctx "y" in
+let perform_let ctx env expr effect_ ty =
+  let argument = expr (raising_operand_env env) in
+  let body_env, perform = perform ctx env effect_ ~argument in
   let collect = collection ctx in
-  let body = expr (bind env performed result) ty in
-  [%string
-    "(let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{expr \
-     (raising_operand_env env) arg}) in %{collect}%{body})"]
+  [%string "(%{perform}%{collect}%{expr body_env ty})"]
 ;;
 
 (* The computation, arms and [retc] are closures. *)

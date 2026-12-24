@@ -14,6 +14,7 @@ type ctx =
   ; mutable all_cells : string list (* every local [ref] and [let mutable] so far *)
   ; mutable let_mutables : string list (* those that are [let mutable]s *)
   ; rerun_chance : float (* how strongly this program prefers the reruns feature *)
+  ; survivor_chance : float (* the same for the survivors feature *)
   }
 
 let fresh ctx prefix =

@@ -4,40 +4,21 @@ open Ctx
 open Gen_ty
 open Env
 
-(* Upstream OCaml has no primitive with the name that [convert] uses for [float]. *)
-let of_int ty value =
-  if ty = Float then [%string "(float_of_int %{value})"] else convert Int ty value
-;;
-
 (* A new value that depends on the old one, so that a lost or repeated assignment
    changes every later value. *)
 let next_value ctx env cell gen =
-  let old = read_in_operand cell in
-  let from_old =
-    match cell.cell_ty with
-    | Int -> Some (fun () -> [%string "(%{old} * 31) + %{int_in ctx 1 99#Int}"])
-    | ty when is_num ty ->
-      Some
-        (fun () ->
-          let step = of_int ty (string_of_int (int_in ctx 1 99)) in
-          [%string "%{num_module ty}.add %{old} %{step}"])
-    | Bool -> Some (fun () -> [%string "not %{old}"])
-    | Str -> Some (fun () -> [%string "%{old} ^ \"%{int_in ctx 1 99#Int}\""])
-    | List elem_ty ->
-      Some (fun () -> [%string "%{Literal.literal ctx elem_ty} :: %{old}"])
-    | Option content_ty ->
-      Some
-        (fun () ->
-          let content = paren (Literal.literal ctx content_ty) in
-          [%string "match %{old} with None -> Some %{content} | Some _ -> None"])
-    | _ -> None
-  in
   let any_value () =
     gen.leaf { env with cells = List.filter (( <> ) cell) env.cells } cell.cell_ty
   in
-  match from_old with
-  | Some from_old when not (flip ctx) -> from_old ()
-  | _ -> any_value ()
+  if Changes.possible ctx cell.cell_ty && not (flip ctx)
+  then
+    Changes.value
+      ctx
+      ~step:(Changes.constant_step ctx)
+      ~fresh_value:(fun ty -> paren (Literal.literal ctx ty))
+      cell.cell_ty
+      (read_in_operand cell)
+  else any_value ()
 ;;
 
 let assignable_cells env = List.filter (fun cell -> cell.assignable) env.cells
@@ -47,30 +28,38 @@ let assigns_here ?(chance = 0.3) ctx env =
 ;;
 
 let printable cell = first_order cell.cell_ty
+let can_mix ty = is_num ty || ty = Str || ty = Bool
 
-(* [value], in code that also makes the values of [cells] visible. Outside functions they
-   go to the output. A function can run a different number of times in each version of a
-   program, so inside one they change [value] instead, which not every type allows. *)
+let mix_hash ty value hash =
+  match ty with
+  | Int -> [%string "%{value} + %{hash}"]
+  | ty when is_num ty ->
+    [%string "%{num_module ty}.add %{value} %{Changes.of_int ty (\"(\" ^ hash ^ \")\")}"]
+  | Str -> [%string "%{value} ^ string_of_int (%{hash})"]
+  | Bool -> [%string "%{value} <> (%{hash} land 1 = 0)"]
+  | _ -> raise Inapplicable
+;;
+
+(* [value], in code that also shows [printed]. Either [track] sends it to the output, or it
+   changes [value], which not every type allows. *)
+let show ~tracked ty printed value =
+  if tracked
+  then [%string "track (String.concat \"\" [%{String.concat \"; \" printed}]); %{value}"]
+  else mix_hash ty value [%string "Hashtbl.hash (%{String.concat \", \" printed})"]
+;;
+
+(* A function can run a different number of times in each version of a program, so inside one
+   the values of cells are not tracked. *)
 let show_cells env ty cells value =
   let printed =
     List.map
       (fun cell -> [%string "%{Printer.printer cell.cell_ty} %{read_cell cell}"])
       cells
   in
-  let hash = [%string "Hashtbl.hash (%{String.concat \", \" printed})"] in
-  if not env.in_fun
-  then [%string "track (String.concat \"\" [%{String.concat \"; \" printed}]); %{value}"]
-  else (
-    match ty with
-    | Int -> [%string "%{value} + %{hash}"]
-    | ty when is_num ty ->
-      [%string "%{num_module ty}.add %{value} %{of_int ty (\"(\" ^ hash ^ \")\")}"]
-    | Str -> [%string "%{value} ^ string_of_int (%{hash})"]
-    | Bool -> [%string "%{value} <> (%{hash} land 1 = 0)"]
-    | _ -> raise Inapplicable)
+  show ~tracked:(not env.in_fun) ty printed value
 ;;
 
-let can_show_cells env ty = (not env.in_fun) || is_num ty || ty = Str || ty = Bool
+let can_show_cells env ty = (not env.in_fun) || can_mix ty
 
 let show_a_cell ctx env ty value =
   match List.filter printable env.cells with
@@ -202,17 +191,26 @@ let cell_type ctx ~let_mutable =
     ]
 ;;
 
+type declared_cell =
+  { cell : cell
+  ; declaration : string
+  }
+
+let draw_cell ctx env gen =
+  let let_mutable = !ox_mode && on "mutables" && flip ctx in
+  let cell_ty = cell_type ctx ~let_mutable in
+  let cell_ty = if Changes.possible ctx cell_ty then cell_ty else Int in
+  let init = gen.leaf env cell_ty in
+  let cell = new_cell ctx cell_ty ~let_mutable in
+  { cell; declaration = declare_cell cell init }
+;;
+
 (* Declares cells, runs an operation whose operands assign them, and shows their final
    values. *)
 let declare ctx env ty gen =
-  let declare_one _ =
-    let let_mutable = !ox_mode && on "mutables" && flip ctx in
-    let cell_ty = cell_type ctx ~let_mutable in
-    let init = gen.leaf env cell_ty in
-    let cell = new_cell ctx cell_ty ~let_mutable in
-    cell, declare_cell cell init
-  in
-  let cells, declarations = List.split (repeat ctx 1 3 declare_one) in
+  let declared = repeat ctx 1 3 (fun _ -> draw_cell ctx env gen) in
+  let cells = List.map (fun { cell; _ } -> cell) declared in
+  let declarations = List.map (fun { declaration; _ } -> declaration) declared in
   let env = { env with cells = cells @ env.cells } in
   let operation_in env =
     if flip ctx then operation_with_assignments ctx env ty gen else gen.expr env ty
