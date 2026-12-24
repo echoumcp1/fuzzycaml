@@ -19,8 +19,12 @@ type body =
 let rec body ctx env ty depth =
   let gen = gen ctx (depth - 1) in
   let expr = gen.expr in
-  let cell_reads = List.map (fun cell -> read_in_operand cell, cell.cell_ty) env.cells in
-  let readable = env.vars @ cell_reads in
+  let mutable_var_reads =
+    List.map
+      (fun mutable_var -> read_in_operand mutable_var, mutable_var.mutable_var_ty)
+      env.mutable_vars
+  in
+  let readable = env.vars @ mutable_var_reads in
   let vars = List.filter (fun (_, var_ty) -> var_ty = ty) readable in
   let unused = unused ctx vars in
   let use (var, _) =
@@ -45,7 +49,7 @@ let rec body ctx env ty depth =
     [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{decide var}) land 1 = 0"]
   in
   let varying =
-    if ty = Bool && ctx.rerun_chance > 0.
+    if ty = Bool && ctx.varied_args_chance > 0.
     then List.filter (fun (var, _) -> List.mem_assoc var env.varying) hashable
     else []
   in
@@ -101,7 +105,7 @@ let rec body ctx env ty depth =
   in
   (* The branches of a condition on a varying value can both run. *)
   let other_vars =
-    if ctx.rerun_chance > 0.
+    if ctx.varied_args_chance > 0.
     then (
       let varying, fixed =
         List.partition (fun (var, _) -> List.mem_assoc var env.varying) other_vars
@@ -111,9 +115,9 @@ let rec body ctx env ty depth =
   in
   let use_other = flip ~p:(if other_vars = [] then 0. else 0.3) ctx in
   let performs = List.filter (fun effect_ -> effect_.result = ty) env.handled_effects in
-  let varies = flip ~p:(if varying = [] then 0. else 0.8 *. ctx.rerun_chance) ctx in
+  let varies = flip ~p:(if varying = [] then 0. else 0.8 *. ctx.varied_args_chance) ctx in
   let raises =
-    flip ~p:(if env.in_try then 0.15 else if env.escapes then 0.04 else 0.) ctx
+    flip ~p:(if env.in_try then 0.15 else if env.toplevel_exits then 0.04 else 0.) ctx
   in
   let performs_one = flip ~p:(if performs = [] then 0. else 0.2) ctx in
   let performs_let = flip ~p:(if env.handled_effects = [] then 0. else 0.35) ctx in

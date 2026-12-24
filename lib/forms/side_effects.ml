@@ -86,7 +86,7 @@ let effectful ctx env ty gen =
 
 let forms ctx env ty gen =
   boost
-    (if on "effargs"
+    (if on "side_effects"
      then
        gate
          ((not (handles_exit env)) && (not env.in_fun) && env.handled_effects = [])

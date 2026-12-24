@@ -30,18 +30,18 @@ let decl_names index decl =
 let preference tc feature = if on feature then Draw.pick tc [ 0.3; 0.6; 1. ] else 0.
 
 let new_ctx tc =
-  let rerun_chance = preference tc "reruns" in
-  let survivor_chance = preference tc "survivors" in
+  let varied_args_chance = preference tc "varied_args" in
+  let live_across_chance = preference tc "live_across" in
   { tc
   ; next = 0
   ; decls = [||]
   ; effects = []
   ; used = Hashtbl.create 64
   ; decides = Hashtbl.create 64
-  ; all_cells = []
+  ; all_mutable_vars = []
   ; let_mutables = []
-  ; rerun_chance
-  ; survivor_chance
+  ; varied_args_chance
+  ; live_across_chance
   }
 ;;
 
@@ -190,7 +190,7 @@ let declare_types ctx items ~ox =
           items
           (URecord (List.map (fun field -> "u" ^ field.name, field.ty) fields))
       in
-      Declared.unboxed_twins := (index, unboxed) :: !Declared.unboxed_twins
+      Declared.unboxed_versions := (index, unboxed) :: !Declared.unboxed_versions
     | _ -> ())
 ;;
 
@@ -336,7 +336,7 @@ let conversion_definitions () =
        !conversions)
 ;;
 
-type rerun_param =
+type varied_param =
   { param : string
   ; param_ty : ty
   ; first : string (* its value in the first call *)
@@ -361,9 +361,9 @@ let program ~ox ~effect_syntax tc =
       { vars = []
       ; locals = []
       ; in_try = false
-      ; escapes = false
+      ; toplevel_exits = false
       ; handled_effects = []
-      ; cells = []
+      ; mutable_vars = []
       ; in_fun = false
       ; observable = true
       ; varying = []
@@ -434,29 +434,29 @@ let program ~ox ~effect_syntax tc =
       examples
   in
   let expression env =
-    let escapes = on "escapes" && flip ctx in
+    let toplevel_exits = on "toplevel_exits" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
     let ordinary () =
       gen.of_shape
         ~candidates:upcast_candidates
         ~p:0.5
-        { env with escapes }
+        { env with toplevel_exits }
         (Any { first_order_types with unboxed })
     in
     let ty, rhs =
-      if flip ~p:(0.7 *. ctx.survivor_chance) ctx
+      if flip ~p:(0.7 *. ctx.live_across_chance) ctx
       then (
         let ty =
           draw_ty ctx ~candidates:[ Int; Str; Float ] ~p:0.6 (Any first_order_types)
         in
-        let ty = if Survivors.can_show env ty then ty else Int in
+        let ty = if Live_across.can_show env ty then ty else Int in
         let handlers = Effects.forms ctx env ty gen in
-        let across () = Survivors.across ctx { env with escapes } ty gen in
+        let across () = Live_across.across ctx { env with toplevel_exits } ty gen in
         ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
       else ordinary ()
     in
     let rhs =
-      if escapes
+      if toplevel_exits
       then
         with_rollback ctx env (fun restore ->
           [%string "(try %{rhs} with Exit -> %{restore}%{literal ctx ty})"])
@@ -471,7 +471,7 @@ let program ~ox ~effect_syntax tc =
   (* A new function with a first call, and then one call for each parameter that changes only
      that argument. Every parameter decides something, so that the calls take different
      paths. *)
-  let add_rerun_function () =
+  let add_function_with_varied_args () =
     let fn = fresh ctx "f" in
     let draw_param _ =
       let param_ty = draw_ty ctx ~candidates:[ Int ] ~p:0.4 (Any first_order_types) in
@@ -547,7 +547,7 @@ let program ~ox ~effect_syntax tc =
     maybe_split ctx items;
     let matches = flip ~p:0.4 ctx in
     if matches then add_constant_match ();
-    if flip ~p:(if on "recmodules" then 0.15 else 0.) ctx then add_recursive_modules ();
+    if flip ~p:(if on "rec_modules" then 0.15 else 0.) ctx then add_recursive_modules ();
     if flip ~p:0.4 ctx then update_a_global ();
     if flip ~p:(if on "includes" then 0.2 else 0.) ctx
     then (
@@ -556,7 +556,10 @@ let program ~ox ~effect_syntax tc =
       env := bind_all !env vars);
     (* Some matches take the place of a value, so that programs stay the same size. *)
     if (not matches) || flip ~p:0.4 ctx
-    then if flip ~p:ctx.rerun_chance ctx then add_rerun_function () else add_expression ());
+    then
+      if flip ~p:ctx.varied_args_chance ctx
+      then add_function_with_varied_args ()
+      else add_expression ());
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
      do, which a zero_alloc test would see. *)
   if !props && (not (on "interrupts")) && not collecting_callbacks
@@ -565,7 +568,8 @@ let program ~ox ~effect_syntax tc =
     @@ repeat ctx 0 2 (fun _ ->
       maybe_split ctx items;
       add_item items (Zero_alloc.test ctx !env gen));
-  if on "effargs" then add_item items "let () = print_endline (string_of_int !ticks)\n";
+  if on "side_effects"
+  then add_item items "let () = print_endline (string_of_int !ticks)\n";
   if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";
   if on "observe" || on "assigns"
   then add_item items "let () = print_endline (string_of_int !obs)\n";

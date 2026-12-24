@@ -454,21 +454,21 @@ let group ctx env ty gen =
       modules
   in
   let exports = List.filter_map (exported ~has_lazy) all_targets in
-  let cell, unnamed, exports =
+  let mutable_var, unnamed, exports =
     if flip ~p:0.3 ctx
     then (
-      let cell = fresh ctx "c" in
-      let cell_ty = first_order_type ctx in
-      let initial = Literal.literal ctx cell_ty in
+      let mutable_var = fresh ctx "c" in
+      let mutable_var_ty = first_order_type ctx in
+      let initial = Literal.literal ctx mutable_var_ty in
       let inner = bind_values inner all_targets in
       let stored =
         if flip ctx && calls_early
-        then value_during_definition ctx inner gen all_targets cell_ty
-        else gen.expr inner cell_ty
+        then value_during_definition ctx inner gen all_targets mutable_var_ty
+        else gen.expr inner mutable_var_ty
       in
-      ( [%string "let %{cell} : %{cell_ty#Ty} ref = ref %{initial}\n"]
-      , [ [%string "_ : sig end = struct let () = %{cell} := %{stored} end"] ]
-      , ("!" ^ cell, cell_ty) :: exports ))
+      ( [%string "let %{mutable_var} : %{mutable_var_ty#Ty} ref = ref %{initial}\n"]
+      , [ [%string "_ : sig end = struct let () = %{mutable_var} := %{stored} end"] ]
+      , ("!" ^ mutable_var, mutable_var_ty) :: exports ))
     else "", [], exports
   in
   let entry_target = List.hd all_targets in
@@ -477,7 +477,7 @@ let group ctx env ty gen =
   let definitions = definitions @ unnamed in
   let definitions = if reversed then List.rev definitions else definitions in
   let definitions = String.concat "\nand " definitions in
-  { items = [%string "%{cell}module rec %{definitions}\n"]
+  { items = [%string "%{mutable_var}module rec %{definitions}\n"]
   ; names = List.map (fun rec_module -> rec_module.module_name) modules
   ; entry_call
   ; exports
@@ -529,7 +529,7 @@ let recursive_set ctx env ty gen =
 ;;
 
 let forms ctx env ty gen =
-  if on "recmodules"
+  if on "rec_modules"
   then
     [ (fun () -> in_expression ctx env ty gen) ]
     @ gate (not (restricted ty)) [ (fun () -> recursive_set ctx env ty gen) ]

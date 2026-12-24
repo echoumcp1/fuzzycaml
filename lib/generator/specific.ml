@@ -345,7 +345,7 @@ let array_forms ctx env ty gen elem_ty =
                [%string "(array_get %{row} %{inner_var})"]
                inner_ty
            in
-           let cell_expr = expr loop_env inner_ty in
+           let mutable_var_expr = expr loop_env inner_ty in
            let init_expr = expr (closure env) inner_ty in
            let row_length = [%string "(1 + (%{expr (closure env) Int} land 7))"] in
            [%string
@@ -353,7 +353,7 @@ let array_forms ctx env ty gen elem_ty =
               %{row_length} %{init_expr}) in for %{loop_var} = 0 to array_length \
               %{array_var} - 1 do let %{row} = array_get %{array_var} %{loop_var} in for \
               %{inner_var} = 0 to array_length %{row} - 1 do array_set %{row} \
-              %{inner_var} %{cell_expr} done done; %{array_var})"])
+              %{inner_var} %{mutable_var_expr} done done; %{array_var})"])
        ]
      | _ -> [])
   (* The compiler picks how to store an array from its element type, so these
@@ -456,7 +456,7 @@ let named_forms ctx env ty gen decl =
                  let fields = String.concat "; " (List.map copy_field fields) in
                  let boxed = expr env (Named boxed) in
                  [%string "(let %{source} = %{boxed} in %{urecord fields})"]))
-        !Declared.unboxed_twins
+        !Declared.unboxed_versions
   | Variant constrs ->
     List.map (fun (c, args) () -> construct c (List.map (expr env) args)) constrs
     @ List.concat_map
@@ -491,7 +491,7 @@ let named_forms ctx env ty gen decl =
                  let fields = String.concat "; " (List.map copy_field fields) in
                  [%string
                    "(let %{source} = %{expr env (Named unboxed)} in { %{fields} })"]))
-        !Declared.unboxed_twins
+        !Declared.unboxed_versions
     @
     (* Only a record the expression allocates is mutated, and only before it
           is returned. *)

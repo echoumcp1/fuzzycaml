@@ -6,35 +6,40 @@ open Env
 
 (* A new value that depends on the old one, so that a lost or repeated assignment
    changes every later value. *)
-let next_value ctx env cell gen =
+let next_value ctx env mutable_var gen =
   let any_value () =
-    gen.leaf { env with cells = List.filter (( <> ) cell) env.cells } cell.cell_ty
+    gen.leaf
+      { env with mutable_vars = List.filter (( <> ) mutable_var) env.mutable_vars }
+      mutable_var.mutable_var_ty
   in
-  if Changes.possible ctx cell.cell_ty && not (flip ctx)
+  if Mutate_val.possible ctx mutable_var.mutable_var_ty && not (flip ctx)
   then
-    Changes.value
+    Mutate_val.value
       ctx
-      ~step:(Changes.constant_step ctx)
+      ~step:(Mutate_val.constant_step ctx)
       ~fresh_value:(fun ty -> paren (Literal.literal ctx ty))
-      cell.cell_ty
-      (read_in_operand cell)
+      mutable_var.mutable_var_ty
+      (read_in_operand mutable_var)
   else any_value ()
 ;;
 
-let assignable_cells env = List.filter (fun cell -> cell.assignable) env.cells
-
-let assigns_here ?(chance = 0.3) ctx env =
-  on "assigns" && assignable_cells env <> [] && !checks_on && flip ~p:chance ctx
+let assignable_mutable_vars env =
+  List.filter (fun mutable_var -> mutable_var.assignable) env.mutable_vars
 ;;
 
-let printable cell = first_order cell.cell_ty
-let can_mix ty = is_num ty || ty = Str || ty = Bool
+let assigns_here ?(chance = 0.3) ctx env =
+  on "assigns" && assignable_mutable_vars env <> [] && !checks_on && flip ~p:chance ctx
+;;
 
-let mix_hash ty value hash =
+let printable mutable_var = first_order mutable_var.mutable_var_ty
+let can_add_dependency ty = is_num ty || ty = Str || ty = Bool
+
+let add_dependency ty value hash =
   match ty with
   | Int -> [%string "%{value} + %{hash}"]
   | ty when is_num ty ->
-    [%string "%{num_module ty}.add %{value} %{Changes.of_int ty (\"(\" ^ hash ^ \")\")}"]
+    [%string
+      "%{num_module ty}.add %{value} %{Mutate_val.of_int ty (\"(\" ^ hash ^ \")\")}"]
   | Str -> [%string "%{value} ^ string_of_int (%{hash})"]
   | Bool -> [%string "%{value} <> (%{hash} land 1 = 0)"]
   | _ -> raise Inapplicable
@@ -45,40 +50,42 @@ let mix_hash ty value hash =
 let show ~tracked ty printed value =
   if tracked
   then [%string "track (String.concat \"\" [%{String.concat \"; \" printed}]); %{value}"]
-  else mix_hash ty value [%string "Hashtbl.hash (%{String.concat \", \" printed})"]
+  else add_dependency ty value [%string "Hashtbl.hash (%{String.concat \", \" printed})"]
 ;;
 
-(* A function can run a different number of times in each version of a program, so inside one
-   the values of cells are not tracked. *)
-let show_cells env ty cells value =
+(* A function can run a different number of times in each version of a program, so inside
+   one the values of mutable variables are not tracked. *)
+let show_mutable_vars env ty mutable_vars value =
   let printed =
     List.map
-      (fun cell -> [%string "%{Printer.printer cell.cell_ty} %{read_cell cell}"])
-      cells
+      (fun mutable_var ->
+         [%string
+           "%{Printer.printer mutable_var.mutable_var_ty} %{read_mutable_var mutable_var}"])
+      mutable_vars
   in
   show ~tracked:(not env.in_fun) ty printed value
 ;;
 
-let can_show_cells env ty = (not env.in_fun) || can_mix ty
+let can_show_mutable_vars env ty = (not env.in_fun) || can_add_dependency ty
 
-let show_a_cell ctx env ty value =
-  match List.filter printable env.cells with
-  | _ :: _ as cells when can_show_cells env ty ->
-    show_cells env ty [ pick ctx cells ] value
+let show_a_mutable_var ctx env ty value =
+  match List.filter printable env.mutable_vars with
+  | _ :: _ as mutable_vars when can_show_mutable_vars env ty ->
+    show_mutable_vars env ty [ pick ctx mutable_vars ] value
   | _ -> value
 ;;
 
-(* An assignment, then [value]. A read of the cell between them shows whether the
-   assignment has run at that point. *)
+(* An assignment, then [value]. A read of the mutable variable between them shows whether
+   the assignment has run at that point. *)
 let assign_then ctx env ty gen value =
-  let cell = pick ctx (assignable_cells env) in
-  let new_value = next_value ctx env cell gen in
+  let mutable_var = pick ctx (assignable_mutable_vars env) in
+  let new_value = next_value ctx env mutable_var gen in
   let value =
-    if printable cell && can_show_cells env ty && flip ctx
-    then show_cells env ty [ cell ] value
+    if printable mutable_var && can_show_mutable_vars env ty && flip ctx
+    then show_mutable_vars env ty [ mutable_var ] value
     else value
   in
-  [%string "%{assign_cell cell new_value}; %{value}"]
+  [%string "%{assign_mutable_var mutable_var new_value}; %{value}"]
 ;;
 
 let maybe_assign_before ?(chance = 0.5) ctx env ty gen code =
@@ -101,21 +108,22 @@ let in_operand ctx env ty gen code =
           [%string
             "(let %{value} : %{ty#Ty} = %{code} in %{assign_then ctx env ty gen value})"])
       ; (fun () ->
-          if can_show_cells env ty
-          then [%string "(%{show_a_cell ctx env ty code})"]
+          if can_show_mutable_vars env ty
+          then [%string "(%{show_a_mutable_var ctx env ty code})"]
           else raise Inapplicable)
       ]
 ;;
 
-(* A condition, guard, loop bound or index that is likely to assign a cell. The other forms
-   rarely assign one in these places. *)
+(* A condition, guard, loop bound or index that is likely to assign a mutable variable.
+   The other forms rarely assign one in these places. *)
 let operation_with_assignments ctx env ty gen =
   let operand ?(env = env) ty value =
     maybe_assign_before ~chance:0.8 ctx env ty gen value
   in
   let leaf ?(env = env) ty = gen.leaf env ty in
-  (* A read of a cell can add a hash to the operand. As a loop bound or an index, that would
-     run almost forever or be out of bounds. [largest] is one less than a power of two. *)
+  (* A read of a mutable variable can add a hash to the operand. As a loop bound or an
+     index, that would run almost forever or be out of bounds. [largest] is one less than
+     a power of two. *)
   let small_operand largest =
     let value = string_of_int (int_in ctx 0 largest) in
     let with_assignment = operand Int value in
@@ -181,7 +189,7 @@ let operation_with_assignments ctx env ty gen =
          ])
 ;;
 
-let cell_type ctx ~let_mutable =
+let mutable_var_type ctx ~let_mutable =
   choose
     ctx
     [ (fun () -> Int)
@@ -191,27 +199,29 @@ let cell_type ctx ~let_mutable =
     ]
 ;;
 
-type declared_cell =
-  { cell : cell
+type declared_mutable_var =
+  { mutable_var : mutable_var
   ; declaration : string
   }
 
-let draw_cell ctx env gen =
+let draw_mutable_var ctx env gen =
   let let_mutable = !ox_mode && on "mutables" && flip ctx in
-  let cell_ty = cell_type ctx ~let_mutable in
-  let cell_ty = if Changes.possible ctx cell_ty then cell_ty else Int in
-  let init = gen.leaf env cell_ty in
-  let cell = new_cell ctx cell_ty ~let_mutable in
-  { cell; declaration = declare_cell cell init }
+  let mutable_var_ty = mutable_var_type ctx ~let_mutable in
+  let mutable_var_ty =
+    if Mutate_val.possible ctx mutable_var_ty then mutable_var_ty else Int
+  in
+  let init = gen.leaf env mutable_var_ty in
+  let mutable_var = new_mutable_var ctx mutable_var_ty ~let_mutable in
+  { mutable_var; declaration = declare_mutable_var mutable_var init }
 ;;
 
-(* Declares cells, runs an operation whose operands assign them, and shows their final
-   values. *)
+(* Declares mutable variables, runs an operation whose operands assign them, and shows
+   their final values. *)
 let declare ctx env ty gen =
-  let declared = repeat ctx 1 3 (fun _ -> draw_cell ctx env gen) in
-  let cells = List.map (fun { cell; _ } -> cell) declared in
+  let declared = repeat ctx 1 3 (fun _ -> draw_mutable_var ctx env gen) in
+  let mutable_vars = List.map (fun { mutable_var; _ } -> mutable_var) declared in
   let declarations = List.map (fun { declaration; _ } -> declaration) declared in
-  let env = { env with cells = cells @ env.cells } in
+  let env = { env with mutable_vars = mutable_vars @ env.mutable_vars } in
   let operation_in env =
     if flip ctx then operation_with_assignments ctx env ty gen else gen.expr env ty
   in
@@ -225,14 +235,14 @@ let declare ctx env ty gen =
           then [%string "let _ : %{ty#Ty} = %{body} in %{Literal.raise_at ctx ty}"]
           else body
         in
-        let handler = show_cells env ty cells (gen.leaf env ty) in
+        let handler = show_mutable_vars env ty mutable_vars (gen.leaf env ty) in
         [%string "(try %{body} with Exit -> %{restore}%{handler})"])
     else operation_in env
   in
   let held = fresh ctx "held" in
   [%string
     "(%{String.concat \"\" declarations}let %{held} : %{ty#Ty} = %{operation} in \
-     %{show_cells env ty cells held})"]
+     %{show_mutable_vars env ty mutable_vars held})"]
 ;;
 
 type raising =
@@ -280,12 +290,12 @@ let catch_raising_operation ctx env ty gen =
   let { operation; caught } = raising_operation ctx env gen in
   let value = fresh ctx "x" in
   let body = gen.leaf (bind env value Int) ty in
-  let handler = show_a_cell ctx env ty (gen.leaf env ty) in
+  let handler = show_a_mutable_var ctx env ty (gen.leaf env ty) in
   [%string
     "(try let %{value} : int = %{operation} in %{body} with %{caught} -> %{handler})"]
 ;;
 
-(* Raises an exception after its arguments have assigned cells. *)
+(* Raises an exception after its arguments have assigned mutable variables. *)
 let raise_with_payload ctx env ty gen =
   let exn = fresh ctx "X" in
   let count = int_in ctx 1 3 in
@@ -303,7 +313,7 @@ let raise_with_payload ctx env ty gen =
       [%string "%{String.concat \"\" bound}raise (%{exn} (%{String.concat \", \" args}))"]
   in
   let handler =
-    show_a_cell ctx env ty (gen.leaf (bind_all env (Bindings.types payload)) ty)
+    show_a_mutable_var ctx env ty (gen.leaf (bind_all env (Bindings.types payload)) ty)
   in
   [%string
     "(let exception %{exn} of %{payload_types} in try %{raised} with %{exn} (%{vars}) -> \
@@ -314,14 +324,16 @@ let forms ctx env ty gen =
   if not (on "assigns" && !checks_on)
   then []
   else (
-    let declares = gate (can_show_cells env ty) [ (fun () -> declare ctx env ty gen) ] in
-    (* The program often drops the result of a function, and then a wrong cell in it does
-       not show. *)
+    let declares =
+      gate (can_show_mutable_vars env ty) [ (fun () -> declare ctx env ty gen) ]
+    in
+    (* The program often drops the result of a function, and then a wrong mutable variable
+       in it does not show. *)
     (if env.in_fun then declares else declares @ declares @ declares)
     @ gate
-        (assignable_cells env <> [])
+        (assignable_mutable_vars env <> [])
         [ (fun () -> catch_raising_operation ctx env ty gen) ]
     @ gate
-        (on "exns" && assignable_cells env <> [] && not (restricted ty))
+        (on "exns" && assignable_mutable_vars env <> [] && not (restricted ty))
         [ (fun () -> raise_with_payload ctx env ty gen) ])
 ;;

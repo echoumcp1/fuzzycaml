@@ -94,16 +94,19 @@ let saved_read ctx env ty gen ~restore =
     let read = [%string "%{record}.%{field.name}"] in
     let init = expr inner field.ty in
     let let_mutable = !ox_mode && flip ctx in
-    let saved = new_cell ctx field.ty ~let_mutable in
+    let saved = new_mutable_var ctx field.ty ~let_mutable in
     let add env =
       let env =
         if let_mutable
-        then { env with cells = saved :: env.cells }
-        else bind env (read_cell saved) field.ty
+        then { env with mutable_vars = saved :: env.mutable_vars }
+        else bind env (read_mutable_var saved) field.ty
       in
       bind env read field.ty
     in
-    { declare = declare_cell saved init; assign = assign_cell saved read; add }
+    { declare = declare_mutable_var saved init
+    ; assign = assign_mutable_var saved read
+    ; add
+    }
   in
   let saves = List.map save fields in
   let declare = String.concat " " (List.map (fun save -> save.declare) saves) in

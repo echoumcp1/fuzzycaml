@@ -100,7 +100,7 @@ let rec value ctx ~step ~fresh_value ty old =
        let if_equal = construct other (List.map fresh_value other_tys) in
        let if_different = construct constructor (List.map fresh_value arg_tys) in
        [%string "(match %{old} with %{pattern} -> %{if_equal} | _ -> %{if_different})"])
-  | _ -> invalid_arg "Changes.value"
+  | _ -> invalid_arg "Mutate_val.value"
 ;;
 
 let constant_step ctx () = string_of_int ((2 * int_in ctx 0 49) + 1)
