@@ -81,11 +81,9 @@ let ordered_effects () = on "order" || on "assigns"
    evaluates them in the same order. *)
 let operand_env env = if ordered_effects () then env else closure env
 
-(* OxCaml's flambda2 loses an assignment to a cell if it is inside an operand of a primitive
-   that raises and a handler in the same function catches the exception. The generator
-   leaves this shape out, so that the known bug does not stop every run. Set this to [true]
-   when the bug is fixed. *)
-let assigns_in_raising_operands = false
+(* Set this to [false] to test a compiler that loses an assignment to a cell inside an operand
+   of a primitive that raises, when a handler in the same function catches the exception. *)
+let assigns_in_raising_operands = true
 
 (* The environment for the operands of a primitive that can raise. *)
 let raising_operand_env env =
