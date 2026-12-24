@@ -655,4 +655,5 @@ let generic ctx env ty gen =
   @ boost (same_branches env ty gen)
   @ Loops.forms ctx env ty gen
   @ Assigns.forms ctx env ty gen
+  @ Survivors.forms ctx env ty gen
 ;;

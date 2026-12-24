@@ -31,6 +31,7 @@ let preference tc feature = if on feature then Draw.pick tc [ 0.3; 0.6; 1. ] els
 
 let new_ctx tc =
   let rerun_chance = preference tc "reruns" in
+  let survivor_chance = preference tc "survivors" in
   { tc
   ; next = 0
   ; decls = [||]
@@ -40,6 +41,7 @@ let new_ctx tc =
   ; all_cells = []
   ; let_mutables = []
   ; rerun_chance
+  ; survivor_chance
   }
 ;;
 
@@ -434,12 +436,24 @@ let program ~ox ~effect_syntax tc =
   let expression env =
     let escapes = on "escapes" && flip ctx in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
-    let ty, rhs =
+    let ordinary () =
       gen.of_shape
         ~candidates:upcast_candidates
         ~p:0.5
         { env with escapes }
         (Any { first_order_types with unboxed })
+    in
+    let ty, rhs =
+      if flip ~p:(0.7 *. ctx.survivor_chance) ctx
+      then (
+        let ty =
+          draw_ty ctx ~candidates:[ Int; Str; Float ] ~p:0.6 (Any first_order_types)
+        in
+        let ty = if Survivors.can_show env ty then ty else Int in
+        let handlers = Effects.forms ctx env ty gen in
+        let across () = Survivors.across ctx { env with escapes } ty gen in
+        ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
+      else ordinary ()
     in
     let rhs =
       if escapes

@@ -249,3 +249,12 @@ let mutable_records ctx =
        | URecord _ | Variant _ -> None)
     (indexed_decls ctx)
 ;;
+
+(* A [let] that binds what an effect returns, and the environment after it. *)
+let perform ctx env { constructor; arg; result } ~argument =
+  let performed = fresh ctx "y" in
+  let code = argument arg in
+  ( bind env performed result
+  , [%string
+      "let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{code}) in "] )
+;;
