@@ -195,7 +195,7 @@ let accesses ctx env ty gen container =
       let inner, bind_inner =
         base [%string "(%{first} + (%{loop_var} * %{stride#Int}))"]
       in
-      let loop_env = reading (bind env loop_var Int) inner in
+      let loop_env = reading (bind_varying env loop_var Int) inner in
       [%string
         "for %{loop_var} = 0 to %{count#Int} do %{bind_inner}%{store ctx loop_env gen \
          container memory inner} done; "])
@@ -255,7 +255,7 @@ let bigstring ctx env gen =
   let create () =
     let index = fresh ctx "i" in
     let size = gen.expr env Int in
-    let init = gen.expr (bind (closure env) index Int) Char in
+    let init = gen.expr (bind_varying (closure env) index Int) Char in
     let skipped = int_in ctx 0 7 in
     let whole =
       [%string

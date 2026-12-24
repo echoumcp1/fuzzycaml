@@ -36,9 +36,35 @@ let rec body ctx env ty depth =
         readable
     else []
   in
+  let decide ((name, _) as var) =
+    Hashtbl.replace ctx.decides name ();
+    use var
+  in
   (* Either value about half the time, depending on [var]. *)
   let parity ((_, var_ty) as var) =
-    [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{use var}) land 1 = 0"]
+    [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{decide var}) land 1 = 0"]
+  in
+  let varying =
+    if ty = Bool && ctx.rerun_chance > 0.
+    then List.filter (fun (var, _) -> List.mem_assoc var env.varying) hashable
+    else []
+  in
+  (* A condition that is likely to change between two runs of this code, so that both
+     branches run. *)
+  let varying_condition () =
+    let ((name, var_ty) as var) = pick ctx varying in
+    match List.assoc name env.varying, var_ty with
+    | _, Bool -> decide var
+    | Some known_value, _ when (not (restricted var_ty)) && flip ctx ->
+      [%string "(%{decide var} = %{paren known_value})"]
+    | _, Int ->
+      choose
+        ctx
+        [ (fun () -> [%string "(%{decide var} land 1 = 0)"])
+        ; (fun () -> [%string "(%{decide var} land 3 = %{int_in ctx 0 3#Int})"])
+        ; (fun () -> [%string "(%{decide var} > %{int_in ctx 0 7#Int})"])
+        ]
+    | _ -> [%string "(%{parity var})"]
   in
   let leaf () =
     let choice = int_in ctx 0 (List.length vars) in
@@ -73,15 +99,28 @@ let rec body ctx env ty depth =
          var_ty <> ty && first_order var_ty && not (Hashtbl.mem ctx.used var))
       readable
   in
+  (* The branches of a condition on a varying value can both run. *)
+  let other_vars =
+    if ctx.rerun_chance > 0.
+    then (
+      let varying, fixed =
+        List.partition (fun (var, _) -> List.mem_assoc var env.varying) other_vars
+      in
+      varying @ fixed)
+    else other_vars
+  in
   let use_other = flip ~p:(if other_vars = [] then 0. else 0.3) ctx in
   let performs = List.filter (fun effect_ -> effect_.result = ty) env.handled_effects in
+  let varies = flip ~p:(if varying = [] then 0. else 0.8 *. ctx.rerun_chance) ctx in
   let raises =
     flip ~p:(if env.in_try then 0.15 else if env.escapes then 0.04 else 0.) ctx
   in
   let performs_one = flip ~p:(if performs = [] then 0. else 0.2) ctx in
   let performs_let = flip ~p:(if env.handled_effects = [] then 0. else 0.35) ctx in
   let computing code = { code; computes = true } in
-  if raises
+  if varies
+  then computing (varying_condition ())
+  else if raises
   then
     { code = Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)
     ; computes = false

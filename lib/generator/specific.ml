@@ -125,8 +125,8 @@ let bool_forms ctx env gen =
         let elem_ty = elem_of list_ty in
         let var = fresh ctx "x" in
         [%string
-          "(List.exists (fun (%{var} : %{elem_ty#Ty}) -> %{expr (bind (closure env) var \
-           elem_ty) Bool}) %{list})"])
+          "(List.exists (fun (%{var} : %{elem_ty#Ty}) -> %{expr (bind_varying (closure \
+           env) var elem_ty) Bool}) %{list})"])
     ]
 ;;
 
@@ -211,18 +211,18 @@ let string_forms ctx env gen =
   ; (fun () -> [%string "(String.concat %{expr env Str} %{expr env (List Str)})"])
   ; (fun () ->
       let loop_var = fresh ctx "i" in
-      let char_expr = expr (bind (closure env) loop_var Int) Char in
+      let char_expr = expr (bind_varying (closure env) loop_var Int) Char in
       [%string
         "(String.init (%{expr env Int} land 7) (fun (%{loop_var} : int) -> %{char_expr}))"])
   ; (fun () ->
       let char_var = fresh ctx "c" in
       let string_var = expr env Str in
-      let char_expr = expr (bind (closure env) char_var Char) Char in
+      let char_expr = expr (bind_varying (closure env) char_var Char) Char in
       [%string "(String.map (fun (%{char_var} : char) -> %{char_expr}) %{string_var})"])
   ; (fun () ->
       let buffer = fresh ctx "b" in
       let loop_var = fresh ctx "i" in
-      let loop_env = bind env loop_var Int in
+      let loop_env = bind_varying env loop_var Int in
       let char_expr = expr loop_env Char in
       let position = expr loop_env Int in
       [%string
@@ -233,7 +233,7 @@ let string_forms ctx env gen =
   ; (fun () ->
       let buffer = fresh ctx "b" in
       let loop_var = fresh ctx "i" in
-      let loop_env = bind env loop_var Int in
+      let loop_env = bind_varying env loop_var Int in
       let char_expr = expr loop_env Char in
       let str_expr = expr loop_env Str in
       let count_expr = expr env Int in
@@ -311,7 +311,7 @@ let array_forms ctx env ty gen elem_ty =
       let loop_var = fresh ctx "i" in
       let loop_env =
         bind
-          (bind env loop_var Int)
+          (bind_varying env loop_var Int)
           [%string "(array_get %{array_var} %{loop_var})"]
           elem_ty
       in
@@ -332,7 +332,7 @@ let array_forms ctx env ty gen elem_ty =
      | Arr inner_ty ->
        [ (fun () ->
            let loop_var = fresh ctx "i" in
-           let elem_expr = expr (bind (closure env) loop_var Int) elem_ty in
+           let elem_expr = expr (bind_varying (closure env) loop_var Int) elem_ty in
            [%string "(Array.init %{length ()} (fun (%{loop_var} : int) -> %{elem_expr}))"])
        ; (fun () ->
            let array_var = fresh ctx "a" in
@@ -341,7 +341,7 @@ let array_forms ctx env ty gen elem_ty =
            let inner_var = fresh ctx "j" in
            let loop_env =
              bind
-               (bind (bind env loop_var Int) inner_var Int)
+               (bind_varying (bind_varying env loop_var Int) inner_var Int)
                [%string "(array_get %{row} %{inner_var})"]
                inner_ty
            in
@@ -383,16 +383,16 @@ let list_forms ctx env ty gen elem_ty =
       let list_ty, list = any_list ctx env gen in
       let source_ty = elem_of list_ty in
       let var = fresh ctx "x" in
-      let body = expr (bind (closure env) var source_ty) elem_ty in
+      let body = expr (bind_varying (closure env) var source_ty) elem_ty in
       [%string "(List.map (fun (%{var} : %{source_ty#Ty}) -> %{body}) %{list})"])
   ; (fun () ->
       let var = fresh ctx "x" in
       let list = expr env ty in
-      let keep_expr = expr (bind (closure env) var elem_ty) Bool in
+      let keep_expr = expr (bind_varying (closure env) var elem_ty) Bool in
       [%string "(List.filter (fun (%{var} : %{elem_ty#Ty}) -> %{keep_expr}) %{list})"])
   ; (fun () ->
       let index = fresh ctx "i" in
-      let elem_expr = expr (bind (closure env) index Int) elem_ty in
+      let elem_expr = expr (bind_varying (closure env) index Int) elem_ty in
       [%string
         "(List.init (%{expr env Int} land 7) (fun (%{index} : int) -> %{elem_expr}))"])
   ]
@@ -408,8 +408,8 @@ let option_forms ctx env gen content_ty =
   ; (fun () ->
       let var = fresh ctx "x" in
       [%string
-        "(List.find_opt (fun (%{var} : %{content_ty#Ty}) -> %{expr (bind (closure env) \
-         var content_ty) Bool}) %{expr env (List content_ty)})"])
+        "(List.find_opt (fun (%{var} : %{content_ty#Ty}) -> %{expr (bind_varying \
+         (closure env) var content_ty) Bool}) %{expr env (List content_ty)})"])
   ; (fun () ->
       let options =
         candidates ctx env (function
@@ -425,7 +425,7 @@ let option_forms ctx env gen content_ty =
         | _ -> assert false
       in
       let var = fresh ctx "x" in
-      let body = expr (bind (closure env) var source_ty) content_ty in
+      let body = expr (bind_varying (closure env) var source_ty) content_ty in
       [%string "(Option.map (fun (%{var} : %{source_ty#Ty}) -> %{body}) %{option})"])
   ]
 ;;
@@ -505,7 +505,7 @@ let named_forms ctx env ty gen decl =
             let loop_env =
               List.fold_left
                 (fun env other -> bind env [%string "%{record}.%{other.name}"] other.ty)
-                (bind env loop_var Int)
+                (bind_varying env loop_var Int)
                 fields
             in
             [%string

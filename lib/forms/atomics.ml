@@ -196,7 +196,7 @@ let updates ctx env expr ~is_local ~can_loop ~reads operation =
     then bind_all env (List.map (fun (var, _, ty) -> var, ty) snapshots)
     else bind_all env reads
   in
-  let body_env = if loops then bind body_env loop_var Int else body_env in
+  let body_env = if loops then bind_varying body_env loop_var Int else body_env in
   let operations = String.concat "; " (repeat ctx 0 3 (fun _ -> operation body_env)) in
   let used_snapshots =
     List.filter

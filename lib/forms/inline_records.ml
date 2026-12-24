@@ -57,8 +57,8 @@ let write ctx env ty gen constructors =
       let loop_var = fresh ctx "i" in
       let last = gen.expr env Int in
       [%string
-        "for %{loop_var} = 0 to (%{last} land 7) do %{assign (bind env loop_var Int)} \
-         done"])
+        "for %{loop_var} = 0 to (%{last} land 7) do %{assign (bind_varying env loop_var \
+         Int)} done"])
     else assign env
   in
   let body = gen.expr (bind (with_fields env) whole (Named constructor.decl)) ty in

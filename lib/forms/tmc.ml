@@ -6,7 +6,7 @@ let tmc ctx env elem_ty expr =
   let fn = fresh ctx "go" in
   let count = fresh ctx "n" in
   let head = fresh ctx "x" in
-  let body_env = bind (closure env) count Int in
+  let body_env = bind_varying (closure env) count Int in
   let call = [%string "%{fn} (%{count} - 1)"] in
   let cons () =
     [%string

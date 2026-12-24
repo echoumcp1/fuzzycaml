@@ -269,7 +269,7 @@ let class_definition ctx env gen modules targets ~user ~name ~init ~inherits res
       let parent, parent_init = pick ctx parents in
       let init_value = gen.expr env parent_init in
       let inherited = fresh ctx "s" in
-      let step = gen.expr (bind (bind env count Int) inherited result) result in
+      let step = gen.expr (bind (bind_varying env count Int) inherited result) result in
       ( [%string "inherit %{parent} %{paren init_value} as super "]
       , "method! get"
       , [%string "let %{inherited} = super#get %{count} in %{step}"] ))

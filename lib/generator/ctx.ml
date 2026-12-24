@@ -10,8 +10,10 @@ type ctx =
   ; mutable decls : decl array
   ; mutable effects : effect_decl list
   ; used : (string, unit) Hashtbl.t
+  ; decides : (string, unit) Hashtbl.t (* variables that a condition reads *)
   ; mutable all_cells : string list (* every local [ref] and [let mutable] so far *)
   ; mutable let_mutables : string list (* those that are [let mutable]s *)
+  ; rerun_chance : float (* how strongly this program prefers the reruns feature *)
   }
 
 let fresh ctx prefix =

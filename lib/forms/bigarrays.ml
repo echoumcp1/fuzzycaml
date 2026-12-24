@@ -334,7 +334,7 @@ let bigarray ctx env ty gen =
   in
   let whole = { name = fresh ctx "ba"; sizes; may_be_empty } in
   let elements env index_vars =
-    let env = bind_all env (List.map (fun var -> var, Int) index_vars) in
+    let env = List.fold_left (fun env var -> bind_varying env var Int) env index_vars in
     let shift = if flip ~p:0.8 ctx then Some (cell_number index_vars) else None in
     element.make env ~shift
   in
