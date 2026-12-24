@@ -4,7 +4,8 @@ open Ctx
 open Gen_ty
 open Env
 
-(* A value that is defined before a loop, a handler or another crossing and used after it. *)
+(* A value that is defined before a loop, a branch, a call, a handler or an effect, and
+   used after it. *)
 type survivor =
   { name : string
   ; survivor_ty : ty
