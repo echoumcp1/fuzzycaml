@@ -198,13 +198,13 @@ let in_option ctx env ty gen =
 ;;
 
 let in_ref ctx env ty gen =
-  let cell = fresh ctx "r" in
+  let mutable_var = fresh ctx "r" in
   let first = gen.expr env ty in
   let overwrite = gen.expr env Bool in
   let second = gen.expr env ty in
   [%string
-    "(let %{cell} = ref %{first} in (if %{overwrite} then %{cell} := %{second}); \
-     !%{cell})"]
+    "(let %{mutable_var} = ref %{first} in (if %{overwrite} then %{mutable_var} := \
+     %{second}); !%{mutable_var})"]
 ;;
 
 let in_tuple ctx env ty gen =

@@ -48,15 +48,15 @@ let performing ?ty ctx body_env handled gen =
   let effect_ = pick ctx handled in
   let inner_env, perform = perform ctx body_env effect_ ~argument:(expr body_env) in
   let collect = collection ctx in
-  let survives = flip ~p:(0.8 *. ctx.survivor_chance) ctx in
+  let live_across = flip ~p:(0.8 *. ctx.live_across_chance) ctx in
   let body_ty, inner =
     match ty with
-    | Some ty when survives && Survivors.can_show inner_env ty ->
-      ty, Survivors.across ctx inner_env ty gen
+    | Some ty when live_across && Live_across.can_show inner_env ty ->
+      ty, Live_across.across ctx inner_env ty gen
     | Some ty -> ty, expr inner_env ty
-    | None when survives ->
+    | None when live_across ->
       let ty = pick ctx [ Int; Str; Float ] in
-      ty, Survivors.across ctx inner_env ty gen
+      ty, Live_across.across ctx inner_env ty gen
     | None -> computation ctx inner_env handled gen
   in
   body_ty, [%string "(%{perform}%{collect}%{inner})"]
@@ -79,11 +79,11 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
   in
   (* The continuation is reachable only from an older block when it resumes. *)
   let stored () =
-    let cell = fresh ctx "kc" in
+    let mutable_var = fresh ctx "kc" in
     let collect = collection ~p:1. ctx in
     [%string
-      "(let %{cell} = ref %{continuation} in %{collect}%{resume (\"!\" ^ cell) (expr \
-       arm_env result) result})"]
+      "(let %{mutable_var} = ref %{continuation} in %{collect}%{resume (\"!\" ^ \
+       mutable_var) (expr arm_env result) result})"]
   in
   { payload
   ; continuation
@@ -100,8 +100,8 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
              [%string "(ignore %{continuation}; %{restore}%{collect}%{expr arm_env ty})"])
          ]
          @ (if on "gc" then [ stored ] else [])
-         (* Values survive an effect only if the handler resumes it. *)
-         @ (if ctx.survivor_chance > 0. then [ resumed; resumed; resumed ] else [])
+         (* Values are live across an effect only if the handler resumes it. *)
+         @ (if ctx.live_across_chance > 0. then [ resumed; resumed; resumed ] else [])
          @
          if discontinue && env.in_try
          then [ (fun () -> [%string "Effect.Deep.discontinue %{continuation} Exit"]) ]
@@ -127,7 +127,7 @@ let perform_let ctx env expr effect_ ty =
 ;;
 
 (* The computation, arms and [retc] are closures. *)
-let without_captures env = { env with locals = []; cells = [] }
+let without_captures env = { env with locals = []; mutable_vars = [] }
 
 let handler ctx env ty gen ~restore =
   let env = without_captures env in

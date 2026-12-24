@@ -69,7 +69,7 @@ let rec_constructor ctx env ty gen (constructor, args) =
     List.filter
       (fun (argument : Bindings.binding) ->
          allowed_in_let_rec argument.var_ty
-         && not (List.exists (declares_cell argument.value) ctx.let_mutables))
+         && not (List.exists (declares_mutable_var argument.value) ctx.let_mutables))
       arguments
   in
   let bound_with_block =

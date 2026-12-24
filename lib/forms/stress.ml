@@ -6,7 +6,7 @@ open Env
 open Bindings
 
 (* Many ints and floats live across an opaque call, so some must be spilled. *)
-let pressure ctx env ty gen =
+let register_pressure ctx env ty gen =
   let expr = gen.expr in
   let count = int_in ctx 8 20 in
   let vars =
@@ -213,7 +213,7 @@ let gc ctx env ty gen =
 
 (* A collection promotes a block, which then holds a younger value, so the store
    must record it for the next collection to find. *)
-let barrier ctx env ty gen =
+let write_barrier ctx env ty gen =
   let expr = gen.expr in
   let stored () = [%string "(%{expr env ty} : %{ty#Ty})"] in
   let array () =
@@ -346,7 +346,7 @@ let interrupted env ty gen = [%string "(attempt (fun () -> %{gen.expr (pure env)
 
 let forms ctx env ty gen =
   let value = not (restricted ty) in
-  (if first_order ty then [ (fun () -> pressure ctx env ty gen) ] else [])
+  (if first_order ty then [ (fun () -> register_pressure ctx env ty gen) ] else [])
   @ (if value && on "manyargs" then [ (fun () -> many_args ctx env ty gen) ] else [])
   (* Inside a function, the loop could run once per call. *)
   @ (if value && on "tailcalls" && not env.in_fun
@@ -361,7 +361,7 @@ let forms ctx env ty gen =
            (fun () -> [%string "(collect %{gen.expr env ty})"])
          ]
        else [])
-  @ (if on "gc" then barrier ctx env ty gen else [])
+  @ (if on "gc" then write_barrier ctx env ty gen else [])
   @ (let decls = mixed_records ctx in
      (if on "gc" && decls <> []
       then [ (fun () -> walked_mixed ctx env ty gen decls ~walk) ]

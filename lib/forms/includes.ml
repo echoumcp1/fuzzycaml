@@ -94,21 +94,21 @@ let param ctx earlier =
 
 (* The members of a random signature that a structure with [members] matches: it
    may leave some out and list the rest in another order. *)
-let rec narrow ctx members =
+let rec coerce ctx members =
   List.filter (fun _ -> not (flip ~p:0.2 ctx)) members
-  |> List.map (narrow_member ctx)
+  |> List.map (coerce_member ctx)
   |> shuffle ctx
 
-and narrow_member ctx = function
+and coerce_member ctx = function
   | Primitive primitive ->
     Primitive { primitive with as_value = primitive.as_value || flip ctx }
-  | Module { name; members } -> Module { name; members = narrow ctx members }
+  | Module { name; members } -> Module { name; members = coerce ctx members }
   | Functor { name; params; result } ->
     (* A functor matches a signature that gives its argument more members than it
        needs. *)
     let extra = if flip ctx then [ param ctx params ] else [] in
     let params = shuffle ctx (params @ extra) in
-    Functor { name; params; result = narrow ctx result }
+    Functor { name; params; result = coerce ctx result }
   | (Value _ | Exception _ | Abstract _ | Class _) as member -> member
 ;;
 
@@ -561,7 +561,7 @@ let functor_attribute ctx = pick ctx [ ""; "[@inline never]"; "[@inline]" ]
    compiler exchanges two members of different types, the program often crashes.
    Two of the same type just give a wrong result, which the output must show. A
    primitive is repeated if no other one has its type. *)
-let rec add_twin ctx gen structure = function
+let rec add_same_type_member ctx gen structure = function
   | Value { ty; code; _ } ->
     let name = fresh ctx "mv" in
     add_value structure name ty (value_code ctx gen structure ~taken:[ code ] ty)
@@ -579,27 +579,30 @@ let rec add_twin ctx gen structure = function
   | Abstract { hidden; _ } -> add_abstract ctx structure hidden
   | Class { init; _ } -> add_class ctx gen structure init
   | Module { members; _ } ->
-    let twins = twins ctx gen structure.scope members in
+    let same_type_members = same_type_members ctx gen structure.scope members in
     let name = fresh ctx "Sub" in
     add
       structure
-      [%string "module %{name} = %{structure_code twins}"]
-      [ Module { name; members = twins.defined } ]
+      [%string "module %{name} = %{structure_code same_type_members}"]
+      [ Module { name; members = same_type_members.defined } ]
   | Functor { params; result; _ } ->
     let arg_module = fresh ctx "X" in
     let start = functor_start ctx gen structure.scope arg_module (value_members params) in
-    let twins = List.fold_left (add_twin ctx gen) start result in
+    let same_type_members = List.fold_left (add_same_type_member ctx gen) start result in
     let name = fresh ctx "Fn" in
     let attr = functor_attribute ctx in
     add
       structure
       [%string
         "module %{name} = functor%{attr} (%{arg_module} : %{signature (value_members \
-         params)}) -> %{structure_code twins}"]
-      [ Functor { name; params; result = twins.defined } ]
+         params)}) -> %{structure_code same_type_members}"]
+      [ Functor { name; params; result = same_type_members.defined } ]
 
-and twins ctx gen scope members =
-  List.fold_left (add_twin ctx gen) { definitions = []; defined = []; scope } members
+and same_type_members ctx gen scope members =
+  List.fold_left
+    (add_same_type_member ctx gen)
+    { definitions = []; defined = []; scope }
+    members
 ;;
 
 (* Not drawn with [decode], which would rarely pick an unboxed type because most of
@@ -612,7 +615,7 @@ let unboxed_number ctx =
 let rec structure ctx gen level start =
   let extend structure =
     if flip ~p:(if structure.defined = [] then 0. else 0.6) ctx
-    then add_twin ctx gen structure (pick ctx structure.defined)
+    then add_same_type_member ctx gen structure (pick ctx structure.defined)
     else choose ctx (items ctx gen level structure)
   in
   let structure = ref start in
@@ -750,18 +753,20 @@ and functor_over ctx env gen level ~generative ?comparison params =
   ; body = structure ctx gen (level - 1) start
   }
 
-and with_twin ctx gen structure =
+and with_same_type_member ctx gen structure =
   let structure =
     if structure.defined = [] then choose ctx (items ctx gen 0 structure) else structure
   in
-  add_twin ctx gen structure (pick ctx structure.defined)
+  add_same_type_member ctx gen structure (pick ctx structure.defined)
 
 (* Upstream has no [include functor]. There, and in the erased version, the
    structure so far becomes a module of its own, and the functor is applied to
    it. *)
 and include_functor ctx gen level structure =
-  let structure = if flip ~p:0.8 ctx then with_twin ctx gen structure else structure in
-  let params = narrow ctx structure.defined in
+  let structure =
+    if flip ~p:0.8 ctx then with_same_type_member ctx gen structure else structure
+  in
+  let params = coerce ctx structure.defined in
   let generative = flip ctx in
   let comparison = comparison ctx structure.scope gen params in
   let applied =
@@ -799,7 +804,7 @@ and module_expr ctx env gen level =
   let from_functor =
     if flip ~p:(if on "functors" then 0.4 else 0.) ctx
     then (
-      let params = narrow ctx base.defined in
+      let params = coerce ctx base.defined in
       let generative = flip ctx in
       let argument_comparison = comparison ctx env gen params in
       let applied =
@@ -813,14 +818,14 @@ and module_expr ctx env gen level =
     | Some { applied; _ } -> applied.body
     | None -> base
   in
-  let narrow_once (signatures, members) _ =
+  let coerce_once (signatures, members) _ =
     if flip ctx
     then (
-      let members = narrow ctx members in
+      let members = coerce ctx members in
       signature members :: signatures, members)
     else signatures, members
   in
-  let signatures, members = List.fold_left narrow_once ([], source.defined) [ (); () ] in
+  let signatures, members = List.fold_left coerce_once ([], source.defined) [ (); () ] in
   let result_comparison =
     if signatures = [] then None else comparison ctx env gen members
   in

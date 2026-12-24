@@ -68,20 +68,23 @@ let unboxed_and_mutable ctx env ty gen =
     | _ -> true
   then
     [ (fun () ->
-        let cell = new_cell ctx ty ~let_mutable:true in
+        let mutable_var = new_mutable_var ctx ty ~let_mutable:true in
         let loop_var = fresh ctx "i" in
-        (* The loop overwrites the cell after each step, so an assignment to it inside the
-           step would hardly show. *)
-        let cell_in_step = { cell with assignable = false } in
+        (* The loop overwrites the mutable variable after each step, so an assignment to
+           it inside the step would hardly show. *)
+        let mutable_var_in_step = { mutable_var with assignable = false } in
         let loop_env =
-          { (bind_varying env loop_var Int) with cells = cell_in_step :: env.cells }
+          { (bind_varying env loop_var Int) with
+            mutable_vars = mutable_var_in_step :: env.mutable_vars
+          }
         in
         let step = expr loop_env ty in
         let count = expr env Int in
         let init = expr env ty in
         [%string
-          "(%{declare_cell cell init}for %{loop_var} = 0 to (%{count} land 7) do \
-           %{assign_cell cell step} done; %{read_cell cell})"])
+          "(%{declare_mutable_var mutable_var init}for %{loop_var} = 0 to (%{count} land \
+           7) do %{assign_mutable_var mutable_var step} done; %{read_mutable_var \
+           mutable_var})"])
     ]
   else []
 ;;

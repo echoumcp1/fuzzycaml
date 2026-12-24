@@ -555,8 +555,8 @@ let variant_upcasts env ty gen =
 ;;
 
 (* Both branches are equal, so the optimizer can join them. *)
-let same_branches env ty gen =
-  if on "samebranch"
+let identical_branches env ty gen =
+  if on "identical_branches"
   then
     [ (fun () ->
         let condition = gen.expr env Bool in
@@ -630,7 +630,7 @@ let generic ctx env ty gen =
       [ (fun () -> Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)) ]
   @ Locals.forms ctx env ty gen
   @ Partial.forms ctx env ty gen
-  @ Ticks.forms ctx env ty gen
+  @ Side_effects.forms ctx env ty gen
   @ Effects.forms ctx env ty gen
   @ Laziness.forms ctx env ty gen
   @ Letops.forms ctx env ty gen
@@ -652,8 +652,8 @@ let generic ctx env ty gen =
   @ Polyvariants.forms ctx env ty gen
   @ Exceptions.forms ctx env ty gen
   @ Inline_records.forms ctx env ty gen
-  @ boost (same_branches env ty gen)
+  @ boost (identical_branches env ty gen)
   @ Loops.forms ctx env ty gen
   @ Assigns.forms ctx env ty gen
-  @ Survivors.forms ctx env ty gen
+  @ Live_across.forms ctx env ty gen
 ;;

@@ -11,7 +11,7 @@ let unboxed_records : bool array ref = ref [||]
 let extended_variants : (int * int) list ref = ref []
 
 (* Pairs (i, j) where unboxed record type [j] has the fields of record type [i]. *)
-let unboxed_twins : (int * int) list ref = ref []
+let unboxed_versions : (int * int) list ref = ref []
 
 (* For each constructor with an inline record, which of its fields are mutable. *)
 let inline_records : (string * bool list) list ref = ref []
@@ -31,7 +31,7 @@ let reset () =
   not_first_order := [||];
   unboxed_records := [||];
   extended_variants := [];
-  unboxed_twins := [];
+  unboxed_versions := [];
   inline_records := [];
   extensions := [];
   unmarshalable := [||]
