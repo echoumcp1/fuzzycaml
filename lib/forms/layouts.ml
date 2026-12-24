@@ -84,12 +84,15 @@ let at_unboxed form ctx env ty gen =
     else [%string "(let %{var} : %{unboxed_ty#Ty} = %{value} in %{body})"])
 ;;
 
+(* The type of the result is written out, because OxCaml can reject an argument like
+   [#(record, 1)] if it knows only the kind that it must have. *)
 let kinded_identity ctx env ty gen =
   let fn = fresh ctx "id" in
   let attr = pick ctx [ "[@inline never]"; ""; "[@inline]" ] in
   let arg = gen.expr env ty in
   let type_param = ox_syntax [%string "(type a : %{kind ctx ty})"] "(type a)" in
-  [%string "(let%{attr} %{fn} %{type_param} (x : a) : a = x in %{fn} %{arg})"]
+  [%string
+    "(let%{attr} %{fn} %{type_param} (x : a) : a = x in (%{fn} %{arg} : %{ty#Ty}))"]
 ;;
 
 (* A function whose argument and result have kinds of their own. *)
@@ -104,8 +107,8 @@ let kinded_application ctx env ty gen =
       "(type a b)"
   in
   [%string
-    "(let[@inline never] %{fn} %{type_params} (f : a -> b) (x : a) : b = f x in %{fn} \
-     (fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg})"]
+    "(let[@inline never] %{fn} %{type_params} (f : a -> b) (x : a) : b = f x in (%{fn} \
+     (fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg} : %{ty#Ty}))"]
 ;;
 
 (* A record type whose parameter has [ty]'s kind, written to and read back. *)
