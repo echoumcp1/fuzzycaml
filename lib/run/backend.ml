@@ -16,6 +16,7 @@ type backend =
   ; heap : string
   }
 
+let no_warnings = [ "-w"; "-a"; "-alert"; "-all" ]
 let compiler b = List.hd b.argv
 let is_toplevel b = Filename.basename (compiler b) = "ocaml"
 let toggles b = Text.contains b.name "-toggles"
@@ -258,7 +259,7 @@ let compiles compiler flags source =
        ~stdout:"/dev/null"
        ~stderr:"/dev/null"
        compiler
-       (flags @ [ "-c"; "-w"; "-a"; file ]))
+       (flags @ no_warnings @ [ "-c"; file ]))
   = 0
 ;;
 

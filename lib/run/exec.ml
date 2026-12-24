@@ -176,14 +176,14 @@ let write_sources root backends sources =
 ;;
 
 let compile_command b ~dir ~inputs ~include_dir =
-  b.argv @ [ "-w"; "-a"; "-nocwd"; "-I"; include_dir ] @ inputs @ [ "-o"; exe dir ]
+  b.argv @ no_warnings @ [ "-nocwd"; "-I"; include_dir ] @ inputs @ [ "-o"; exe dir ]
 ;;
 
 (* macOS scans each new executable on first launch, which can take up to 2s.
    Bytecode avoids this by running prog.exe with ocamlrun. *)
 let run_command b dir =
   if is_toplevel b
-  then b.argv @ [ "-w"; "-a"; "-nocwd"; Filename.concat dir "prog.ml" ]
+  then b.argv @ no_warnings @ [ "-nocwd"; Filename.concat dir "prog.ml" ]
   else if is_bytecode b
   then
     [ Filename.concat
