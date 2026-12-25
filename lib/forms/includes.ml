@@ -545,6 +545,8 @@ let add_class ctx gen structure init =
    wrong argument changes a member. *)
 let functor_start ctx gen env arg_module params =
   let prefix = arg_module ^ "." in
+  (* The body runs again for each application of the functor. *)
+  let env = { env with in_fun = true } in
   let start =
     { definitions = []; defined = []; scope = bind_members env prefix params }
   in
