@@ -19,7 +19,6 @@ type argument =
    passed. *)
 type param =
   { name : string
-  ; ty : ty
   ; kind : kind
   ; decl : string
   ; arg : argument option
@@ -27,7 +26,6 @@ type param =
 
 let unit_param =
   { name = "()"
-  ; ty = UUnit
   ; kind = Positional
   ; decl = "()"
   ; arg = Some { positional = true; text = "()" }
@@ -70,31 +68,36 @@ let partial ctx env ty gen =
         in
         ty, [%string "?(%{name} : %{ty#Ty} = %{default})"], arg
     in
-    { name; ty; kind; decl; arg }
+    ty, { name; kind; decl; arg }
   in
   let params_before_body () =
     let arity = int_in ctx 1 4 in
-    let params =
+    let typed_params =
       List.init arity (fun position ->
         draw_param (if position = arity - 1 then Positional else any_kind ()))
     in
     let body_env =
-      bind_all outer_body_env (List.map (fun { name; ty; _ } -> name, ty) params)
+      bind_all outer_body_env (List.map (fun (ty, { name; _ }) -> name, ty) typed_params)
     in
-    params, gen.expr body_env ty
+    List.map snd typed_params, gen.expr body_env ty
   in
   let params_from_body () =
     let params = ref [] in
     let add_param ty =
-      let param = draw_param ~ty (if restricted ty then Positional else any_kind ()) in
+      let _, param = draw_param ~ty (if restricted ty then Positional else any_kind ()) in
       params := param :: !params;
       { param = param.name; param_ty = ty; varying_param = None }
     in
     let requests =
-      { requested = ref []; limit = 4; accepts = Fun.const true; add_param }
+      { requested = ref []
+      ; limit = 4
+      ; accepts = Fun.const true
+      ; varied_calls = false
+      ; add_param
+      }
     in
     let body = gen.expr { outer_body_env with param_requests = Some requests } ty in
-    let unused = repeat ~p:0.3 ctx 0 2 (fun _ -> draw_param (any_kind ())) in
+    let unused = repeat ~p:0.3 ctx 0 2 (fun _ -> snd (draw_param (any_kind ()))) in
     let params = unused @ !params in
     let last =
       List.find_opt (fun param -> param.kind = Positional) params

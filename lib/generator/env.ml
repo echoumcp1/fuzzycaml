@@ -14,7 +14,12 @@ type mutable_var =
 
 (* A variable that usually has a different value each time the code runs. [known_value] is
    one of its values. *)
-type varying_var = { known_value : string option }
+type varying_var =
+  { known_value : string option
+  ; add_call : (string -> unit) option
+    (* Adds a call of the function that has this parameter, with the given argument for
+       it. *)
+  }
 
 type requested_param =
   { param : string
@@ -29,6 +34,7 @@ type param_requests =
   { requested : requested_param list ref
   ; limit : int
   ; accepts : ty -> bool
+  ; varied_calls : bool (* whether more calls with other arguments can be added *)
   ; add_param : ty -> requested_param
     (* Also draws the argument. The shrinker can then remove the use of the parameter
        and the argument in one step. *)
@@ -111,8 +117,8 @@ let restrict_vars env keep =
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
 
-let bind_varying ?known_value env var ty =
-  { (bind env var ty) with varying = (var, { known_value }) :: env.varying }
+let bind_varying ?known_value ?add_call env var ty =
+  { (bind env var ty) with varying = (var, { known_value; add_call }) :: env.varying }
 ;;
 
 let bind_requested env { param; param_ty; varying_param } =
@@ -138,13 +144,51 @@ let bind_earlier_requests env =
    cannot have it. *)
 let new_param env ty =
   match env.param_requests with
-  | Some { requested; limit; accepts; add_param }
+  | Some { requested; limit; accepts; add_param; _ }
     when accepts ty && List.length !requested < limit ->
     Some
       (fun () ->
         let added = add_param ty in
         requested := added :: !requested;
         added.param)
+  | _ -> None
+;;
+
+(* Usually adds a call in which [var] has the drawn value, if [var] is a parameter that can
+   vary. Code that branches on [var] uses this to make the other branch run. *)
+let maybe_add_call ctx env var draw_value =
+  match List.assoc_opt var env.varying with
+  | Some { add_call = Some add_call; _ } when flip ~p:0.7 ctx -> add_call (draw_value ())
+  | _ -> ()
+;;
+
+(* Adds calls for most arms of a match on [scrutinee], if it is a parameter that can
+   vary. *)
+let request_examples ctx env scrutinee examples =
+  let env = bind_earlier_requests env in
+  match List.assoc_opt scrutinee env.varying with
+  | Some { add_call = Some _; _ } ->
+    Hashtbl.replace ctx.decides scrutinee ();
+    List.iter (maybe_add_call ctx env scrutinee) examples
+  | _ -> ()
+;;
+
+(* Whether the function around this code can get one more parameter, and more calls that
+   pass other values for it. *)
+let accepts_varied_param env =
+  match env.param_requests with
+  | Some { varied_calls; requested; limit; _ } ->
+    varied_calls && on "requested_calls" && List.length !requested < limit
+  | None -> false
+;;
+
+(* A new parameter to match on. Later calls can then pass a value for each arm. *)
+let new_scrutinee ctx env ty =
+  match new_param env ty with
+  | Some add_param when accepts_varied_param env && flip ctx ->
+    let param = add_param () in
+    Hashtbl.replace ctx.used param ();
+    Some param
   | _ -> None
 ;;
 
