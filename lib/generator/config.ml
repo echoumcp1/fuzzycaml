@@ -110,6 +110,7 @@ let all_features =
   ; "inline_records"
   ; "varied_args"
   ; "live_across"
+  ; "requested_params"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

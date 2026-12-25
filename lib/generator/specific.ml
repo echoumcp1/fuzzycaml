@@ -121,12 +121,10 @@ let bool_forms ctx env gen =
         in
         [%string "(List.mem %{expr env (elem_of list_ty)} %{list})"])
     ; (fun () ->
-        let list_ty, list = any_list ctx env gen in
-        let elem_ty = elem_of list_ty in
-        let var = fresh ctx "x" in
-        [%string
-          "(List.exists (fun (%{var} : %{elem_ty#Ty}) -> %{expr (bind_varying (closure \
-           env) var elem_ty) Bool}) %{list})"])
+        let { Params.name; param_ty; argument }, body =
+          Params.with_list_element ctx env gen (fun body_env -> expr body_env Bool)
+        in
+        [%string "(List.exists (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
     ]
 ;;
 
@@ -380,11 +378,10 @@ let list_forms ctx env ty gen elem_ty =
   ; call env gen "List.rev" [ ty ]
   ; binary env gen "@" ty
   ; (fun () ->
-      let list_ty, list = any_list ctx env gen in
-      let source_ty = elem_of list_ty in
-      let var = fresh ctx "x" in
-      let body = expr (bind_varying (closure env) var source_ty) elem_ty in
-      [%string "(List.map (fun (%{var} : %{source_ty#Ty}) -> %{body}) %{list})"])
+      let { Params.name; param_ty; argument }, body =
+        Params.with_list_element ctx env gen (fun body_env -> expr body_env elem_ty)
+      in
+      [%string "(List.map (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
   ; (fun () ->
       let var = fresh ctx "x" in
       let list = expr env ty in
@@ -416,17 +413,19 @@ let option_forms ctx env gen content_ty =
           | Option _ as content_ty -> Some content_ty
           | _ -> None)
       in
-      let option_ty, option =
-        gen.of_shape ~candidates:options env (Option_of (Any value_types))
+      let { Params.name; param_ty; argument }, body =
+        Params.with_element
+          ctx
+          env
+          gen
+          ~collection_of:(fun shape -> Option_of shape)
+          ~candidates:options
+          ~element_ty:(function
+            | Option source_ty -> source_ty
+            | _ -> assert false)
+          (fun body_env -> expr body_env content_ty)
       in
-      let source_ty =
-        match option_ty with
-        | Option source_ty -> source_ty
-        | _ -> assert false
-      in
-      let var = fresh ctx "x" in
-      let body = expr (bind_varying (closure env) var source_ty) content_ty in
-      [%string "(Option.map (fun (%{var} : %{source_ty#Ty}) -> %{body}) %{option})"])
+      [%string "(Option.map (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
   ]
 ;;
 

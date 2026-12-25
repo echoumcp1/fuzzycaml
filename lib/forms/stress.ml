@@ -181,7 +181,9 @@ let loop ctx env ty gen =
     if mutual then [%string " and %{other} %{signature} = %{fn} %{n} %{acc}"] else ""
   in
   let attr = pick ctx [ ""; "[@inline never]" ] in
-  let loop_env = bind (bind { (closure env) with vars = [] } n Int) acc ty in
+  let loop_env =
+    bind (bind { (closure env) with vars = []; param_requests = None } n Int) acc ty
+  in
   let body = step (int_in ctx 0 3) loop_env in
   let constants = String.concat "" (List.rev !constants) in
   [%string

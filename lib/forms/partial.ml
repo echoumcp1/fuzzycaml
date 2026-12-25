@@ -14,77 +14,99 @@ type argument =
   ; text : string
   }
 
-(* A parameter, with its declaration and, unless it is optional, the argument
-   drawn with it. *)
+(* [arg] is [None] if the call leaves out an optional argument. The last parameter is never
+   optional, because OCaml uses the default only when a later positional argument is
+   passed. *)
 type param =
   { name : string
   ; ty : ty
   ; kind : kind
   ; decl : string
-  ; fixed_arg : argument option
+  ; arg : argument option
   }
+
+let unit_param =
+  { name = "()"
+  ; ty = UUnit
+  ; kind = Positional
+  ; decl = "()"
+  ; arg = Some { positional = true; text = "()" }
+  }
+;;
 
 (* A function applied to its arguments in several steps. *)
 let partial ctx env ty gen =
-  let expr = gen.expr in
   let fn = fresh ctx "f" in
-  let arity = int_in ctx 1 4 in
   let default_env = closure env in
   let outer_body_env = called_once env in
   let env = operand_env env in
-  let params, body_env =
-    List.fold_left
-      (fun (params, body_env) i ->
-         let param = fresh ctx "a" in
-         let kind =
-           if i = arity - 1
-           then Positional
-           else
-             choose
-               ctx
-               [ (fun () -> Positional); (fun () -> Labeled); (fun () -> Optional) ]
-         in
-         let param_ty, decl, fixed_arg =
-           match kind with
-           | Positional ->
-             let param_ty, arg = gen.of_shape env (Any all_types) in
-             ( param_ty
-             , [%string "(%{param} : %{param_ty#Ty})"]
-             , Some { positional = true; text = paren arg } )
-           | Labeled ->
-             let param_ty, arg = gen.of_shape env (Any value_types) in
-             ( param_ty
-             , [%string "~(%{param} : %{param_ty#Ty})"]
-             , Some { positional = false; text = [%string "~%{param}:(%{arg})"] } )
-           | Optional ->
-             let param_ty, default = gen.of_shape default_env (Any value_types) in
-             param_ty, [%string "?(%{param} : %{param_ty#Ty} = %{default})"], None
-         in
-         ( params @ [ { name = param; ty = param_ty; kind; decl; fixed_arg } ]
-         , bind body_env param param_ty ))
-      ([], outer_body_env)
-      (List.init arity Fun.id)
+  let any_kind () =
+    choose ctx [ (fun () -> Positional); (fun () -> Labeled); (fun () -> Optional) ]
   in
-  let arg ~omittable param =
-    let labeled text = Some { positional = false; text } in
-    match param.kind with
-    | Positional | Labeled -> param.fixed_arg
-    | Optional ->
-      choose
-        ctx
-        ([ (fun () -> labeled [%string "~%{param.name}:(%{expr env param.ty})"])
-         ; (fun () -> labeled [%string "?%{param.name}:(Some %{expr env param.ty})"])
-         ; (fun () -> labeled [%string "?%{param.name}:None"])
-         ]
-         @ if omittable then [ (fun () -> None) ] else [])
+  let draw_param ?ty kind =
+    let name = fresh ctx "a" in
+    let shape types = Option.fold ty ~none:(Any types) ~some:(fun ty -> Is ty) in
+    let ty, decl, arg =
+      match kind with
+      | Positional ->
+        let ty, arg = gen.of_shape env (shape all_types) in
+        ty, [%string "(%{name} : %{ty#Ty})"], Some { positional = true; text = paren arg }
+      | Labeled ->
+        let ty, arg = gen.of_shape env (shape value_types) in
+        ( ty
+        , [%string "~(%{name} : %{ty#Ty})"]
+        , Some { positional = false; text = [%string "~%{name}:(%{arg})"] } )
+      | Optional ->
+        let ty, default = gen.of_shape default_env (shape value_types) in
+        let labeled text = Some { positional = false; text } in
+        let arg =
+          choose
+            ctx
+            [ (fun () -> None)
+            ; (fun () -> labeled [%string "?%{name}:None"])
+            ; (fun () -> labeled [%string "?%{name}:(Some %{gen.expr env ty})"])
+            ; (fun () -> labeled [%string "~%{name}:(%{gen.expr env ty})"])
+            ]
+        in
+        ty, [%string "?(%{name} : %{ty#Ty} = %{default})"], arg
+    in
+    { name; ty; kind; decl; arg }
   in
-  (* An optional argument can only be left out before a positional one. *)
-  let rec args = function
-    | [] -> []
-    | param :: rest ->
-      let omittable = List.exists (fun param -> param.kind = Positional) rest in
-      let arg = arg ~omittable param in
-      Option.to_list arg @ args rest
+  let params_before_body () =
+    let arity = int_in ctx 1 4 in
+    let params =
+      List.init arity (fun position ->
+        draw_param (if position = arity - 1 then Positional else any_kind ()))
+    in
+    let body_env =
+      bind_all outer_body_env (List.map (fun { name; ty; _ } -> name, ty) params)
+    in
+    params, gen.expr body_env ty
+  in
+  let params_from_body () =
+    let params = ref [] in
+    let add_param ty =
+      let param = draw_param ~ty (if restricted ty then Positional else any_kind ()) in
+      params := param :: !params;
+      { param = param.name; param_ty = ty; varying_param = None }
+    in
+    let requests =
+      { requested = ref []; limit = 4; accepts = Fun.const true; add_param }
+    in
+    let body = gen.expr { outer_body_env with param_requests = Some requests } ty in
+    let unused = repeat ~p:0.3 ctx 0 2 (fun _ -> draw_param (any_kind ())) in
+    let params = unused @ !params in
+    let last =
+      List.find_opt (fun param -> param.kind = Positional) params
+      |> Option.value ~default:unit_param
+    in
+    let others = List.filter (fun param -> param.name <> last.name) params in
+    List.rev (last :: others), body
+  in
+  let params, body =
+    if on "requested_params" && flip ~p:0.8 ctx
+    then params_from_body ()
+    else params_before_body ()
   in
   (* Labeled arguments commute; positional ones keep their order. *)
   let shuffle args =
@@ -99,7 +121,7 @@ let partial ctx env ty gen =
       let count = int_in ctx 1 (List.length params) in
       let first = List.filteri (fun i _ -> i < count) params in
       let rest = List.filteri (fun i _ -> i >= count) params in
-      shuffle (args first) :: chunks rest
+      shuffle (List.filter_map (fun param -> param.arg) first) :: chunks rest
   in
   let attr = pick ctx [ ""; "[@inline never]"; "[@inline]"; "[@specialise]" ] in
   let head =
@@ -140,7 +162,7 @@ let partial ctx env ty gen =
         rest
   in
   let decls = String.concat " " (List.map (fun param -> param.decl) params) in
-  [%string "(let%{attr} %{fn} %{decls} : %{ty#Ty} = %{expr body_env ty} in %{call})"]
+  [%string "(let%{attr} %{fn} %{decls} : %{ty#Ty} = %{body} in %{call})"]
 ;;
 
 let forms ctx env ty gen =
