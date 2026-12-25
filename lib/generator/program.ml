@@ -367,6 +367,7 @@ let program ~ox ~effect_syntax tc =
       ; in_fun = false
       ; observable = true
       ; varying = []
+      ; param_requests = None
       }
   in
   let globals = atomic_globals ctx items env in
@@ -473,8 +474,7 @@ let program ~ox ~effect_syntax tc =
      paths. *)
   let add_function_with_varied_args () =
     let fn = fresh ctx "f" in
-    let draw_param _ =
-      let param_ty = draw_ty ctx ~candidates:[ Int ] ~p:0.4 (Any first_order_types) in
+    let draw_param param_ty =
       let param = fresh ctx "p" in
       let draw () = Draw.with_draws (fun () -> literal ctx param_ty) in
       let first, first_draws = draw () in
@@ -488,7 +488,15 @@ let program ~ox ~effect_syntax tc =
       in
       { param; param_ty; first; second }
     in
-    let params = repeat ctx 1 3 draw_param in
+    let body_adds_params = on "requested_params" && flip ~p:0.8 ctx in
+    let params =
+      repeat
+        ctx
+        (if body_adds_params then 0 else 1)
+        (if body_adds_params then 2 else 3)
+        (fun _ ->
+           draw_param (draw_ty ctx ~candidates:[ Int ] ~p:0.4 (Any first_order_types)))
+    in
     let body_env =
       List.fold_left
         (fun env { param; param_ty; first; _ } ->
@@ -497,7 +505,28 @@ let program ~ox ~effect_syntax tc =
         params
     in
     let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
-    let ty, body = expression body_env in
+    let added = ref [] in
+    let add_param param_ty =
+      let param = draw_param param_ty in
+      added := param :: !added;
+      { param = param.param
+      ; param_ty
+      ; varying_param = Some { known_value = Some param.first }
+      }
+    in
+    let param_requests =
+      if body_adds_params
+      then
+        Some
+          { requested = ref []
+          ; limit = 3 - List.length params
+          ; accepts = (fun ty -> first_order ty && not (restricted ty))
+          ; add_param
+          }
+      else None
+    in
+    let ty, body = expression { body_env with param_requests } in
+    let params = params @ List.rev !added in
     let use_param body { param; param_ty; first; _ } =
       if Hashtbl.mem ctx.decides param
       then body
@@ -518,15 +547,20 @@ let program ~ox ~effect_syntax tc =
     in
     let body = List.fold_left use_param body params in
     let decls =
-      Bindings.param_decls
-        (List.map (fun { param; param_ty; _ } -> param, param_ty) params)
+      if params = []
+      then "()"
+      else
+        Bindings.param_decls
+          (List.map (fun { param; param_ty; _ } -> param, param_ty) params)
     in
     add_item
       items
       ~names:[ fn ]
       [%string "let%{attribute} %{fn} %{decls} : %{ty#Ty} = %{body}\n"];
-    let call arguments =
-      String.concat " " (fn :: List.map (fun (_, argument) -> paren argument) arguments)
+    let call = function
+      | [] -> fn ^ " ()"
+      | arguments ->
+        String.concat " " (fn :: List.map (fun (_, argument) -> paren argument) arguments)
     in
     let first_arguments = List.map (fun { param; first; _ } -> param, first) params in
     add_value ty (call first_arguments);

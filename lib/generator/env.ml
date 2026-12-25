@@ -12,6 +12,28 @@ type mutable_var =
   ; assignable : bool
   }
 
+(* A variable that usually has a different value each time the code runs. [known_value] is
+   one of its values. *)
+type varying_var = { known_value : string option }
+
+type requested_param =
+  { param : string
+  ; param_ty : ty
+  ; varying_param : varying_var option
+  }
+
+(* A function can get its parameters while its body is generated. Code that needs a value
+   adds a parameter for it. Closures and inner functions in the body can do this too, because
+   they can capture the parameter. *)
+type param_requests =
+  { requested : requested_param list ref
+  ; limit : int
+  ; accepts : ty -> bool
+  ; add_param : ty -> requested_param
+    (* Also draws the argument. The shrinker can then remove the use of the parameter
+       and the argument in one step. *)
+  }
+
 (* What generated code can use at a point in the program. *)
 type env =
   { vars : (string * ty) list
@@ -24,9 +46,8 @@ type env =
   ; mutable_vars : mutable_var list
   ; in_fun : bool (* inside a function that may run later or more than once *)
   ; observable : bool (* whether [track] may run here *)
-  ; varying : (string * string option) list
-    (* Variables that usually have another value each time this code runs, some with one of
-       their values. *)
+  ; varying : (string * varying_var) list
+  ; param_requests : param_requests option
   }
 
 let new_mutable_var ctx mutable_var_ty ~let_mutable =
@@ -77,10 +98,54 @@ let uses_outer_mutable_var ctx code =
     ctx.all_mutable_vars
 ;;
 
+let restrict_vars env keep =
+  { env with
+    vars = List.filter (fun (_, var_ty) -> keep var_ty) env.vars
+  ; param_requests =
+      Option.map
+        (fun requests ->
+           { requests with accepts = (fun ty -> keep ty && requests.accepts ty) })
+        env.param_requests
+  }
+;;
+
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
 
 let bind_varying ?known_value env var ty =
-  { (bind env var ty) with varying = (var, known_value) :: env.varying }
+  { (bind env var ty) with varying = (var, { known_value }) :: env.varying }
+;;
+
+let bind_requested env { param; param_ty; varying_param } =
+  let env = bind env param param_ty in
+  match varying_param with
+  | Some varying_var -> { env with varying = (param, varying_var) :: env.varying }
+  | None -> env
+;;
+
+(* The parameters that earlier parts of the body added are variables here too. *)
+let bind_earlier_requests env =
+  match env.param_requests with
+  | None -> env
+  | Some { requested; accepts; _ } ->
+    List.filter
+      (fun { param; param_ty; _ } ->
+         accepts param_ty && not (List.mem_assoc param env.vars))
+      (List.rev !requested)
+    |> List.fold_left bind_requested env
+;;
+
+(* Adds a parameter of type [ty] to the function around this code. [None] if the function
+   cannot have it. *)
+let new_param env ty =
+  match env.param_requests with
+  | Some { requested; limit; accepts; add_param }
+    when accepts ty && List.length !requested < limit ->
+    Some
+      (fun () ->
+        let added = add_param ty in
+        requested := added :: !requested;
+        added.param)
+  | _ -> None
 ;;
 
 let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) env vars
@@ -142,11 +207,7 @@ let escape env =
    [obs]. Functions from outside are left out because they may call [track]. *)
 let unobserved env =
   if on "observe"
-  then
-    { env with
-      vars = List.filter (fun (_, var_ty) -> marshalable var_ty) env.vars
-    ; observable = false
-    }
+  then { (restrict_vars env marshalable) with observable = false }
   else env
 ;;
 
@@ -175,6 +236,7 @@ let pure env =
     ; in_fun = true
     ; observable = env.observable
     ; varying = env.varying
+    ; param_requests = env.param_requests
     }
 ;;
 

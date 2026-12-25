@@ -248,7 +248,7 @@ let function_body ctx env gen targets ~count result =
 
 let class_definition ctx env gen modules targets ~user ~name ~init ~inherits result =
   (* An object cannot capture an unboxed value. *)
-  let env = { env with vars = List.filter (fun (_, t) -> not (restricted t)) env.vars } in
+  let env = restrict_vars env (fun ty -> not (restricted ty)) in
   let init_var = fresh ctx "i" in
   let count = fresh ctx "n" in
   let env = bind env init_var init in

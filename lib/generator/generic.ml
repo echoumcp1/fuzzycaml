@@ -60,10 +60,17 @@ let application ctx env ty gen =
 ;;
 
 let applied_lambda ctx env ty gen =
-  let param_ty, arg = gen.of_shape env (Any all_types) in
-  let param = fresh ctx "x" in
-  let body = gen.expr (bind (called_once env) param param_ty) ty in
-  [%string "((fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg})"]
+  let { Params.name; param_ty; argument }, body =
+    Params.with_param
+      ctx
+      (called_once env)
+      ~prefix:"x"
+      ~varies:false
+      ~types:all_types
+      ~draw:(fun shape -> gen.of_shape env shape)
+      (fun body_env -> gen.expr body_env ty)
+  in
+  [%string "((fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"]
 ;;
 
 let list_match ctx env ty gen =
@@ -466,17 +473,15 @@ let second_of_pair ctx env ty gen =
 
 let list_fold ctx env ty gen =
   let expr = gen.expr in
-  let list_ty, list =
-    gen.of_shape ~candidates:(candidates ctx env lists) env (List_of (Any value_types))
-  in
-  let elem_ty = elem_of list_ty in
   let acc = fresh ctx "acc" in
-  let elem = fresh ctx "x" in
+  let elem, step =
+    Params.with_list_element ctx env gen (fun step_env ->
+      expr (bind_varying step_env acc ty) ty)
+  in
   let init = expr env ty in
-  let step = expr (bind_varying (bind_varying (closure env) acc ty) elem elem_ty) ty in
   [%string
-    "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem} : %{elem_ty#Ty}) -> %{step}) \
-     %{init} %{list})"]
+    "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem.name} : %{elem.param_ty#Ty}) -> \
+     %{step}) %{init} %{elem.argument})"]
 ;;
 
 let field_reads env ty gen decls =

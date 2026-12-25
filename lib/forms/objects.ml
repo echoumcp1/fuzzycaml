@@ -4,9 +4,7 @@ open Ctx
 open Env
 
 (* Objects capture only values. *)
-let capturable env =
-  { (closure env) with vars = List.filter (fun (_, t) -> not (restricted t)) env.vars }
-;;
+let capturable env = restrict_vars (closure env) (fun ty -> not (restricted ty))
 
 (* A class and a subclass that overrides a method and calls the parent's, in a
    local module; the object is one or the other. *)

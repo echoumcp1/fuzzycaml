@@ -17,6 +17,7 @@ type body =
 
 (* An expression of type [ty], at most [depth] levels deep. *)
 let rec body ctx env ty depth =
+  let env = bind_earlier_requests env in
   let gen = gen ctx (depth - 1) in
   let expr = gen.expr in
   let mutable_var_reads =
@@ -57,7 +58,7 @@ let rec body ctx env ty depth =
      branches run. *)
   let varying_condition () =
     let ((name, var_ty) as var) = pick ctx varying in
-    match List.assoc name env.varying, var_ty with
+    match (List.assoc name env.varying).known_value, var_ty with
     | _, Bool -> decide var
     | Some known_value, _ when (not (restricted var_ty)) && flip ctx ->
       [%string "(%{equals var_ty (decide var) known_value})"]
@@ -70,7 +71,8 @@ let rec body ctx env ty depth =
         ]
     | _ -> [%string "(%{parity var})"]
   in
-  let leaf () =
+  let new_param = new_param env ty in
+  let variable_or_constant () =
     let choice = int_in ctx 0 (List.length vars) in
     let prefer_unused = flip ~p:(if unused = [] then 0. else 0.7) ctx in
     if choice > 0 || prefer_unused
@@ -87,6 +89,11 @@ let rec body ctx env ty depth =
       then [%string "(Sys.opaque_identity %{lit})"]
       else lit)
   in
+  let leaf () =
+    match new_param with
+    | Some add_param when flip ~p:0.7 ctx -> use (add_param (), ty)
+    | _ -> variable_or_constant ()
+  in
   let p_inner_node =
     if depth <= 0
     then 0.
@@ -94,6 +101,8 @@ let rec body ctx env ty depth =
     then 0.375
     else if vars <> []
     then 0.75
+    else if Option.is_some new_param
+    then 0.9
     else 0.999
   in
   let is_leaf = not (flip ~p:p_inner_node ctx) in
