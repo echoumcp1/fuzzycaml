@@ -28,9 +28,15 @@ let decl_names index decl =
 ;;
 
 let preference tc feature = if on feature then Draw.pick tc [ 0.3; 0.6; 1. ] else 0.
+let prefers_functions () = on "repeated_values" && on "varied_args"
 
 let new_ctx tc =
-  let varied_args_chance = preference tc "varied_args" in
+  (* The conditions in a top-level value are evaluated only once, so one branch of each never
+     runs. In a function with several calls, both can run. *)
+  let varied_args_chance =
+    let chance = preference tc "varied_args" in
+    if prefers_functions () then Float.max 0.8 chance else chance
+  in
   let live_across_chance = preference tc "live_across" in
   { tc
   ; next = 0
@@ -608,8 +614,11 @@ let program ~ox ~effect_syntax tc =
       (fun (param, argument) -> show_call param argument)
       (List.rev !requested_calls)
   in
+  (* A function with its calls is shorter than most other values, so a program that prefers
+     functions gets a few more of them. *)
+  let another_value = if prefers_functions () then 0.76 else 0.7 in
   ignore
-  @@ repeat ctx 2 8 (fun _ ->
+  @@ repeat ~p:another_value ctx 2 8 (fun _ ->
     maybe_split ctx items;
     let matches = flip ~p:0.4 ctx in
     if matches then add_constant_match ();
