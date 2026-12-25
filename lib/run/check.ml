@@ -54,22 +54,48 @@ exception Backend_crashed of string
 exception Backends_disagree of string
 exception Property_failed of string
 
+let save_dir = Sys.getenv_opt "FUZZYCAML_SAVE"
+
+let script_path =
+  Option.map
+    (fun dir -> Filename.concat dir [%string "failure%{Unix.getpid ()#Int}.sh"])
+    save_dir
+;;
+
 let () =
+  let script_line =
+    match script_path with
+    | Some path -> "repeat it with: bash " ^ Filename.quote path
+    | None -> "set FUZZYCAML_SAVE to a directory to get a script that repeats it"
+  in
   Printexc.register_printer (function
     | Not_compiled t | Backend_crashed t | Backends_disagree t | Property_failed t ->
-      Some t
+      Some [%string "%{t}\n%{script_line}"]
     | _ -> None)
 ;;
 
-(* A failure is replayed from here, so the EMI version, which only a run
-   computes, is kept to be noted again. *)
+(* A failure is replayed from here, so the EMI version and the script, which
+   only a run computes, are kept. *)
 type failure =
   { exn : exn
   ; backtrace : Printexc.raw_backtrace
   ; emi : string
+  ; script : string Lazy.t
   }
 
 let outcomes : (string, failure option) Hashtbl.t = Hashtbl.create 1024
+
+(* Called once for the failure that Hegel reports, so that shrinking does not
+   write a script for each attempt. *)
+let save_script exn =
+  let is_reported = Option.fold ~none:false ~some:(fun failure -> failure.exn == exn) in
+  match script_path, Seq.find is_reported (Hashtbl.to_seq_values outcomes) with
+  | Some path, Some (Some { script; _ }) ->
+    (try Files.write_file path (Lazy.force script) with
+     | Sys_error reason -> prerr_endline ("could not write the script: " ^ reason))
+  | _ -> ()
+;;
+
 let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean (Prelude.prune emi))
 
 (* After the first failure, only the reference and the first differing backend
@@ -104,6 +130,7 @@ let compiling version b = { b with name = b.name ^ name_suffix version; version 
 type versions =
   { mutable erased : string
   ; mutable emi : string
+  ; mutable script : string Lazy.t
   ; profiler : backend option
   }
 
@@ -136,8 +163,12 @@ let with_heaps tc backends =
 ;;
 
 let generate ~ox ~effect_syntax backends tc =
+  Draw.naming_choices tc
+  @@ fun () ->
   let upstreams, backends = List.partition upstream backends in
-  let versions = { erased = ""; emi = ""; profiler = List.nth_opt backends 0 } in
+  let versions =
+    { erased = ""; emi = ""; script = lazy ""; profiler = List.nth_opt backends 0 }
+  in
   let backends = if ox then with_toggles tc backends else backends in
   let source = Program.program ~ox ~effect_syntax tc in
   let debug_copies = List.map on_debug_runtime (List.filter toggles backends) in
@@ -183,10 +214,10 @@ let version_source versions b source =
   | Emi -> versions.emi
 ;;
 
-(* -dcmm-invariants rejects calls that return unboxed tuples or records. *)
 let checkable ~ox source b =
-  if ox && (Text.contains source "#(" || Text.contains source "#{")
-  then without_flag "-dcmm-invariants" b
+  let has_unboxed_values = Text.contains source "#(" || Text.contains source "#{" in
+  if ox && has_unboxed_values && not (accepts (compiler b) unboxed_returns)
+  then without_flag unboxed_returns.flag b
   else b
 ;;
 
@@ -257,7 +288,7 @@ let save backends source kind count why =
                    [%string "(* backend %{b.name}: %{String.concat \" \" b.argv} *)\n"])
               backends;
             output_string oc source))
-    (Sys.getenv_opt "FUZZYCAML_SAVE")
+    save_dir
 ;;
 
 let compile_error fn = function
@@ -354,6 +385,43 @@ let classify tc backends source results =
   | _ -> fail backends results (fun t -> Backends_disagree t) "backends disagree\n"
 ;;
 
+(* The script shows the failing backend and, unless its compiler failed, one
+   that ran the program without the failure. *)
+let failure_script versions backends source results =
+  let reference = observable (List.hd results) in
+  let title, failed =
+    List.find
+      (fun (_, failed) -> List.exists failed results)
+      [ "crash of the program", crashed_running
+      ; "property failure", printed_failure
+      ; "compiler hang", compile_error (String.starts_with ~prefix:(show_exit Hung))
+      ; "compiler crash", compile_error crashed
+      ; "compile error", compile_error (Fun.const true)
+      ; ( "hang"
+        , function
+          | Ran (Hung, _, _) -> true
+          | _ -> false )
+      ; ("different outputs", fun result -> observable result <> reference)
+      ]
+  in
+  let shows_expected = function
+    | Ran (Exited _, _, _) as result -> not (failed result)
+    | _ -> false
+  in
+  let expected =
+    match List.find failed results with
+    | Compile_error _ -> None
+    | Ran _ -> List.find_index shows_expected results
+  in
+  let section index =
+    let b = List.nth backends index in
+    script_section index b (source_for versions b source) (List.nth results index)
+  in
+  List.filter_map (Option.map section) [ expected; List.find_index failed results ]
+  |> List.cons (script_start title)
+  |> String.concat ""
+;;
+
 let check_source ~ox tc backends source versions =
   let backends =
     match !focus with
@@ -368,6 +436,7 @@ let check_source ~ox tc backends source versions =
     else None
   in
   let source, results = compile_and_run tc backends versions ~emi_hits source in
+  versions.script <- lazy (failure_script versions backends source results);
   classify tc backends source results
 ;;
 
@@ -385,7 +454,7 @@ let check ~ox ~effect_syntax backends tc =
   if Hashtbl.length outcomes > 100_000 then Hashtbl.reset outcomes;
   match Hashtbl.find_opt outcomes key with
   | Some None -> ()
-  | Some (Some { exn; backtrace; emi }) ->
+  | Some (Some { exn; backtrace; emi; _ }) ->
     if emi <> "" then note_emi tc emi;
     Printexc.raise_with_backtrace exn backtrace
   | None ->
@@ -398,6 +467,9 @@ let check ~ox ~effect_syntax backends tc =
           | Property_failed _
           | Internal.Assume_rejected ) as exn) ->
        let backtrace = Printexc.get_raw_backtrace () in
-       Hashtbl.add outcomes key (Some { exn; backtrace; emi = versions.emi });
+       Hashtbl.add
+         outcomes
+         key
+         (Some { exn; backtrace; emi = versions.emi; script = versions.script });
        Printexc.raise_with_backtrace exn backtrace)
 ;;

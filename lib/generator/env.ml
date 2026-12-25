@@ -1,6 +1,16 @@
 open Ty
 open Ctx
 open Gen_ty
+open Config
+
+(* A local [ref] or [let mutable] that operands can read, and assign if it is
+   [assignable]. *)
+type mutable_var =
+  { mutable_var_name : string
+  ; mutable_var_ty : ty
+  ; let_mutable : bool
+  ; assignable : bool
+  }
 
 (* What generated code can use at a point in the program. *)
 type env =
@@ -9,24 +19,142 @@ type env =
     (* Stack-allocated values, which are only matched on or have an immediate
          field read, so none escapes its region. *)
   ; in_try : bool (* whether a handler for [Exit] is around *)
-  ; escapes : bool (* whether the top-level binding handles [Exit] *)
+  ; toplevel_exits : bool (* whether the top-level binding handles [Exit] *)
   ; handled_effects : effect_decl list
-  ; mutables : (string * ty) list (* [let mutable]s, which no closure can use *)
-  ; in_fun : bool (* inside a function, which may be called where order matters *)
+  ; mutable_vars : mutable_var list
+  ; in_fun : bool (* inside a function that may run later or more than once *)
+  ; observable : bool (* whether [track] may run here *)
+  ; varying : (string * string option) list
+    (* Variables that usually have another value each time this code runs, some with one of
+       their values. *)
   }
 
+let new_mutable_var ctx mutable_var_ty ~let_mutable =
+  let mutable_var_name = fresh ctx "mut" in
+  ctx.all_mutable_vars <- mutable_var_name :: ctx.all_mutable_vars;
+  if let_mutable then ctx.let_mutables <- mutable_var_name :: ctx.let_mutables;
+  { mutable_var_name; mutable_var_ty; let_mutable; assignable = true }
+;;
+
+(* Erased, a [let mutable] is a [ref]. *)
+let printed_as_ref mutable_var = !erase || not mutable_var.let_mutable
+
+let read_mutable_var mutable_var =
+  if printed_as_ref mutable_var
+  then "!" ^ mutable_var.mutable_var_name
+  else mutable_var.mutable_var_name
+;;
+
+let assign_mutable_var mutable_var value =
+  let arrow = if printed_as_ref mutable_var then ":=" else "<-" in
+  [%string "%{mutable_var.mutable_var_name} %{arrow} (%{value})"]
+;;
+
+let declare_mutable_var mutable_var init =
+  let { mutable_var_name; mutable_var_ty; _ } = mutable_var in
+  if printed_as_ref mutable_var
+  then [%string "let %{mutable_var_name} = ref (%{init} : %{mutable_var_ty#Ty}) in "]
+  else [%string "let mutable %{mutable_var_name} : %{mutable_var_ty#Ty} = %{init} in "]
+;;
+
+(* Without flambda, ocamlopt can move a plain read of a local [ref] past an assignment in
+   another operand. It does not move a call to [Sys.opaque_identity]. *)
+let read_in_operand mutable_var =
+  let read = read_mutable_var mutable_var in
+  if has "ordered_reads" || (!ox_mode && not !erase)
+  then read
+  else [%string "(Sys.opaque_identity %{read})"]
+;;
+
+let declares_mutable_var code name =
+  List.exists (Text.mentions code) [ "let " ^ name; "let mutable " ^ name ]
+;;
+
+(* Whether [code] uses a mutable variable that is declared outside it. *)
+let uses_outer_mutable_var ctx code =
+  List.exists
+    (fun name -> Text.mentions code name && not (declares_mutable_var code name))
+    ctx.all_mutable_vars
+;;
+
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
+
+let bind_varying ?known_value env var ty =
+  { (bind env var ty) with varying = (var, known_value) :: env.varying }
+;;
+
 let bind_all env vars = List.fold_left (fun env (var, ty) -> bind env var ty) env vars
 let bind_local env var ty = { env with locals = (var, ty) :: env.locals }
-let closure env = { env with locals = []; mutables = []; in_fun = true }
+let closure env = { env with locals = []; mutable_vars = []; in_fun = true }
+
+(* Whether operands may have side effects whose order the output shows. *)
+let ordered_effects () = on "order" || on "assigns"
+
+(* The environment for the operands of a call. They may have side effects if every backend
+   evaluates them in the same order. *)
+let operand_env env = if ordered_effects () then env else closure env
+
+(* Set this to [false] to test a compiler that loses an assignment to a mutable variable
+   inside an operand of a primitive that raises, when a handler in the same function
+   catches the exception. *)
+let assigns_in_raising_operands = true
+
+(* The environment for the operands of a primitive that can raise. *)
+let raising_operand_env env =
+  if assigns_in_raising_operands
+  then env
+  else
+    { env with
+      mutable_vars =
+        List.map
+          (fun mutable_var -> { mutable_var with assignable = false })
+          env.mutable_vars
+    }
+;;
+
+(* The environment for the body of a function that is called once, where it is written. *)
+let called_once env =
+  if ordered_effects ()
+  then
+    { (closure env) with
+      in_fun = env.in_fun
+    ; mutable_vars =
+        List.filter (fun mutable_var -> not mutable_var.let_mutable) env.mutable_vars
+    }
+  else closure env
+;;
+
+(* Whether the output can change if [code] runs before or after its neighbours. Only code
+   with one of these words can change it: other code catches what it raises, and the order
+   of updates to [ticks] does not matter. *)
+let shows_order ctx code =
+  ordered_effects ()
+  && (uses_outer_mutable_var ctx code
+      || List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ])
+;;
 
 (* A closure that escapes may run outside the try blocks and handlers around it. *)
 let escape env =
-  { (closure env) with handled_effects = []; in_try = false; escapes = false }
+  { (closure env) with handled_effects = []; in_try = false; toplevel_exits = false }
+;;
+
+(* Compilers may run this code at different times, or not at all, so it must not change
+   [obs]. Functions from outside are left out because they may call [track]. *)
+let unobserved env =
+  if on "observe"
+  then
+    { env with
+      vars = List.filter (fun (_, var_ty) -> marshalable var_ty) env.vars
+    ; observable = false
+    }
+  else env
 ;;
 
 (* A lazy must not perform an effect, as that could leave it unfinished. *)
-let lazy_body env = { (escape env) with in_try = env.in_try; escapes = env.escapes }
+let lazy_body env =
+  unobserved
+    { (escape env) with in_try = env.in_try; toplevel_exits = env.toplevel_exits }
+;;
 
 (* Code that cannot raise, perform, tick, or use a local or a mutable, so that
    evaluating it anywhere does not change the output. Generated code only
@@ -37,19 +165,37 @@ let without_lazies vars =
 ;;
 
 let pure env =
-  { vars = without_lazies env.vars
-  ; locals = []
-  ; mutables = []
-  ; in_try = false
-  ; escapes = false
-  ; handled_effects = []
-  ; in_fun = true
-  }
+  unobserved
+    { vars = without_lazies env.vars
+    ; locals = []
+    ; mutable_vars = []
+    ; in_try = false
+    ; toplevel_exits = false
+    ; handled_effects = []
+    ; in_fun = true
+    ; observable = env.observable
+    ; varying = env.varying
+    }
 ;;
 
 (* Whether a raise of [Exit] here can skip code, so the order of side effects is
    visible. *)
-let handles_exit env = env.in_try || env.escapes
+let handles_exit env = env.in_try || env.toplevel_exits
+
+(* Compilers run operands in different orders. When one operand raises, another may or may
+   not have called [track] before it. So a handler starts with [restore], which cancels
+   every call since the start of [build restore], and all compilers print the same total. *)
+let with_rollback ctx env build =
+  if on "observe" && env.observable
+  then (
+    let saved = fresh ctx "o" in
+    let restore = [%string "obs := %{saved}; "] in
+    let code = build restore in
+    if Text.contains code restore
+    then [%string "(let %{saved} = !obs in %{code})"]
+    else code)
+  else build ""
+;;
 
 let immediate = function
   | Int | Bool -> true
@@ -81,10 +227,12 @@ let elem_of = function
   | _ -> invalid_arg "elem_of"
 ;;
 
-(* The expression generators one level down. [of_shape] draws the type too;
-   [scrutinee] may return a local, and says whether it did. *)
+(* Generators for the parts of an expression. [leaf] draws only a variable or a literal.
+   [of_shape] also draws the type. [scrutinee] may return a local value, and says whether
+   it did. *)
 type gen =
   { expr : env -> ty -> string
+  ; leaf : env -> ty -> string
   ; of_shape : ?candidates:ty list -> ?p:float -> env -> shape -> ty * string
   ; scrutinee :
       ?candidates:ty list
@@ -113,4 +261,13 @@ let mutable_records ctx =
           | mutable_fields -> Some (decl, mutable_fields))
        | URecord _ | Variant _ -> None)
     (indexed_decls ctx)
+;;
+
+(* A [let] that binds what an effect returns, and the environment after it. *)
+let perform ctx env { constructor; arg; result } ~argument =
+  let performed = fresh ctx "y" in
+  let code = argument arg in
+  ( bind env performed result
+  , [%string
+      "let %{performed} : %{result#Ty} = Effect.perform (%{constructor} %{code}) in "] )
 ;;

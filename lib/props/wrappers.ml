@@ -120,7 +120,10 @@ let rec layer ctx env ty gen x =
       (indexed_decls ctx)
   in
   let wider_types = List.filter (lossless ty) numbers in
-  let closable = env.mutables = [] && env.locals = [] in
+  let closable =
+    List.for_all (fun mutable_var -> not mutable_var.let_mutable) env.mutable_vars
+    && env.locals = []
+  in
   choose
     ctx
     ([ (fun () ->
@@ -213,9 +216,14 @@ let rec layer ctx env ty gen x =
          ; (fun () -> [%string "(Sys.opaque_identity %{x})"])
          ; (fun () ->
              let exn = fresh ctx "E" in
+             let bind_payload, payload =
+               if env.mutable_vars = []
+               then "", x
+               else Bindings.raising_operand ctx { var; var_ty = ty; value = x }
+             in
              [%string
-               "(let exception %{exn} of %{ty_name} in try raise (%{exn} %{x}) with \
-                %{exn} %{var} -> %{var})"])
+               "(let exception %{exn} of %{ty_name} in try %{bind_payload}raise (%{exn} \
+                %{payload}) with %{exn} %{var} -> %{var})"])
          ]
      (* A closure cannot use a [let mutable] or a local in scope. *)
      @ gate
@@ -250,7 +258,7 @@ let rec layer ctx env ty gen x =
          (value ty
           ||
           match ty with
-          | Unboxed _ -> true
+          | Unboxed _ | UBool -> true
           | _ -> false)
          [ (fun () ->
              let before = List.init (up_to 2) (fun _ -> junk env ty gen) in
@@ -362,7 +370,9 @@ let neutral ctx env ty gen s =
       Markers.wrapper key before ^ "(" ^ s ^ ")" ^ Markers.wrapper key after
     | _ -> assert false
   in
-  let saved_mutables = List.filter (fun (_, elem_ty) -> value elem_ty) env.mutables in
+  let saved_mutable_vars =
+    List.filter (fun mutable_var -> value mutable_var.mutable_var_ty) env.mutable_vars
+  in
   let arrays =
     List.filter_map
       (function
@@ -420,13 +430,14 @@ let neutral ctx env ty gen s =
                   {|(let %{original} = %{hole} in let %{round_trip} = %{round_trip_expr} in if compare %{round_trip} %{original} <> 0 then print_endline "%{Markers.failure}%{key} changed a value"; %{round_trip})|}])
             ]
         @ gate
-            (saved_mutables <> [])
+            (saved_mutable_vars <> [])
             [ (fun () ->
-                let original, elem_ty = pick ctx saved_mutables in
+                let mutable_var = pick ctx saved_mutable_vars in
                 let saved = fresh ctx "saved" in
                 [%string
-                  "(let %{saved} = %{original} in %{original} <- %{junk env elem_ty \
-                   gen}; %{original} <- %{saved}; %{hole})"])
+                  "(let %{saved} = %{read_mutable_var mutable_var} in \
+                   %{assign_mutable_var mutable_var (junk env mutable_var.mutable_var_ty \
+                   gen)}; %{assign_mutable_var mutable_var saved}; %{hole})"])
             ]
         @ gate
             (arrays <> [])

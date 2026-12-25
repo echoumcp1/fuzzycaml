@@ -24,7 +24,7 @@ let test ctx env gen =
   let param_decls = Bindings.param_decls params in
   let param_names = String.concat " " (List.map fst params) in
   let show =
-    if is_num result || not (restricted result)
+    if is_num result || result = UBool || not (restricted result)
     then [%string "print_endline (%{Printer.printer result} r)"]
     else "()"
   in

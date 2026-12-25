@@ -6,6 +6,7 @@ Compiler bugs found by fuzzycaml that had not been reported before.
 
 - [ocaml/ocaml#15196](https://github.com/ocaml/ocaml/issues/15196) (fixed): native code leaves a dangling minor-heap pointer in a shallow fiber's effect handler after a nested `perform`, and the GC later crashes.
 - [ocaml/ocaml#15202](https://github.com/ocaml/ocaml/issues/15202) (fixed): flambda `-Oclassic` reads a constant field of a block as the block itself, so a `char` read from it is garbage.
+- [ocaml/ocaml#15530](https://github.com/ocaml/ocaml/issues/15530): `ocamlc` and `ocamlopt` crash with `letrec: No size found for Static binding` on `let rec x = Not_found`.
 
 ## OxCaml
 
@@ -33,4 +34,9 @@ Compiler bugs found by fuzzycaml that had not been reported before.
 - [oxcaml/oxcaml#8411](https://github.com/oxcaml/oxcaml/issues/8411): allocating a block of more than 256 words inside `try` fails register allocation validation with `successor id has changed`, and without validation the handler reads garbage.
 - [oxcaml/oxcaml#8412](https://github.com/oxcaml/oxcaml/issues/8412): with `-g -gdwarf-may-alter-codegen-experimental -gno-upstream-dwarf`, the minor GC segfaults on a stack slot that a `for` loop counter has reused.
 - [oxcaml/oxcaml#8413](https://github.com/oxcaml/oxcaml/issues/8413): with `-g -gdwarf-may-alter-codegen-experimental -gno-upstream-dwarf`, the minor GC aborts on a stale pointer left on the stack by a C call that collects.
+- [oxcaml/oxcaml#8820](https://github.com/oxcaml/oxcaml/issues/8820) (regression): at `-O2`, `ocamlopt` crashes with `code ID ... not bound` on a local function that combines closures in continuation-passing style.
+- [oxcaml/oxcaml#8835](https://github.com/oxcaml/oxcaml/issues/8835): with `-g -gdwarf-may-alter-codegen -gno-upstream-dwarf`, reading an inline record field of an exception aborts at run time with `[flambda2] Invalid code`.
+- [oxcaml/oxcaml#8838](https://github.com/oxcaml/oxcaml/issues/8838): inside a `try`, native code loses an assignment to a local `ref` made in the argument of `raise` or in an operand of a primitive that raises.
+- [oxcaml/oxcaml#8848](https://github.com/oxcaml/oxcaml/issues/8848) (regression): native code reads an element of a `complex32` or `complex64` bigarray after the GC has freed the bigarray.
+- [oxcaml/oxcaml#8856](https://github.com/oxcaml/oxcaml/issues/8856): with `-g -gdwarf-may-alter-codegen -gno-upstream-dwarf`, a match with the same action for inline records of two constructors aborts at run time with `[flambda2] Invalid code`.
 - [oxcaml/oxcaml#1655](https://github.com/oxcaml/oxcaml/issues/1655#issuecomment-6773715941) (regression): with `-flambda2-result-types-all-functions`, `ocamlopt -O3` crashes with `Variable my_depth not expected to be free in whole-compilation-unit term` on a recursive function that returns a closure.

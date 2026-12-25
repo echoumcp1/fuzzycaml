@@ -61,7 +61,7 @@ let slots =
      @ [ Float_u ]
      @ List.map (fun n -> Base (Num n)) boxed_numbers
      @ List.map (fun u -> Base (Unboxed u)) unboxed_numbers
-     @ [ UTuple_; Or_null_ ])
+     @ [ Base UBool; Base UUnit; UTuple_; Or_null_ ])
 ;;
 
 let index_of slot =
@@ -84,7 +84,7 @@ let utuple_slot = index_of UTuple_
 
 let slot_of = function
   | Unboxed UFloat -> index_of Float_u
-  | (Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _) as t ->
+  | (Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit) as t ->
     index_of (Base t)
   | Named i -> index_of (Named_ i)
   | List _ -> list_slot
@@ -119,6 +119,8 @@ let allowed ctx params =
     | Base Str, None -> on "strings"
     | Base (Num n), None -> ox "numbers" && ((not params.first_order) || n <> F32)
     | Base (Unboxed _), None -> params.unboxed && ox "numbers"
+    | Base UBool, None -> params.unboxed && ox "ubools"
+    | Base UUnit, None -> params.unboxed && ox "uunits"
     | Base _, None -> false
     | Float_u, None -> params.unboxed && !ox_mode
     | Named_ i, None -> List.mem i named
@@ -141,7 +143,7 @@ let elems =
   Array.of_list
     ([ Elem Int; Elem Float; Elem Int64; Elem Float; Elem_any; Elem_arr; Elem_float_u ]
      @ List.map (fun t -> Elem t) newer_numbers
-     @ [ Elem_product; Elem_record ])
+     @ [ Elem UBool; Elem_product; Elem_record ])
 ;;
 
 (* An unboxed product in an array holds only values the GC scans or only values it
@@ -150,6 +152,7 @@ let scanned () = [ Int; Bool; Float; Int64 ] @ if on "strings" then [ Str ] else
 
 let ignored () =
   [ Int; Bool; Char; unboxed_float ]
+  @ (if on "ubools" then [ UBool ] else [])
   @
   if on "numbers"
   then
@@ -201,6 +204,7 @@ let elem_allowed ctx depth i =
   | Elem_float_u -> !ox_mode && not (on "numbers")
   | Elem_product -> !ox_mode && on "utuples"
   | Elem_record -> !ox_mode && array_records ctx <> []
+  | Elem UBool -> !ox_mode && on "ubools"
   | Elem _ -> !ox_mode && on "numbers"
 ;;
 
@@ -310,7 +314,8 @@ let rec encode ctx ty =
     draw_fixed ctx (utuple_width_index (List.length component_tys));
     List.iter (encode ctx) component_tys
   | Arr inner -> encode_elem ctx inner
-  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | Named _ -> ()
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit | Named _
+    -> ()
 
 and encode_elem ctx elem_ty =
   let slot = elem_slot ctx elem_ty in
@@ -376,22 +381,21 @@ let first_order_type ctx = decode ctx first_order_types
 
 (* A record or variant declaration, from the types declared before it. *)
 let gen_decl ctx =
-  let unboxed () =
-    if on "numbers" then Unboxed (pick ctx unboxed_numbers) else unboxed_float
-  in
+  let unboxed () = pick ctx (unboxed_scalars ()) in
   if on "records" && flip ctx
   then (
     let field field_ty =
       { name = fresh ctx "f"; ty = field_ty; is_mutable = flip ~p:0.3 ctx }
     in
     (* A big mixed record is scanned in the major heap without passing through
-       the minor heap. *)
+       the minor heap. A [unit#] field takes no space. *)
     if !ox_mode && flip ~p:0.05 ctx
-    then
+    then (
+      let stored = List.filter (( <> ) UUnit) (unboxed_scalars ()) in
       Record
         (List.init
            (int_in ctx (max_young_words + 1) (max_young_words + 8))
-           (fun _ -> field (if flip ~p:0.4 ctx then unboxed () else Int)))
+           (fun _ -> field (if flip ~p:0.4 ctx then pick ctx stored else Int))))
     else (
       let all_float = flip ~p:0.3 ctx in
       let float_ty = if !ox_mode && flip ctx then unboxed_float else Float in
@@ -412,20 +416,36 @@ let gen_decl ctx =
               else first_order_type ctx)))))
   else (
     let poly = (not !ox_mode) && on "poly" && flip ~p:0.35 ctx in
+    (* Extension constructors cannot hold unboxed values. *)
+    let extension =
+      if (not poly) && on "inline_records" && flip ~p:0.4 ctx
+      then Some (if on "exns" && flip ctx then Declared.Exception else Extensible)
+      else None
+    in
+    let inline_chance = if on "inline_records" then 0.6 else 0.3 in
     let own_constructors () =
       repeat ctx 1 4 (fun _ ->
         let constructor = fresh ctx (if poly then "`C" else "C") in
         (* Unboxed arguments make the constructor's block mixed. *)
         let args =
           repeat ctx 0 3 (fun _ ->
-            if !ox_mode && (not poly) && flip ~p:0.3 ctx
+            if !ox_mode && (not poly) && extension = None && flip ~p:0.3 ctx
             then unboxed ()
             else first_order_type ctx)
         in
-        if (not poly) && args <> [] && flip ~p:0.3 ctx
-        then Declared.inline_records := constructor :: !Declared.inline_records;
+        if (not poly) && args <> [] && flip ~p:inline_chance ctx
+        then (
+          let mutability =
+            List.map (fun _ -> on "inline_records" && flip ~p:0.4 ctx) args
+          in
+          Declared.inline_records := (constructor, mutability) :: !Declared.inline_records);
         constructor, args)
     in
+    Option.iter
+      (fun extension ->
+         Declared.extensions
+         := (Array.length ctx.decls, extension) :: !Declared.extensions)
+      extension;
     let poly_variants =
       List.filter_map
         (fun (parent, decl) ->

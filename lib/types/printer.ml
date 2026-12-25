@@ -6,13 +6,10 @@ let rec printer = function
   | Float -> "show_float"
   | Char -> "Char.escaped"
   | Int64 -> "Int64.to_string"
-  | Str -> {|(Printf.sprintf "%S")|}
-  | List t ->
-    [%string {|(fun l -> "[" ^ String.concat "; " (List.map %{printer t} l) ^ "]")|}]
-  | Option t ->
-    [%string {|(function None -> "None" | Some v -> "Some (" ^ %{printer t} v ^ ")")|}]
-  | Pair (a, b) ->
-    [%string {|(fun (a, b) -> "(" ^ %{printer a} a ^ ", " ^ %{printer b} b ^ ")")|}]
+  | Str -> "show_string"
+  | List t -> [%string "(show_list %{printer t})"]
+  | Option t -> [%string "(show_option %{printer t})"]
+  | Pair (a, b) -> [%string "(show_pair %{printer a} %{printer b})"]
   | Arrow _ -> {|(fun _ -> "<fun>")|}
   | Arr t when not (restricted t) ->
     [%string
@@ -20,6 +17,10 @@ let rec printer = function
   | Arr t ->
     [%string
       {|(fun a -> "[|" ^ String.concat "; " (List.init (array_length a) (fun i -> %{printer t} (array_get a i))) ^ "|]")|}]
+  | UBool ->
+    [%string
+      {|(function %{Config.ubool true} -> "true" | %{Config.ubool false} -> "false")|}]
+  | UUnit -> [%string {|(fun %{Config.uunit ()} -> "()")|}]
   | UTuple ts ->
     let xs = List.mapi (fun i _ -> "x" ^ string_of_int i) ts in
     let shown =
@@ -42,6 +43,73 @@ let rec printer = function
   | _ -> {|(fun _ -> "<unprintable>")|}
 ;;
 
+(* The program defines each of these functions once, under a name that belongs to its
+   type. *)
+type named_functions =
+  { prefix : string
+  ; mutable names : (ty * string) list
+  }
+
+let name_for functions ty =
+  match List.assoc_opt ty functions.names with
+  | Some name -> name
+  | None ->
+    let name = [%string "%{functions.prefix}%{List.length functions.names#Int}"] in
+    functions.names <- (ty, name) :: functions.names;
+    name
+;;
+
+let printers = { prefix = "show_a"; names = [] }
+let observers = { prefix = "seen_"; names = [] }
+
+(* The same function as [printer], but the text is short. *)
+let rec short_printer = function
+  | (Int | Bool | Float | Char | Int64 | Str | Named _) as ty -> printer ty
+  | List t -> [%string "(show_list %{short_printer t})"]
+  | Option t -> [%string "(show_option %{short_printer t})"]
+  | Pair (a, b) -> [%string "(show_pair %{short_printer a} %{short_printer b})"]
+  | ty -> name_for printers ty
+;;
+
+(* Code that shows its value to [track]. A polymorphic function such as [seen] cannot take
+   an unboxed value, so each unboxed type has its own function. *)
+let observed ty code =
+  if restricted ty
+  then [%string "(%{name_for observers ty} %{code})"]
+  else [%string "(seen %{short_printer ty} %{code})"]
+;;
+
+(* The definitions that the program uses, each with its name. Writing an observer can add a
+   printer to the list, so [printers] is read last. An observer calls a printer, so the
+   printers come first in the program. *)
+let definitions () =
+  let observers =
+    List.map
+      (fun (ty, name) ->
+         ( [ name ]
+         , [%string
+             "let[@inline never] %{name} (value : %{ty#Ty}) = track (%{short_printer ty} \
+              value); value\n"] ))
+      observers.names
+  in
+  let printers =
+    List.map
+      (fun (ty, name) ->
+         [ name ], [%string "let[@inline never] %{name} = %{printer ty}\n"])
+      printers.names
+  in
+  printers @ observers
+;;
+
+(* Whether the text that [printer] makes depends on the value. *)
+let rec shows = function
+  | Arrow _ | UUnit -> false
+  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool -> true
+  | List _ | Option _ | Or_null _ | Arr _ | Named _ -> true
+  | Pair (first, second) -> shows first || shows second
+  | UTuple component_tys -> List.exists shows component_tys
+;;
+
 (* An int8#, int16# or int32# field takes a whole word, sign extended when the
    record is built at run time and zero extended in static data. Assignment
    writes only the low bytes, so only immutable fields are checked. Bytecode
@@ -53,7 +121,7 @@ let canonical_check fields =
     | _ -> false
   in
   let flat = function
-    | Unboxed _ -> true
+    | Unboxed _ | UBool -> true
     | _ -> false
   in
   let check word { name; ty; is_mutable } =
@@ -66,13 +134,18 @@ let canonical_check fields =
         [%string
           "(let w = Obj.raw_field o %{word#Int} and n = Int64.to_nativeint %{as_int64} \
            in w = n || w = Nativeint.logand n %{mask})"]
+    | UBool when not is_mutable ->
+      Some
+        [%string
+          "Obj.raw_field o %{word#Int} = (match %{field} with #true -> 1n | #false -> 0n)"]
     | _ -> None
   in
+  let stored = List.filter (fun field -> field.ty <> UUnit) fields in
   if !Config.erase || List.exists (fun field -> multiword field.ty) fields
   then None
   else (
     (* A mixed record stores its value fields first. *)
-    let flats, values = List.partition (fun field -> flat field.ty) fields in
+    let flats, values = List.partition (fun field -> flat field.ty) stored in
     let first_flat = List.length values in
     match
       List.mapi (fun k f -> check (first_flat + k) f) flats |> List.filter_map Fun.id
@@ -85,12 +158,13 @@ let canonical_check fields =
            && \" checks})"])
 ;;
 
+let field_decl { name; ty; is_mutable } =
+  [%string {|%{if is_mutable then "mutable " else ""}%{name} : %{ty#Ty}|}]
+;;
+
 let declaration ?parent i decl =
   match decl with
   | Record fields ->
-    let field_decl { name; ty; is_mutable } =
-      [%string {|%{if is_mutable then "mutable " else ""}%{name} : %{ty#Ty}|}]
-    in
     let show { name; ty; _ } = [%string {|"%{name} = " ^ %{printer ty} v.%{name}|}] in
     (* OxCaml requires a layout attribute on records of only boxed and unboxed
        floats. *)
@@ -111,7 +185,8 @@ let declaration ?parent i decl =
       | None -> ""
     in
     [%string "type t%{i#Int} = { %{decls} }%{flatten}\n"]
-    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"%{canonical}|}]
+    ^ [%string
+        {|let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = "{" ^ %{shows} ^ "}"%{canonical}|}]
     ^ "\n"
   | URecord fields ->
     let field_decl (field, field_ty) = [%string "%{field} : %{field_ty#Ty}"] in
@@ -122,16 +197,16 @@ let declaration ?parent i decl =
     in
     let shows = String.concat {| ^ "; " ^ |} (List.map show fields) in
     [%string "type t%{i#Int} = %{hash}{ %{decls} }\n"]
-    ^ [%string {|let show_t%{i#Int} (v : t%{i#Int}) = "#{" ^ %{shows} ^ "}"|}]
+    ^ [%string
+        {|let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = "#{" ^ %{shows} ^ "}"|}]
     ^ "\n"
   | Variant constrs ->
     let constr (c, args) =
-      match args with
-      | [] -> c
-      | _ when List.mem c !Declared.inline_records ->
-        let fields = List.mapi (fun i t -> [%string "r%{i#Int} : %{t#Ty}"]) args in
-        [%string {|%{c} of { %{String.concat "; " fields} }|}]
-      | _ -> [%string {|%{c} of %{String.concat " * " (List.map show_ty args)}|}]
+      match args, inline_fields c args with
+      | [], _ -> c
+      | _, Some fields ->
+        [%string {|%{c} of { %{String.concat "; " (List.map field_decl fields)} }|}]
+      | _, None -> [%string {|%{c} of %{String.concat " * " (List.map show_ty args)}|}]
     in
     let show (c, args) =
       match args with
@@ -147,15 +222,21 @@ let declaration ?parent i decl =
     in
     let alts cs = String.concat " | " (List.map constr cs) in
     let body =
-      match parent with
-      | Some (j, inherited) ->
+      match parent, List.assoc_opt i !Declared.extensions with
+      | Some (j, inherited), _ ->
         let own = List.filter (fun c -> not (List.mem c inherited)) constrs in
         [%string "[ t%{j#Int} | %{alts own} ]"]
-      | None when (fst (List.hd constrs)).[0] = '`' -> [%string "[ %{alts constrs} ]"]
-      | None -> alts constrs
+      | None, Some Extensible -> [%string "..\ntype t%{i#Int} += %{alts constrs}"]
+      | None, Some Exception ->
+        String.concat
+          "\n"
+          ("exn" :: List.map (fun c -> [%string "exception %{constr c}"]) constrs)
+      | None, None when (fst (List.hd constrs)).[0] = '`' ->
+        [%string "[ %{alts constrs} ]"]
+      | None, None -> alts constrs
     in
     let shows = String.concat " | " (List.map show constrs) in
     [%string
       "type t%{i#Int} = %{body}\n\
-       let show_t%{i#Int} (v : t%{i#Int}) = match v with %{shows}\n"]
+       let[@inline never] show_t%{i#Int} (v : t%{i#Int}) = match v with %{shows}\n"]
 ;;

@@ -16,6 +16,7 @@ type backend =
   ; heap : string
   }
 
+let no_warnings = [ "-w"; "-a"; "-alert"; "-all" ]
 let compiler b = List.hd b.argv
 let is_toplevel b = Filename.basename (compiler b) = "ocaml"
 let toggles b = Text.contains b.name "-toggles"
@@ -51,13 +52,16 @@ let switch_bin switch =
 
 (* NEON builtins compile to instructions, but the object file still names
    their symbols, so the linker needs empty definitions. Built once. *)
+let neon_stub_definitions symbols =
+  String.concat "" (List.map (Printf.sprintf "void %s(void) {}\n") symbols)
+;;
+
 let neon_stubs =
   lazy
     (let dir = Filename.temp_dir "fuzzycaml" "neon" in
      let c = Filename.concat dir "neon_stubs.c" in
      let o = Filename.concat dir "neon_stubs.o" in
-     Out_channel.with_open_bin c (fun oc ->
-       List.iter (fun s -> Printf.fprintf oc "void %s(void) {}\n" s) (Neon.symbols ()));
+     Files.write_file c (neon_stub_definitions (Neon.symbols ()));
      if Sys.command (Filename.quote_command "cc" [ "-c"; c; "-o"; o ]) <> 0
      then failwith "could not compile the NEON stubs";
      o)
@@ -196,17 +200,16 @@ let extra () =
         })
 ;;
 
-let effect_syntax ~ox backends =
-  (not ox)
-  && List.for_all
-       (fun b ->
-          match read_process [| compiler b; "-vnum" |] with
-          | Some v ->
-            (match String.split_on_char '.' (String.trim v) with
-             | major :: minor :: _ -> (int_of_string major, int_of_string minor) >= (5, 3)
-             | _ -> false)
-          | None -> false)
-       backends
+let effect_syntax backends =
+  List.for_all
+    (fun b ->
+       match read_process [| compiler b; "-vnum" |] with
+       | Some v ->
+         (match String.split_on_char '.' (String.trim v) with
+          | major :: minor :: _ -> (int_of_string major, int_of_string minor) >= (5, 3)
+          | _ -> false)
+       | None -> false)
+    backends
 ;;
 
 let is_bytecode b =
@@ -231,6 +234,7 @@ let probes =
     ; source = "let f () = Atomic.Array.fetch_and_add (Atomic.Array.make 4 0) 1 2"
     ; ox_syntax = false
     }
+  ; { feature = "float16"; source = "let kind = Bigarray.float16"; ox_syntax = false }
   ; { feature = "popcount"
     ; source = "let f x = Int.popcount x + Int.leading_zeros x + Int.trailing_zeros x"
     ; ox_syntax = false
@@ -245,28 +249,97 @@ let probes =
 (* The probes that the ocamlc next to every backend's compiler accepts. An
    upstream compiler only builds erased programs, so it is not asked about
    OxCaml syntax. *)
-let probe backends =
+let compiles compiler flags source =
   Files.with_temp_dir "probe"
   @@ fun dir ->
   let file = Filename.concat dir "probe.ml" in
+  Files.write_file file source;
+  Sys.command
+    (Filename.quote_command
+       ~stdout:"/dev/null"
+       ~stderr:"/dev/null"
+       compiler
+       (flags @ no_warnings @ [ "-c"; file ]))
+  = 0
+;;
+
+let probe backends =
   let bins =
     List.sort_uniq compare (List.map (fun b -> Filename.dirname (compiler b)) backends)
   in
-  let compiles source bin =
-    Files.write_file file source;
-    Sys.command
-      (Filename.quote_command
-         ~stdout:"/dev/null"
-         ~stderr:"/dev/null"
-         (Filename.concat bin "ocamlc")
-         [ "-c"; "-w"; "-a"; "-o"; Filename.concat dir "probe.cmo"; file ])
-    = 0
-  in
+  let compiles source bin = compiles (Filename.concat bin "ocamlc") [] source in
   let ox_bins = List.filter (compiles "let x = #1.") bins in
-  List.filter_map
-    (fun probe ->
-       if List.for_all (compiles probe.source) (if probe.ox_syntax then ox_bins else bins)
-       then Some probe.feature
-       else None)
-    probes
+  let has_flambda bin =
+    match read_process [| Filename.concat bin "ocamlopt"; "-config" |] with
+    | None -> false
+    | Some config ->
+      List.exists (Text.contains config) [ "flambda: true"; "flambda2: true" ]
+  in
+  (if List.for_all has_flambda bins then [ "ordered_reads" ] else [])
+  @ List.filter_map
+      (fun probe ->
+         if
+           List.for_all
+             (compiles probe.source)
+             (if probe.ox_syntax then ox_bins else bins)
+         then Some probe.feature
+         else None)
+      probes
+;;
+
+(* Some OxCaml compilers reject correct programs when they are given [flag]. Each
+   [source] is such a program, so a compiler that accepts it can keep the flag. *)
+type flag_probe =
+  { flag : string
+  ; with_flags : string list
+  ; source : string
+  }
+
+let unboxed_returns =
+  { flag = "-dcmm-invariants"
+  ; with_flags = []
+  ; source =
+      "let[@inline never] swap x y = #(y, x)\n\
+       let swapped x = let #(a, b) = swap x (x + 1) in a - b\n\
+       let[@inline never] nothing (_ : int) : unit# = #()\n\
+       let one x = match nothing x with #() -> 1"
+  }
+;;
+
+let reaper_probes =
+  let local_module =
+    "let () = let module M = struct let f a = a + 1 end in print_int (M.f 1)"
+  in
+  [ { flag = "-dcmm-invariants"
+    ; with_flags = [ "-O3"; "-flambda2-reaper" ]
+    ; source =
+        "let v = if (let[@inline never] rec go n = if n <= 0 then false else go (n - 1) \
+         in go 1) then 0 else 0\n\
+         let () = print_int v"
+    }
+  ; { flag = "-flambda2-expert-phantom-lets"
+    ; with_flags = [ "-O4"; "-g" ]
+    ; source = local_module
+    }
+  ; { flag = "-gdwarf-may-alter-codegen-experimental"
+    ; with_flags = [ "-O4"; "-g"; "-gdwarf-may-alter-codegen" ]
+    ; source = local_module
+    }
+  ]
+;;
+
+let accepts =
+  let known = Hashtbl.create 8 in
+  fun compiler probe ->
+    match Hashtbl.find_opt known (compiler, probe) with
+    | Some accepted -> accepted
+    | None ->
+      let accepted = compiles compiler (probe.flag :: probe.with_flags) probe.source in
+      Hashtbl.add known (compiler, probe) accepted;
+      accepted
+;;
+
+let rejected_flags compiler probes =
+  List.filter (fun probe -> not (accepts compiler probe)) probes
+  |> List.map (fun probe -> probe.flag)
 ;;

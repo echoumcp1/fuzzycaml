@@ -6,13 +6,16 @@ open Literal
 open Env
 
 (* Additions to [ticks] commute, so the total only changes if a compiler drops or repeats
-   one. They are only used outside functions and where nothing else can raise or perform,
-   so evaluation order cannot change the result. *)
+   one. They are only used outside functions that may run more than once or later, and
+   where nothing else can raise or perform, so evaluation order cannot change the
+   result. *)
 let effectful ctx env ty gen =
   let expr = gen.expr in
-  let ticked t () =
+  let ticked_in env t () =
     [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{expr env t})"]
   in
+  let ticked = ticked_in env in
+  let raising_ticked = ticked_in (raising_operand_env env) in
   let value = not (restricted ty) in
   [ ticked ty ]
   @ (if value
@@ -56,7 +59,7 @@ let effectful ctx env ty gen =
                 [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{nonzero ctx})"])
             ]
         in
-        let numerator = choose ctx [ (fun () -> "0"); ticked Int ] in
+        let numerator = choose ctx [ (fun () -> "0"); raising_ticked Int ] in
         [%string
           "(try %{numerator} %{op} %{denominator} with Division_by_zero -> %{expr env \
            Int})"])
@@ -75,15 +78,15 @@ let effectful ctx env ty gen =
             ]
         in
         [%string
-          "(try %{fn} %{ticked Int64 ()} %{denominator} with Division_by_zero -> %{expr \
-           env Int64})"])
+          "(try %{fn} %{raising_ticked Int64 ()} %{denominator} with Division_by_zero -> \
+           %{expr env Int64})"])
     ]
   | _ -> []
 ;;
 
 let forms ctx env ty gen =
   boost
-    (if on "effargs"
+    (if on "side_effects"
      then
        gate
          ((not (handles_exit env)) && (not env.in_fun) && env.handled_effects = [])

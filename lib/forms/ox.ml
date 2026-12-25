@@ -28,8 +28,11 @@ let unboxed_and_mutable ctx env ty gen =
          let components = List.map (fun t -> fresh ctx "u", t) component_tys in
          let names = String.concat ", " (List.map fst components) in
          let hash = unboxed_hash () in
+         (* Without the type, OxCaml rejects a tuple of addressable parts from a function such
+            as [fun (type a : (void addressable & void addressable)) (x : a) -> x]. *)
          [%string
-           "(let %{hash}(%{names}) = %{tuple} in %{expr (bind_all env components) ty})"])
+           "(let (%{hash}(%{names}) : %{utuple_ty#Ty}) = %{tuple} in %{expr (bind_all \
+            env components) ty})"])
      ]
    else [])
   @ (if on "or_null"
@@ -65,23 +68,23 @@ let unboxed_and_mutable ctx env ty gen =
     | _ -> true
   then
     [ (fun () ->
-        let var = fresh ctx "mu" in
+        let mutable_var = new_mutable_var ctx ty ~let_mutable:true in
         let loop_var = fresh ctx "i" in
-        (* Erased, the mutable is a ref. *)
-        let read = ox_syntax var ("!" ^ var) in
+        (* The loop overwrites the mutable variable after each step, so an assignment to
+           it inside the step would hardly show. *)
+        let mutable_var_in_step = { mutable_var with assignable = false } in
         let loop_env =
-          { (bind env loop_var Int) with mutables = (read, ty) :: env.mutables }
+          { (bind_varying env loop_var Int) with
+            mutable_vars = mutable_var_in_step :: env.mutable_vars
+          }
         in
         let step = expr loop_env ty in
         let count = expr env Int in
         let init = expr env ty in
-        ox_syntax
-          [%string
-            "(let mutable %{var} : %{ty#Ty} = %{init} in for %{loop_var} = 0 to \
-             (%{count} land 7) do %{var} <- %{step} done; %{var})"]
-          [%string
-            "(let %{var} = ref (%{init} : %{ty#Ty}) in for %{loop_var} = 0 to (%{count} \
-             land 7) do %{var} := %{step} done; !%{var})"])
+        [%string
+          "(%{declare_mutable_var mutable_var init}for %{loop_var} = 0 to (%{count} land \
+           7) do %{assign_mutable_var mutable_var step} done; %{read_mutable_var \
+           mutable_var})"])
     ]
   else []
 ;;

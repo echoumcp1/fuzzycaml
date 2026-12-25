@@ -8,9 +8,9 @@ open Pattern
 open Env
 
 (* A variable bound by matching a local value is local too, unless it is
-   immediate. *)
+   immediate. A closure that reads a field captures the whole local record. *)
 let bind_part local env var var_ty =
-  if local && not (immediate var_ty)
+  if local && ((not (immediate var_ty)) || String.contains var '.')
   then bind_local env var var_ty
   else bind env var var_ty
 ;;
@@ -62,7 +62,7 @@ let application ctx env ty gen =
 let applied_lambda ctx env ty gen =
   let param_ty, arg = gen.of_shape env (Any all_types) in
   let param = fresh ctx "x" in
-  let body = gen.expr (bind (closure env) param param_ty) ty in
+  let body = gen.expr (bind (called_once env) param param_ty) ty in
   [%string "((fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg})"]
 ;;
 
@@ -126,8 +126,8 @@ let accumulating_recursion ctx env ty gen =
   let fn = fresh ctx "go" in
   let count = fresh ctx "n" in
   let acc = fresh ctx "acc" in
-  let env = closure env in
-  let body_env = bind (bind env count Int) acc ty in
+  let body_env = bind_varying (bind_varying (closure env) count Int) acc ty in
+  let env = operand_env env in
   let values = not (restricted ty) in
   let step = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"]; expr body_env ty ] in
   let call =
@@ -158,19 +158,20 @@ let non_tail_recursion ctx env ty gen =
       [ [%string "(%{count_expr} land 15)"] ]
   in
   let inner = Calls.call ctx ~values fn [ [%string "(%{count} - 1)"] ] in
-  let step = expr (bind (bind env count Int) result ty) ty in
+  let step = expr (bind_varying (bind_varying env count Int) result ty) ty in
   let base = expr (bind env count Int) ty in
   [%string
     "(let%{recursion_attribute ctx} rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} \
      <= 0 then %{base} else (let %{result} : %{ty#Ty} = %{inner} in %{step}) in %{call})"]
 ;;
 
-let exit_handler env ty gen =
+let exit_handler ctx env ty gen =
   let expr = gen.expr in
   if on "exits"
-  then (
-    let body = expr { env with in_try = true } ty in
-    [%string "(try %{body} with Exit -> %{expr env ty})"])
+  then
+    with_rollback ctx env (fun restore ->
+      let body = expr { env with in_try = true } ty in
+      [%string "(try %{body} with Exit -> %{restore}%{expr env ty})"])
   else [%string "(if %{expr env Bool} then %{expr env ty} else %{expr env ty})"]
 ;;
 
@@ -193,7 +194,178 @@ let match_in_match ctx env gen ~variants decl =
   [%string "(match Sys.opaque_identity %{expr env (Named inner_decl)} with %{arms})"]
 ;;
 
-let pattern_match ctx env ty gen =
+let match_arms ?p ctx env scrutinee_ty ~max_arms ~constants ~bind ~guard ~result =
+  let earlier_patterns = ref [] in
+  let arm () =
+    let { text; bound; example } =
+      if flip ~p:0.1 ctx && !earlier_patterns <> []
+      then pick ctx !earlier_patterns
+      else (
+        let drawn = pattern ~at_root:true ~constants ctx scrutinee_ty 3 ~binds:true in
+        earlier_patterns := drawn :: !earlier_patterns;
+        drawn)
+    in
+    let arm_env =
+      List.fold_left (fun env (var, var_ty) -> bind env var var_ty) env bound
+    in
+    let guard = if flip ~p:0.3 ctx then [%string " when %{guard arm_env}"] else "" in
+    [%string "| %{text}%{guard} -> %{result arm_env}"], example
+  in
+  List.split (repeat ?p ctx 1 max_arms (fun _ -> arm ()))
+;;
+
+(* Without a catch-all the match may fail, so a Match_failure handler goes around it. *)
+let total_match ctx env scrutinee_ty ~bind ~result ~arms =
+  if flip ~p:0.6 ctx
+  then (
+    let var = fresh ctx "m" in
+    let other = result (bind env var scrutinee_ty) in
+    fun scrutinee -> [%string "(match %{scrutinee} with %{arms} | %{var} -> %{other})"])
+  else (
+    let failed = result env in
+    fun scrutinee ->
+      [%string
+        "(try (match %{scrutinee} with %{arms}) with Match_failure _ -> %{failed})"])
+;;
+
+(* Compilers evaluate the parts of a matched tuple in different orders. When that could change
+   the output, the tuple is bound to a variable first. *)
+let ordered_scrutinee ctx scrutinee_ty scrutinee =
+  match scrutinee_ty with
+  | (Pair _ | UTuple _) when shows_order ctx scrutinee ->
+    let var = fresh ctx "s" in
+    [%string "(let %{var} : %{scrutinee_ty#Ty} = %{scrutinee} in %{var})"]
+  | _ -> scrutinee
+;;
+
+(* Types whose matches the compiler turns into comparisons of constants or array lengths. *)
+let constant_scrutinee ctx =
+  let numbers =
+    [ Float; Int64 ]
+    @ if !ox_mode && on "numbers" then List.filter has_constants newer_numbers else []
+  in
+  let only tys = Any { value_types with only = Some tys } in
+  let boxed = List.filter (fun ty -> not (restricted ty)) in
+  let scalars = pick ctx [ numbers; [ Char ] ] in
+  let compared = function
+    | UBool -> true
+    | ty -> has_constants ty
+  in
+  let declared =
+    List.filter_map
+      (fun (decl, decl_def) ->
+         let part_tys =
+           match decl_def with
+           | Record fields -> List.map (fun (field : record_field) -> field.ty) fields
+           | URecord fields -> List.map snd fields
+           | Variant constructors -> List.concat_map snd constructors
+         in
+         if List.exists compared part_tys then Some (Named decl) else None)
+      (indexed_decls ctx)
+  in
+  let pair ty = if restricted ty then UTuple [ ty; ty ] else Pair (ty, ty) in
+  let drawn shape () = draw_ty ctx shape in
+  choose
+    ctx
+    ([ drawn (only scalars)
+     ; drawn (only scalars)
+     ; drawn (Option_of (only (boxed scalars)))
+     ; drawn (Pair_of (only (boxed scalars), only (boxed scalars)))
+     ; (fun () -> pair (draw_ty ctx (only (boxed scalars))))
+     ]
+     @ (if declared = [] then [] else [ (fun () -> pick ctx declared) ])
+     @ (if !ox_mode && on "utuples"
+        then [ (fun () -> pair (draw_ty ctx (only scalars))) ]
+        else [])
+     @ (if !ox_mode && on "ubools" then [ (fun () -> UBool) ] else [])
+     @
+     if on "arrays" then [ drawn (Arr_of 1); drawn (Arr_of 1); drawn (Arr_of 1) ] else []
+    )
+;;
+
+let rec holds_array ctx = function
+  | Arr _ -> true
+  | List ty | Option ty | Or_null ty -> holds_array ctx ty
+  | Pair (first, second) -> holds_array ctx first || holds_array ctx second
+  | UTuple tys -> List.exists (holds_array ctx) tys
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | URecord fields -> List.exists (fun (_, ty) -> holds_array ctx ty) fields
+     | Record _ | Variant _ -> false)
+  | _ -> false
+;;
+
+type constant_match =
+  { scrutinee_ty : ty
+  ; subject : string (* names the scrutinee in arms that match on it again *)
+  ; code : string -> string (* the match on a given scrutinee *)
+  ; examples : (unit -> string) list
+  }
+
+let draw_constant_match ctx env ty gen =
+  let scrutinee_ty = constant_scrutinee ctx in
+  let subject = fresh ctx "s" in
+  let constants = ref [] in
+  let results = ref [] in
+  let examples = ref [] in
+  (* Generated reads expect an array with at least one element, but an example can be empty,
+     so arms do not use a variable that holds an array. *)
+  let bind env var var_ty = if holds_array ctx var_ty then env else bind env var var_ty in
+  let rec different_literal attempts =
+    let drawn = literal ctx ty in
+    if attempts > 0 && List.mem drawn !results
+    then different_literal (attempts - 1)
+    else (
+      results := drawn :: !results;
+      drawn)
+  in
+  let rec matched env ~nests =
+    let result env =
+      if flip ~p:0.12 ctx
+      then gen.expr env ty
+      else if nests && flip ~p:0.1 ctx
+      then matched env ~nests:false subject
+      else different_literal 3
+    in
+    let arms, arm_examples =
+      match_arms
+        ~p:0.85
+        ctx
+        env
+        scrutinee_ty
+        ~max_arms:8
+        ~constants
+        ~bind
+        ~guard:(fun env -> gen.leaf env Bool)
+        ~result
+    in
+    examples := arm_examples @ !examples;
+    total_match ctx env scrutinee_ty ~bind ~result ~arms:(String.concat " " arms)
+  in
+  let code = matched env ~nests:true in
+  { scrutinee_ty; subject; code; examples = !examples }
+;;
+
+let example_value ctx example =
+  let value = example () in
+  if flip ~p:0.3 ctx then hidden value else value
+;;
+
+(* A value drawn like any other almost never equals a constant in the patterns, so most
+   matches get an example of one of their patterns. *)
+let constant_match ctx env ty gen =
+  let { scrutinee_ty; subject; code; examples } = draw_constant_match ctx env ty gen in
+  let value =
+    if flip ~p:0.1 ctx
+    then ordered_scrutinee ctx scrutinee_ty (gen.expr env scrutinee_ty)
+    else [%string "(%{example_value ctx (pick ctx examples)} : %{scrutinee_ty#Ty})"]
+  in
+  if Text.mentions (code "") subject
+  then [%string "(let %{subject} = %{value} in %{code subject})"]
+  else code value
+;;
+
+let pattern_match ctx env ty gen ~restore =
   let expr = gen.expr in
   let named =
     candidates ctx env (function
@@ -227,36 +399,42 @@ let pattern_match ctx env ty gen =
       (if exn_arm then { env with in_try = true } else env)
       (Any all_types)
   in
-  let arm () =
-    let pattern, bound = pattern ~at_root:true ctx scrutinee_ty 3 ~binds:true in
-    let arm_env =
-      List.fold_left (fun env (var, var_ty) -> bind_part local env var var_ty) env bound
-    in
-    let guard = if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else "" in
-    [%string "| %{pattern}%{guard} -> %{expr arm_env ty}"]
+  let scrutinee =
+    match scrutinee_ty with
+    | Pair _ when tuple -> scrutinee
+    | _ -> ordered_scrutinee ctx scrutinee_ty scrutinee
   in
-  let arms = List.init (int_in ctx 1 4) (fun _ -> arm ()) in
+  let arms, _ =
+    match_arms
+      ctx
+      env
+      scrutinee_ty
+      ~max_arms:3
+      ~constants:(ref [])
+      ~bind:(bind_part local)
+      ~guard:(fun arm_env -> expr arm_env Bool)
+      ~result:(fun arm_env -> expr arm_env ty)
+  in
   let in_arm = exn_arm && (not local) && not (restricted scrutinee_ty) in
   let arms =
     String.concat
       " "
-      (if in_arm then arms @ [ [%string "| exception Exit -> %{expr env ty}"] ] else arms)
+      (if in_arm
+       then arms @ [ [%string "| exception Exit -> %{restore}%{expr env ty}"] ]
+       else arms)
   in
   let whole =
-    if flip ~p:0.6 ctx
-    then (
-      let var = fresh ctx "m" in
-      [%string
-        "(match %{scrutinee} with %{arms} | %{var} -> %{expr (bind_part local env var \
-         scrutinee_ty) ty})"])
-    else
-      (* Without a catch-all the match may fail, so a Match_failure handler goes
-         around it. *)
-      [%string
-        "(try (match %{scrutinee} with %{arms}) with Match_failure _ -> %{expr env ty})"]
+    total_match
+      ctx
+      env
+      scrutinee_ty
+      ~arms
+      ~bind:(bind_part local)
+      ~result:(fun arm_env -> expr arm_env ty)
+      scrutinee
   in
   if exn_arm && not in_arm
-  then [%string "(try %{whole} with Exit -> %{expr env ty})"]
+  then [%string "(try %{whole} with Exit -> %{restore}%{expr env ty})"]
   else whole
 ;;
 
@@ -295,7 +473,7 @@ let list_fold ctx env ty gen =
   let acc = fresh ctx "acc" in
   let elem = fresh ctx "x" in
   let init = expr env ty in
-  let step = expr (bind (bind (closure env) acc ty) elem elem_ty) ty in
+  let step = expr (bind_varying (bind_varying (closure env) acc ty) elem elem_ty) ty in
   [%string
     "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem} : %{elem_ty#Ty}) -> %{step}) \
      %{init} %{list})"]
@@ -346,7 +524,7 @@ let array_reads ctx env ty gen =
       is_num ty
       ||
       match ty with
-      | Arr _ -> true
+      | Arr _ | UBool -> true
       | UTuple component_tys -> on "arrays" && array_product component_tys
       | Named _ -> array_elem ctx ty
       | _ -> false
@@ -377,8 +555,8 @@ let variant_upcasts env ty gen =
 ;;
 
 (* Both branches are equal, so the optimizer can join them. *)
-let same_branches env ty gen =
-  if on "samebranch"
+let identical_branches env ty gen =
+  if on "identical_branches"
   then
     [ (fun () ->
         let condition = gen.expr env Bool in
@@ -396,7 +574,9 @@ let guard_writes ctx env ty gen =
   let record = fresh ctx "s" in
   let inner = pure env in
   let arm () =
-    let pattern, bound = pattern ~at_root:true ctx (Named decl) 3 ~binds:true in
+    let { text = pattern; bound; _ } =
+      pattern ~at_root:true ctx (Named decl) 3 ~binds:true
+    in
     let arm_env = bind_all inner bound in
     let guard =
       if flip ~p:0.7 ctx
@@ -425,8 +605,10 @@ let generic ctx env ty gen =
   ; (fun () -> pair_destructure ctx env ty gen)
   ; (fun () -> accumulating_recursion ctx env ty gen)
   ; (fun () -> non_tail_recursion ctx env ty gen)
-  ; (fun () -> exit_handler env ty gen)
-  ; (fun () -> pattern_match ctx env ty gen)
+  ; (fun () -> exit_handler ctx env ty gen)
+  ; (fun () ->
+      with_rollback ctx env (fun restore -> pattern_match ctx env ty gen ~restore))
+  ; (fun () -> constant_match ctx env ty gen)
   ]
   @ (if restricted ty
      then []
@@ -443,10 +625,12 @@ let generic ctx env ty gen =
   @ array_reads ctx env ty gen
   @ Ox.forms ctx env ty gen
   @ Layouts.forms ctx env ty gen
-  @ gate env.in_try [ (fun () -> raise_at ctx ty) ]
+  @ gate
+      env.in_try
+      [ (fun () -> Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)) ]
   @ Locals.forms ctx env ty gen
   @ Partial.forms ctx env ty gen
-  @ Ticks.forms ctx env ty gen
+  @ Side_effects.forms ctx env ty gen
   @ Effects.forms ctx env ty gen
   @ Laziness.forms ctx env ty gen
   @ Letops.forms ctx env ty gen
@@ -457,13 +641,19 @@ let generic ctx env ty gen =
   @ Atomics.forms ctx env ty gen
   @ Objects.forms ctx env ty gen
   @ Bigarrays.forms ctx env ty gen
+  @ Memory.forms ctx env ty gen
   @ Arrayops.forms ctx env ty gen
   @ Comprehensions.forms ctx env ty gen
   @ Simd.forms ctx env ty gen
   @ Functors.forms ctx env ty gen
+  @ Rec_modules.forms ctx env ty gen
+  @ Includes.forms ctx env ty gen
   @ Stress.forms ctx env ty gen
   @ Polyvariants.forms ctx env ty gen
   @ Exceptions.forms ctx env ty gen
-  @ boost (same_branches env ty gen)
+  @ Inline_records.forms ctx env ty gen
+  @ boost (identical_branches env ty gen)
   @ Loops.forms ctx env ty gen
+  @ Assigns.forms ctx env ty gen
+  @ Live_across.forms ctx env ty gen
 ;;

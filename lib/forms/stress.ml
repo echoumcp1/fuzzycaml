@@ -6,7 +6,7 @@ open Env
 open Bindings
 
 (* Many ints and floats live across an opaque call, so some must be spilled. *)
-let pressure ctx env ty gen =
+let register_pressure ctx env ty gen =
   let expr = gen.expr in
   let count = int_in ctx 8 20 in
   let vars =
@@ -46,14 +46,17 @@ let many_args ctx env ty gen =
   let expr = gen.expr in
   let fn = fresh ctx "go" in
   let remaining = fresh ctx "n" in
-  let env = closure env in
   let first_count = fresh ctx "m" in
   let narrow = int_in ctx 9 14 in
   let wide = if flip ~p:0.25 ctx then int_in ctx 1 200 else 0 in
   let first_args =
     List.init narrow (fun _ ->
       let var_ty, value =
-        gen.of_shape ~candidates:[ Int; Float ] ~p:0.67 env (Any first_order_types)
+        gen.of_shape
+          ~candidates:[ Int; Float ]
+          ~p:0.67
+          (operand_env env)
+          (Any first_order_types)
       in
       { var = fresh ctx "b"; var_ty; value })
     @ List.init wide (fun _ ->
@@ -61,7 +64,7 @@ let many_args ctx env ty gen =
       { var = fresh ctx "b"; var_ty; value = Literal.literal ctx var_ty })
   in
   let params = List.map (fun arg -> fresh ctx "a", arg.var_ty) first_args in
-  let body_env = bind_all (bind env remaining Int) params in
+  let body_env = bind_all (bind (closure env) remaining Int) params in
   (* Recursive calls mostly pass parameters through, to keep programs small. *)
   let arg index arg_ty =
     let same_type = List.filter (fun (_, t') -> t' = arg_ty) params in
@@ -76,16 +79,16 @@ let many_args ctx env ty gen =
          { var = fresh ctx "b"; var_ty; value })
       params
   in
-  let outer_lets = lets first_args in
-  let outer_args = String.concat " " (first_count :: names first_args) in
-  let inner_lets = lets inner_args in
+  let outer_lets, first_operands = Bindings.operands ctx first_args in
+  let outer_args = String.concat " " (first_count :: first_operands) in
+  let inner_lets, inner_operands = Bindings.operands ctx inner_args in
   let recursive_args =
-    String.concat " " ([%string "(%{remaining} - 1)"] :: names inner_args)
+    String.concat " " ([%string "(%{remaining} - 1)"] :: inner_operands)
   in
   let head =
     choose ctx [ (fun () -> fn); (fun () -> [%string "(%{fn} [@inlined never])"]) ]
   in
-  let count_expr = expr env Int in
+  let count_expr = expr (operand_env env) Int in
   let base = expr body_env ty in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let decls = param_decls params in
@@ -210,7 +213,7 @@ let gc ctx env ty gen =
 
 (* A collection promotes a block, which then holds a younger value, so the store
    must record it for the next collection to find. *)
-let barrier ctx env ty gen =
+let write_barrier ctx env ty gen =
   let expr = gen.expr in
   let stored () = [%string "(%{expr env ty} : %{ty#Ty})"] in
   let array () =
@@ -246,47 +249,43 @@ let barrier ctx env ty gen =
 ;;
 
 (* The runtime copies, measures, weakly holds or finalises [x], walking it by its
-   layout. *)
+   layout. The address of a constant extension constructor is its identity, so
+   those are not copied. *)
 let walk ctx x ty =
+  let copyable = not (is_extension ty) in
   choose
     ctx
-    [ (fun () ->
-        [%string
-          "(if Obj.is_block (Obj.repr %{x}) then (Obj.obj (Obj.dup (Obj.repr %{x})) : \
-           %{ty#Ty}) else %{x})"])
-    ; (fun () -> [%string "(ignore (Obj.reachable_words (Obj.repr %{x})); %{x})"])
-    ; (fun () ->
-        let get = pick ctx [ "Weak.get"; "Weak.get_copy" ] in
-        [%string
-          "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); Gc.full_major (); match \
-           %{get} w 0 with Some y -> y | None -> %{x})"])
-    ; (fun () ->
-        [%string
-          "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in Gc.full_major (); match \
-           Ephemeron.K1.query e k with Some y -> y | None -> %{x})"])
-      (* Some values cannot be finalised, and when the finaliser runs depends on
+    (gate
+       copyable
+       [ (fun () ->
+           [%string
+             "(if Obj.is_block (Obj.repr %{x}) then (Obj.obj (Obj.dup (Obj.repr %{x})) : \
+              %{ty#Ty}) else %{x})"])
+       ]
+     @ [ (fun () -> [%string "(ignore (Obj.reachable_words (Obj.repr %{x})); %{x})"])
+       ; (fun () ->
+           let get =
+             pick ctx ("Weak.get" :: (if copyable then [ "Weak.get_copy" ] else []))
+           in
+           [%string
+             "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); Gc.full_major (); \
+              match %{get} w 0 with Some y -> y | None -> %{x})"])
+       ; (fun () ->
+           [%string
+             "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in Gc.full_major (); \
+              match Ephemeron.K1.query e k with Some y -> y | None -> %{x})"])
+         (* Some values cannot be finalised, and when the finaliser runs depends on
          the backend, so it does nothing visible. *)
-    ; (fun () ->
-        [%string
-          "((try Gc.finalise (fun v -> ignore (Sys.opaque_identity v)) %{x} with \
-           Invalid_argument _ -> ()); %{x})"])
-    ]
+       ; (fun () ->
+           [%string
+             "((try Gc.finalise (fun v -> ignore (Sys.opaque_identity v)) %{x} with \
+              Invalid_argument _ -> ()); %{x})"])
+       ])
 ;;
 
 let walked ctx env ty gen =
   let x = fresh ctx "x" in
   [%string "(let %{x} : %{ty#Ty} = %{gen.expr env ty} in %{walk ctx x ty})"]
-;;
-
-(* A copy of a closure holds copies of what it captures, and what that is
-   depends on what the backend keeps in the closure rather than in a static
-   symbol. Declared types hold no functions. *)
-let rec closure_free = function
-  | Arrow _ -> false
-  | List t | Option t | Arr t | Or_null t -> closure_free t
-  | Pair (a, b) -> closure_free a && closure_free b
-  | UTuple tys -> List.for_all closure_free tys
-  | Int | Bool | Float | Char | Int64 | Str | Named _ | Num _ | Unboxed _ -> true
 ;;
 
 (* Marshal walks [x] by its layout to copy it, and refuses mixed blocks, which
@@ -347,7 +346,7 @@ let interrupted env ty gen = [%string "(attempt (fun () -> %{gen.expr (pure env)
 
 let forms ctx env ty gen =
   let value = not (restricted ty) in
-  (if first_order ty then [ (fun () -> pressure ctx env ty gen) ] else [])
+  (if first_order ty then [ (fun () -> register_pressure ctx env ty gen) ] else [])
   @ (if value && on "manyargs" then [ (fun () -> many_args ctx env ty gen) ] else [])
   (* Inside a function, the loop could run once per call. *)
   @ (if value && on "tailcalls" && not env.in_fun
@@ -362,16 +361,17 @@ let forms ctx env ty gen =
            (fun () -> [%string "(collect %{gen.expr env ty})"])
          ]
        else [])
-  @ (if on "gc" then barrier ctx env ty gen else [])
+  @ (if on "gc" then write_barrier ctx env ty gen else [])
   @ (let decls = mixed_records ctx in
      (if on "gc" && decls <> []
       then [ (fun () -> walked_mixed ctx env ty gen decls ~walk) ]
       else [])
      @
+     let decls = List.filter (fun decl -> marshalable (Named decl)) decls in
      if on "marshal" && decls <> []
      then [ (fun () -> walked_mixed ctx env ty gen decls ~walk:marshal) ]
      else [])
-  @ (if value && on "marshal" && closure_free ty
+  @ (if value && on "marshal" && marshalable ty
      then [ (fun () -> marshaled ctx env ty gen) ]
      else [])
   @ boost

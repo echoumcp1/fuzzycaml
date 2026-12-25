@@ -11,15 +11,28 @@ let unboxed_records : bool array ref = ref [||]
 let extended_variants : (int * int) list ref = ref []
 
 (* Pairs (i, j) where unboxed record type [j] has the fields of record type [i]. *)
-let unboxed_twins : (int * int) list ref = ref []
+let unboxed_versions : (int * int) list ref = ref []
 
-(* Variant constructors declared with an inline record. *)
-let inline_records : string list ref = ref []
+(* For each constructor with an inline record, which of its fields are mutable. *)
+let inline_records : (string * bool list) list ref = ref []
+
+type extension =
+  | Extensible
+  | Exception
+
+(* The variants that are declared as an extensible type or as exceptions. *)
+let extensions : (int * extension) list ref = ref []
+
+(* For each declared type, whether it can contain a function or an extension constructor.
+   [Ty.marshalable] says why those must not be marshaled. *)
+let unmarshalable : bool array ref = ref [||]
 
 let reset () =
   not_first_order := [||];
   unboxed_records := [||];
   extended_variants := [];
-  unboxed_twins := [];
-  inline_records := []
+  unboxed_versions := [];
+  inline_records := [];
+  extensions := [];
+  unmarshalable := [||]
 ;;

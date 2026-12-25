@@ -20,6 +20,8 @@ let rec kind ctx ty =
   | Unboxed UInt32 -> "bits32"
   | Unboxed UInt64 -> "bits64"
   | Unboxed UNativeint -> "word"
+  | UBool -> "bits8"
+  | UUnit -> "void"
   | UTuple component_tys -> product (List.map (kind ctx) component_tys)
   | Or_null _ -> "value_or_null"
   | Named decl ->
@@ -52,21 +54,17 @@ let bound ctx env gen prefix var_ty =
 ;;
 
 let unboxed_shape ctx =
-  let numbers =
-    if on "numbers"
-    then List.map (fun number -> Unboxed number) unboxed_numbers
-    else [ unboxed_float ]
-  in
   pick
     ctx
-    ([ Any { all_types with only = Some numbers } ]
+    ([ Any { all_types with only = Some (unboxed_scalars ()) } ]
      @ (if on "utuples" then [ UTuple_of [ Any all_types; Any all_types ] ] else [])
      @ if on "or_null" then [ Or_null_of (Any value_types) ] else [])
 ;;
 
 (* Most types are values, where these forms show little. At a value type
    [form] builds an unboxed value instead, and a branch on its printed form
-   makes a wrong one change the output. *)
+   makes a wrong one change the output. A type made only of [unit#] has one
+   value, so it gets no branch. *)
 let at_unboxed form ctx env ty gen =
   if restricted ty
   then form ctx env ty gen
@@ -76,21 +74,25 @@ let at_unboxed form ctx env ty gen =
     let value = form ctx env unboxed_ty gen in
     let env = bind env var unboxed_ty in
     let body = gen.expr env ty in
-    if !checks_on
+    let has_one_value = List.for_all (( = ) UUnit) (leaves ctx unboxed_ty) in
+    if !checks_on && not has_one_value
     then (
       let other = gen.expr env ty in
       [%string
-        "(let %{var} : %{unboxed_ty#Ty} = %{value} in if Hashtbl.hash (%{printer \
+        "(let %{var} : %{unboxed_ty#Ty} = %{value} in if Hashtbl.hash (%{short_printer \
          unboxed_ty} %{var}) land 1 = 0 then %{body} else %{other})"])
     else [%string "(let %{var} : %{unboxed_ty#Ty} = %{value} in %{body})"])
 ;;
 
+(* The type of the result is written out, because OxCaml can reject an argument like
+   [#(record, 1)] if it knows only the kind that it must have. *)
 let kinded_identity ctx env ty gen =
   let fn = fresh ctx "id" in
   let attr = pick ctx [ "[@inline never]"; ""; "[@inline]" ] in
   let arg = gen.expr env ty in
   let type_param = ox_syntax [%string "(type a : %{kind ctx ty})"] "(type a)" in
-  [%string "(let%{attr} %{fn} %{type_param} (x : a) : a = x in %{fn} %{arg})"]
+  [%string
+    "(let%{attr} %{fn} %{type_param} (x : a) : a = x in (%{fn} %{arg} : %{ty#Ty}))"]
 ;;
 
 (* A function whose argument and result have kinds of their own. *)
@@ -105,8 +107,8 @@ let kinded_application ctx env ty gen =
       "(type a b)"
   in
   [%string
-    "(let[@inline never] %{fn} %{type_params} (f : a -> b) (x : a) : b = f x in %{fn} \
-     (fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg})"]
+    "(let[@inline never] %{fn} %{type_params} (f : a -> b) (x : a) : b = f x in (%{fn} \
+     (fun (%{param} : %{param_ty#Ty}) -> %{body}) %{arg} : %{ty#Ty}))"]
 ;;
 
 (* A record type whose parameter has [ty]'s kind, written to and read back. *)
@@ -143,13 +145,13 @@ let kinded_functor ctx env ty gen =
   let condition = bound ctx env gen "c" Bool in
   let first = bound ctx env gen "a" ty in
   let second = bound ctx env gen "a" ty in
-  let args = [ condition; first; second ] in
+  let lets, args = Bindings.operands ctx [ condition; first; second ] in
   [%string
     "(let module %{functor_} (%{arg_module} : sig type t%{of_kind ctx ty} val choose : \
      bool -> t -> t -> t end) = struct let[@inline never] run c a b = \
      %{arg_module}.choose c a b end in let module %{instance} = %{functor_} (struct type \
      t = %{ty#Ty} let choose c (a : t) (b : t) = if c then a else b end) in \
-     %{Bindings.lets args}%{instance}.run %{String.concat \" \" (Bindings.names args)})"]
+     %{lets}%{instance}.run %{String.concat \" \" args})"]
 ;;
 
 (* A type that [@@unboxed] gives the layout of its only field. *)
@@ -176,11 +178,14 @@ let in_list ctx env ty gen =
   let second = bound ctx env gen "e" ty in
   let default = bound ctx env gen "e" ty in
   let index = gen.expr env Int in
+  let bind_first, first = Bindings.operand ctx first in
+  let bind_second, second = Bindings.operand ctx second in
+  let bind_default, default = Bindings.operand ctx default in
   [%string
     "(let rec %{nth} (l : %{ty#Ty} list) (n : int) (d : %{ty#Ty}) : %{ty#Ty} = match l \
      with [] -> d | x :: rest -> if n = 0 then x else %{nth} rest (n - 1) d in \
-     %{Bindings.lets [ first; second; default ]}%{nth} [ %{first.var}; %{second.var} ] \
-     (%{index} land 3) %{default.var})"]
+     %{bind_first}%{bind_second}%{bind_default}%{nth} [ %{first}; %{second} ] (%{index} \
+     land 3) %{default})"]
 ;;
 
 let in_option ctx env ty gen =
@@ -193,13 +198,13 @@ let in_option ctx env ty gen =
 ;;
 
 let in_ref ctx env ty gen =
-  let cell = fresh ctx "r" in
+  let mutable_var = fresh ctx "r" in
   let first = gen.expr env ty in
   let overwrite = gen.expr env Bool in
   let second = gen.expr env ty in
   [%string
-    "(let %{cell} = ref %{first} in (if %{overwrite} then %{cell} := %{second}); \
-     !%{cell})"]
+    "(let %{mutable_var} = ref %{first} in (if %{overwrite} then %{mutable_var} := \
+     %{second}); !%{mutable_var})"]
 ;;
 
 let in_tuple ctx env ty gen =
@@ -215,14 +220,9 @@ let in_tuple ctx env ty gen =
    arm can be taken. *)
 let literal_match ctx env ty gen =
   let number = pick ctx [ UInt64; UInt32; UNativeint; UInt ] in
-  let suffix =
-    match number with
-    | UInt64 -> "L"
-    | UInt32 -> "l"
-    | UNativeint -> "n"
-    | _ -> ox_syntax "m" ""
+  let literal n =
+    unboxed_hash () ^ string_of_int n ^ Literal.literal_suffix (Unboxed number)
   in
-  let literal n = unboxed_hash () ^ string_of_int n ^ suffix in
   let scrutinee = gen.expr env (Unboxed number) in
   let zero = gen.expr env ty in
   let one = gen.expr env ty in
@@ -240,10 +240,10 @@ let many_args ctx env ty gen =
   let params = List.map (fun arg -> fresh ctx "a", arg.Bindings.var_ty) args in
   let body = gen.expr (bind_all (closure env) params) ty in
   let param_decls = Bindings.param_decls params in
-  let arg_names = String.concat " " (Bindings.names args) in
+  let lets, operands = Bindings.operands ctx args in
   [%string
-    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{Bindings.lets \
-     args}%{fn} %{arg_names})"]
+    "(let[@inline never] %{fn} %{param_decls} : %{ty#Ty} = %{body} in %{lets}%{fn} \
+     %{String.concat \" \" operands})"]
 ;;
 
 (* A labeled argument and an optional one, which is passed in an option

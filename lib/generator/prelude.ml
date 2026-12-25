@@ -1,4 +1,5 @@
 open Config
+open Ty
 
 (* Float-to-integer conversion that saturates, since the result of an
    out-of-range conversion is unspecified. *)
@@ -21,33 +22,76 @@ let array_externals ~layout_poly =
   let any, poly =
     if layout_poly then "('a : any mod separable). ", " [@@layout_poly]" else "", ""
   in
+  let copies =
+    if layout_poly
+    then
+      [ ( "array_make_uninit"
+        , [%string
+            {|external array_make_uninit : %{any}int -> 'a array = "%makearray_dynamic_uninit"%{poly}|}]
+        )
+      ; ( "array_blit"
+        , [%string
+            {|external array_blit : %{any}'a array -> int -> 'a array -> int -> int -> unit = "%arrayblit"%{poly}|}]
+        )
+      ; ( "iarray_blit"
+        , [%string
+            {|external iarray_blit : %{any}'a iarray -> int -> 'a array -> int -> int -> unit = "%arrayblit_src_immut"%{poly}|}]
+        )
+      ; ( "iarray_get"
+        , [%string
+            {|external iarray_get : %{any}'a iarray -> int -> 'a = "%array_safe_get"%{poly}|}]
+        )
+      ; ( "iarray_length"
+        , [%string
+            {|external iarray_length : %{any}'a iarray -> int = "%array_length"%{poly}|}]
+        )
+      ]
+    else
+      [ ( "array_blit"
+        , "let array_blit a start b b_start count = Array.blit a start b b_start count" )
+      ]
+  in
   let make = if layout_poly then "%makearray_dynamic" else "caml_make_vect" in
   Markers.definitions
-    [ ( "array_make"
-      , [%string {|external array_make : %{any}int -> 'a -> 'a array = "%{make}"%{poly}|}]
-      )
-    ; ( "array_get"
-      , [%string
-          {|external array_get : %{any}'a array -> int -> 'a = "%array_safe_get"%{poly}|}]
-      )
-    ; ( "array_set"
-      , [%string
-          {|external array_set : %{any}'a array -> int -> 'a -> unit = "%array_safe_set"%{poly}|}]
-      )
-    ; ( "array_length"
-      , [%string
-          {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
-    ]
+    ([ ( "array_make"
+       , [%string
+           {|external array_make : %{any}int -> 'a -> 'a array = "%{make}"%{poly}|}] )
+     ; ( "array_get"
+       , [%string
+           {|external array_get : %{any}'a array -> int -> 'a = "%array_safe_get"%{poly}|}]
+       )
+     ; ( "array_set"
+       , [%string
+           {|external array_set : %{any}'a array -> int -> 'a -> unit = "%array_safe_set"%{poly}|}]
+       )
+     ; ( "array_length"
+       , [%string
+           {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
+     ]
+     @ copies)
 ;;
 
 (* Constant folding does not preserve NaN's sign, so all NaNs print as nan.
    compare only specifies the sign (flambda folds it to the difference of
    chars), so its result goes through sgn. Types are not marked, since programs
-   use their constructors and fields without naming them. *)
+   use their constructors and fields without naming them. The functions that print or
+   observe a value are never inlined, because compiling the copies takes much time and
+   tests little. *)
 let prelude () =
   Markers.definitions
     [ ( "show_float"
-      , {|let show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f|} )
+      , {|let[@inline never] show_float f = if Float.is_nan f then "nan" else Printf.sprintf "%h" f|}
+      )
+    ; "show_string", {|let[@inline never] show_string s = Printf.sprintf "%S" s|}
+    ; ( "show_list"
+      , {|let[@inline never] show_list show l = "[" ^ String.concat "; " (List.map show l) ^ "]"|}
+      )
+    ; ( "show_option"
+      , {|let[@inline never] show_option show = function None -> "None" | Some v -> "Some (" ^ show v ^ ")"|}
+      )
+    ; ( "show_pair"
+      , {|let[@inline never] show_pair show_first show_second (a, b) = "(" ^ show_first a ^ ", " ^ show_second b ^ ")"|}
+      )
     ; "sdiv", {|let sdiv a b = if b = 0 then a else a / b|}
     ; "smod", {|let smod a b = if b = 0 then a else a mod b|}
     ; "sgn", {|let sgn c = if c < 0 then -1 else if c > 0 then 1 else 0|}
@@ -56,10 +100,19 @@ let prelude () =
     ; ( "ssub"
       , {|let ssub s i n = let l = String.length s in let i = (i land max_int) mod (l + 1) in String.sub s i ((n land max_int) mod (l - i + 1))|}
       )
+    ; ( "float_at"
+      , {|let float_at x position = if Float.abs x < 1000. then x +. float_of_int position else float_of_int position|}
+      )
     ; "ticks", {|let ticks = ref 0|}
     ; "obs", {|let obs = ref 0|}
-    ; "track", {|let track s = obs := !obs + Hashtbl.hash s|}
+    ; "trace", {|let trace = ref 0|}
+    ; "track", {|let[@inline never] track s = obs := !obs + Hashtbl.hash s|}
+    ; "seen", {|let[@inline never] seen show value = track (show value); value|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
+    ; ( "check_copy"
+      , [%string
+          {|let check_copy count copied expected = for i = 0 to count - 1 do if not (String.equal (copied i) (expected i)) then print_endline "%{Markers.failure}wrong copy" done|}]
+      )
     ; ( "take"
       , {|let rec take n l = if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r|}
       )
@@ -92,9 +145,18 @@ let prelude () =
       ; "arr_copy", {|let[@inline never] arr_copy a = Array.map (fun x -> x) a|}
       ]
   ^ (if has "atomic_loc"
-     then
-       "type atomics = { mutable ai : int [@atomic]; mutable ab : bool [@atomic]; \
-        mutable ap : int }\n"
+     then (
+       let content = if !ox_mode then ox_syntax "('a : value_or_null)" "'a" else "'a" in
+       let plain =
+         [%string
+           "type %{content} atomics = { mutable ap : int; mutable ax : 'a [@atomic] }\n"]
+       in
+       if !ox_mode && on "indices"
+       then
+         [%string
+           "%{plain}type %{content} mixed_atomics = { mutable mf : %{unboxed_float#Ty}; \
+            mutable mx : 'a [@atomic] }\n"]
+       else plain)
      else "")
   ^
   if !ox_mode && !erase

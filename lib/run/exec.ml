@@ -1,23 +1,23 @@
 open Backend
 
+let cleared_prefixes = [ "OCAML"; "CAML_LD_LIBRARY_PATH"; "OPAM_SWITCH_PREFIX" ]
+
 let clean_env =
   Unix.environment ()
   |> Array.to_list
   |> List.filter (fun kv ->
-    not
-      (List.exists
-         (fun prefix -> String.starts_with ~prefix kv)
-         [ "OCAML"; "CAML_LD_LIBRARY_PATH"; "OPAM_SWITCH_PREFIX" ]))
+    not (List.exists (fun prefix -> String.starts_with ~prefix kv) cleared_prefixes))
   |> Array.of_list
 ;;
 
 (* An 8MB stack, which a loop of a million calls overflows unless they are tail
    calls. *)
-let run_env b =
+let runtime_params b =
   let heap = if b.heap = "" then "" else "," ^ b.heap in
-  Array.append clean_env [| "OCAMLRUNPARAM=l=1M" ^ heap |]
+  "OCAMLRUNPARAM=l=1M" ^ heap
 ;;
 
+let run_env b = Array.append clean_env [| runtime_params b |]
 let display b = if b.heap = "" then b.name else [%string "%{b.name} [%{b.heap}]"]
 
 type exit =
@@ -154,20 +154,20 @@ let without_memprof source =
   |> String.concat "\n"
 ;;
 
+(* The toplevel takes one script, so its program is not split into modules. It
+   also runs without Memprof, which would sample the toplevel's own compiler. *)
+let source_files ~index b source =
+  if is_toplevel b then [ "prog.ml", without_memprof source ] else modules ~index source
+;;
+
 (* Writes each backend's version of the program into its own directory under
-   [root], and returns the directory and the files. The toplevel takes one
-   script, so its program is not split into modules. It also runs without
-   Memprof, which would sample the toplevel's own compiler. *)
+   [root], and returns the directory and the files. *)
 let write_sources root backends sources =
   List.mapi
     (fun index (b, source) ->
        let dir = Filename.concat root (string_of_int index) in
        Sys.mkdir dir 0o755;
-       let files =
-         if is_toplevel b
-         then [ "prog.ml", without_memprof source ]
-         else modules ~index source
-       in
+       let files = source_files ~index b source in
        List.iter
          (fun (file, text) -> Files.write_file (Filename.concat dir file) text)
          files;
@@ -175,11 +175,15 @@ let write_sources root backends sources =
     (List.combine backends sources)
 ;;
 
+let compile_command b ~dir ~inputs ~include_dir =
+  b.argv @ no_warnings @ [ "-nocwd"; "-I"; include_dir ] @ inputs @ [ "-o"; exe dir ]
+;;
+
 (* macOS scans each new executable on first launch, which can take up to 2s.
    Bytecode avoids this by running prog.exe with ocamlrun. *)
 let run_command b dir =
   if is_toplevel b
-  then b.argv @ [ "-w"; "-a"; "-nocwd"; Filename.concat dir "prog.ml" ]
+  then b.argv @ no_warnings @ [ "-nocwd"; Filename.concat dir "prog.ml" ]
   else if is_bytecode b
   then
     [ Filename.concat
@@ -232,12 +236,7 @@ let compile_all backends prepared reused =
   let reused = Array.of_list reused in
   let build i ~inputs ~include_dir =
     let dir = fst prepared.(i) in
-    spawn
-      ~dir
-      (backend.(i).argv
-       @ [ "-w"; "-a"; "-nocwd"; "-I"; include_dir ]
-       @ inputs
-       @ [ "-o"; exe dir ])
+    spawn ~dir (compile_command backend.(i) ~dir ~inputs ~include_dir)
   in
   let all = List.init (Array.length backend) Fun.id in
   let compiled =
@@ -431,4 +430,83 @@ let report backends results =
   |> List.map (fun (text, names) ->
     [%string {|--- %{String.concat ", " names}: %{text}|}])
   |> String.concat "\n"
+;;
+
+let shell_command ~timeout argv =
+  let quote arg =
+    if String.starts_with ~prefix:"$dir/" arg
+    then "\"" ^ arg ^ "\""
+    else if String.exists (String.contains " '\"\\$`*?;&|<>()[]{}!#~\t") arg
+    then Filename.quote arg
+    else arg
+  in
+  String.concat " " (Printf.sprintf "timeout -s KILL %.0f" timeout :: List.map quote argv)
+;;
+
+let here_document (path, text) =
+  [%string "cat > \"%{path}\" <<'END_OF_FILE'\n%{text}\nEND_OF_FILE\n"]
+;;
+
+(* Compiles and runs one backend's version of the program as [run_all] does,
+   but always from its source, also when [run_all] linked another backend's
+   modules. *)
+let script_section index b source result =
+  let dir = [%string "$dir/%{index#Int}"] in
+  let in_dir (file, text) = Filename.concat dir file, text in
+  let files = List.map in_dir (source_files ~index b source) in
+  let is_neon_stubs arg = Filename.basename arg = "neon_stubs.o" in
+  let neon_symbols =
+    if List.exists is_neon_stubs b.argv
+    then List.filter (Text.contains source) (Neon.symbols ())
+    else []
+  in
+  let neon_stubs =
+    if neon_symbols = []
+    then []
+    else [ in_dir ("neon_stubs.c", neon_stub_definitions neon_symbols) ]
+  in
+  let argv = List.filter (Fun.negate is_neon_stubs) b.argv @ List.map fst neon_stubs in
+  let compile =
+    if is_toplevel b
+    then ""
+    else
+      shell_command
+        ~timeout:compile_timeout
+        (compile_command
+           { b with argv }
+           ~dir
+           ~inputs:(List.map fst files)
+           ~include_dir:dir)
+      ^ " &&\n  "
+  in
+  let seen =
+    match result with
+    | Compile_error msg -> "compiler " ^ List.hd (String.split_on_char '\n' msg)
+    | Ran (Signaled _, _, _) -> "killed by a signal (exit above 128)"
+    | Ran (status, _, _) -> show_exit status
+  in
+  let heading = Filename.quote [%string "--- %{display b}, in the fuzzer: %{seen}"] in
+  [%string
+    {|
+mkdir "%{dir}"
+%{String.concat "" (List.map here_document (files @ neon_stubs))}echo %{heading}
+%{compile}%{runtime_params b} %{shell_command ~timeout:run_timeout (run_command b dir)}
+echo "exit $?"
+|}]
+;;
+
+(* Some crashes depend on the length of the program's path, so the directory's
+   name is as long as the fuzzer's. *)
+let script_start title =
+  let cleared = List.map (Printf.sprintf "${!%s@}") cleared_prefixes in
+  [%string
+    {|#!/bin/bash
+# %{title}
+unset %{String.concat " " cleared}
+command -v timeout > /dev/null || timeout() { shift 3; "$@"; }
+tmp=${TMPDIR:-/tmp}
+dir=$(mktemp -d "${tmp%/}/fuzzycamlXXXXXX") || exit 1
+cd "$dir"
+echo "The program is in $dir"
+|}]
 ;;

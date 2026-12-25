@@ -10,23 +10,8 @@ open Expr
 
 let module_boundary = "(* module boundary *)\n"
 
-(* The items in order, without the declarations no later item or EMI
-   replacement mentions. *)
 let assemble items =
-  let replacements =
-    List.map (fun (region : Emi.region) -> region.replacement) !Emi.regions
-  in
-  let rec keep = function
-    | [] -> []
-    | (names, text) :: rest ->
-      let rest = keep rest in
-      let used name =
-        List.exists (fun (_, text) -> Text.mentions text name) rest
-        || List.exists (fun text -> Text.mentions text name) replacements
-      in
-      if names <> [] && not (List.exists used names) then rest else (names, text) :: rest
-  in
-  String.concat "" (List.map snd (keep items))
+  String.concat "" (List.map snd (Emi.without_unused items ~used_by:""))
 ;;
 
 let decl_names index decl =
@@ -42,7 +27,23 @@ let decl_names index decl =
      List.map (fun (constructor, _) -> without_backquote constructor) constructors)
 ;;
 
-let new_ctx tc = { tc; next = 0; decls = [||]; effects = []; used = Hashtbl.create 64 }
+let preference tc feature = if on feature then Draw.pick tc [ 0.3; 0.6; 1. ] else 0.
+
+let new_ctx tc =
+  let varied_args_chance = preference tc "varied_args" in
+  let live_across_chance = preference tc "live_across" in
+  { tc
+  ; next = 0
+  ; decls = [||]
+  ; effects = []
+  ; used = Hashtbl.create 64
+  ; decides = Hashtbl.create 64
+  ; all_mutable_vars = []
+  ; let_mutables = []
+  ; varied_args_chance
+  ; live_across_chance
+  }
+;;
 
 (* Which features programs draw from, read once from FUZZYCAML_FEATURES (always
    on), FUZZYCAML_SWARM (the pool, all of them by default) and
@@ -91,6 +92,7 @@ let listed_in names f =
    uses. *)
 let start_program ~ox ~effect_syntax tc =
   if not (Draw.replaying ()) then Draw.recorded := [];
+  Draw.captured := [];
   if not !erase then Emi.regions := [];
   ox_mode := ox;
   let { forced; pool; chance } = Lazy.force swarm in
@@ -100,7 +102,10 @@ let start_program ~ox ~effect_syntax tc =
        all_features;
   effect_syntax_on := effect_syntax;
   Declared.reset ();
-  conversions := []
+  conversions := [];
+  printers.names <- [];
+  observers.names <- [];
+  Memory.externals := []
 ;;
 
 (* The program's top-level items in reverse order, each with the names it
@@ -127,6 +132,18 @@ let declare ctx items decl =
        [| (match decl with
            | URecord _ -> true
            | _ -> false)
+       |];
+  let held_types =
+    match decl with
+    | Record fields -> List.map (fun field -> field.ty) fields
+    | URecord fields -> List.map snd fields
+    | Variant constructors -> List.concat_map snd constructors
+  in
+  Declared.unmarshalable
+  := Array.append
+       !Declared.unmarshalable
+       [| List.mem_assoc index !Declared.extensions
+          || not (List.for_all marshalable held_types)
        |];
   let parent =
     Option.map
@@ -173,7 +190,7 @@ let declare_types ctx items ~ox =
           items
           (URecord (List.map (fun field -> "u" ^ field.name, field.ty) fields))
       in
-      Declared.unboxed_twins := (index, unboxed) :: !Declared.unboxed_twins
+      Declared.unboxed_versions := (index, unboxed) :: !Declared.unboxed_versions
     | _ -> ())
 ;;
 
@@ -274,7 +291,11 @@ let atomic_globals ctx items env =
     (if on "atomics" then int_in ctx 0 2 else 0)
     (fun _ ->
        let global = fresh ctx "g" in
-       let ty = if flip ctx then Bool else Int in
+       let ty =
+         choose
+           ctx
+           [ (fun () -> Int); (fun () -> Bool); (fun () -> first_order_type ctx) ]
+       in
        add_item
          items
          ~names:[ global ]
@@ -315,13 +336,22 @@ let conversion_definitions () =
        !conversions)
 ;;
 
+type varied_param =
+  { param : string
+  ; param_ty : ty
+  ; first : string (* its value in the first call *)
+  ; second : string option (* its value in one later call *)
+  }
+
 let program ~ox ~effect_syntax tc =
-  let ctx = new_ctx tc in
   start_program ~ox ~effect_syntax tc;
+  let ctx = new_ctx tc in
   let enabled = String.concat " " !features in
   let head = [%string "(* features: %{enabled} *)\n%{prelude ()}"] in
   let items = { items = [] } in
   declare_types ctx items ~ox;
+  let type_declarations = items.items in
+  items.items <- [];
   if on "interrupts" then interrupt_callbacks ctx items;
   let collecting_callbacks = memprof_callbacks ctx items in
   let depth = int_in ctx 3 7 in
@@ -331,10 +361,12 @@ let program ~ox ~effect_syntax tc =
       { vars = []
       ; locals = []
       ; in_try = false
-      ; escapes = false
+      ; toplevel_exits = false
       ; handled_effects = []
-      ; mutables = []
+      ; mutable_vars = []
       ; in_fun = false
+      ; observable = true
+      ; varying = []
       }
   in
   let globals = atomic_globals ctx items env in
@@ -347,37 +379,187 @@ let program ~ox ~effect_syntax tc =
       add_item
         items
         [%string
-          "let () = %{Atomics.atomic_op ctx !env global ty expr}\n\
-           let () = print_endline (%{printer ty} (Atomic.get %{global}))\n"]
+          "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
+           let () = print_endline (%{short_printer ty} (Atomic.get %{global}))\n"]
   in
+  (* A group contains many expressions, so each one is less deep. *)
+  let group_gen = gen ctx (depth - 3) in
   let gen = gen ctx depth in
   let upcast_candidates =
     match !Declared.extended_variants with
     | (child, _) :: _ -> [ Named child ]
     | [] -> []
   in
-  ignore
-  @@ repeat ctx 2 8 (fun _ ->
-    maybe_split ctx items;
-    if flip ~p:0.4 ctx then update_a_global ();
-    let escapes = on "escapes" && flip ctx in
-    let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
-    let ty, rhs =
-      gen.of_shape
-        ~candidates:upcast_candidates
-        ~p:0.5
-        { !env with escapes }
-        (Any { first_order_types with unboxed })
-    in
-    let rhs =
-      if escapes then [%string "(try %{rhs} with Exit -> %{literal ctx ty})"] else rhs
-    in
+  let add_value ty value =
     let var = fresh ctx "v" in
     add_item
       items
       [%string
-        "let %{var} : %{ty#Ty} = %{rhs}\nlet () = print_endline (%{printer ty} %{var})\n"];
-    env := bind !env var ty);
+        "let %{var} : %{ty#Ty} = %{value}\n\
+         let () = print_endline (%{short_printer ty} %{var})\n"];
+    env := bind !env var ty
+  in
+  let add_recursive_modules () =
+    let ty = first_order_type ctx in
+    let group = Rec_modules.group ctx !env ty group_gen in
+    add_item items ~names:group.names group.items;
+    add_value ty group.entry_call;
+    env := bind_all !env group.exports
+  in
+  (* The result of a match deep in an expression is often lost, so a wrong arm would not
+     show. These matches run on several examples and print every result. *)
+  let add_constant_match () =
+    let ty = if flip ctx then first_order_type ctx else Int in
+    let { Generic.scrutinee_ty; subject; code; examples } =
+      Generic.draw_constant_match ctx (closure !env) ty (Expr.gen ctx 1)
+    in
+    let show_case = fresh ctx "case" in
+    add_item
+      items
+      ~names:[ show_case ]
+      [%string
+        "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{code \
+         subject} : %{ty#Ty})\n"];
+    (* The order must not depend on the text, which differs in the erased version. *)
+    let shown = ref [] in
+    let show value =
+      if not (List.mem value !shown)
+      then (
+        shown := value :: !shown;
+        add_item items [%string "let () = print_endline (%{show_case} %{value})\n"])
+    in
+    List.iter
+      (fun example ->
+         List.iter show (repeat ctx 0 3 (fun _ -> Generic.example_value ctx example)))
+      examples
+  in
+  let expression env =
+    let toplevel_exits = on "toplevel_exits" && flip ctx in
+    let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
+    let ordinary () =
+      gen.of_shape
+        ~candidates:upcast_candidates
+        ~p:0.5
+        { env with toplevel_exits }
+        (Any { first_order_types with unboxed })
+    in
+    let ty, rhs =
+      if flip ~p:(0.7 *. ctx.live_across_chance) ctx
+      then (
+        let ty =
+          draw_ty ctx ~candidates:[ Int; Str; Float ] ~p:0.6 (Any first_order_types)
+        in
+        let ty = if Live_across.can_show env ty then ty else Int in
+        let handlers = Effects.forms ctx env ty gen in
+        let across () = Live_across.across ctx { env with toplevel_exits } ty gen in
+        ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
+      else ordinary ()
+    in
+    let rhs =
+      if toplevel_exits
+      then
+        with_rollback ctx env (fun restore ->
+          [%string "(try %{rhs} with Exit -> %{restore}%{literal ctx ty})"])
+      else rhs
+    in
+    ty, rhs
+  in
+  let add_expression () =
+    let ty, rhs = expression !env in
+    add_value ty rhs
+  in
+  (* A new function with a first call, and then one call for each parameter that changes only
+     that argument. Every parameter decides something, so that the calls take different
+     paths. *)
+  let add_function_with_varied_args () =
+    let fn = fresh ctx "f" in
+    let draw_param _ =
+      let param_ty = draw_ty ctx ~candidates:[ Int ] ~p:0.4 (Any first_order_types) in
+      let param = fresh ctx "p" in
+      let draw () = Draw.with_draws (fun () -> literal ctx param_ty) in
+      let first, first_draws = draw () in
+      let second =
+        span ctx (fun () -> if flip ~p:0.85 ctx then Some (draw ()) else None)
+      in
+      let second =
+        match second with
+        | Some (value, draws) when compare draws first_draws <> 0 -> Some value
+        | _ -> None
+      in
+      { param; param_ty; first; second }
+    in
+    let params = repeat ctx 1 3 draw_param in
+    let body_env =
+      List.fold_left
+        (fun env { param; param_ty; first; _ } ->
+           bind_varying ~known_value:first env param param_ty)
+        !env
+        params
+    in
+    let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
+    let ty, body = expression body_env in
+    let use_param body { param; param_ty; first; _ } =
+      if Hashtbl.mem ctx.decides param
+      then body
+      else (
+        let condition =
+          if restricted param_ty || flip ~p:0.3 ctx
+          then [%string "Hashtbl.hash (%{short_printer param_ty} %{param}) land 1 = 0"]
+          else equals param_ty param first
+        in
+        let other = gen.leaf body_env ty in
+        if Hashtbl.mem ctx.used param
+        then (
+          let result = fresh ctx "r" in
+          [%string
+            "(let %{result} : %{ty#Ty} = %{body} in if %{condition} then %{result} else \
+             %{other})"])
+        else [%string "(if %{condition} then %{body} else %{other})"])
+    in
+    let body = List.fold_left use_param body params in
+    let decls =
+      Bindings.param_decls
+        (List.map (fun { param; param_ty; _ } -> param, param_ty) params)
+    in
+    add_item
+      items
+      ~names:[ fn ]
+      [%string "let%{attribute} %{fn} %{decls} : %{ty#Ty} = %{body}\n"];
+    let call arguments =
+      String.concat " " (fn :: List.map (fun (_, argument) -> paren argument) arguments)
+    in
+    let first_arguments = List.map (fun { param; first; _ } -> param, first) params in
+    add_value ty (call first_arguments);
+    let show_call changed argument =
+      let arguments =
+        List.map
+          (fun (param, first) -> param, if param = changed then argument else first)
+          first_arguments
+      in
+      add_item
+        items
+        [%string "let () = print_endline (%{short_printer ty} (%{call arguments}))\n"]
+    in
+    List.iter (fun { param; second; _ } -> Option.iter (show_call param) second) params
+  in
+  ignore
+  @@ repeat ctx 2 8 (fun _ ->
+    maybe_split ctx items;
+    let matches = flip ~p:0.4 ctx in
+    if matches then add_constant_match ();
+    if flip ~p:(if on "rec_modules" then 0.15 else 0.) ctx then add_recursive_modules ();
+    if flip ~p:0.4 ctx then update_a_global ();
+    if flip ~p:(if on "includes" then 0.2 else 0.) ctx
+    then (
+      let text, vars = Includes.toplevel ctx !env gen in
+      add_item items text;
+      env := bind_all !env vars);
+    (* Some matches take the place of a value, so that programs stay the same size. *)
+    if (not matches) || flip ~p:0.4 ctx
+    then
+      if flip ~p:ctx.varied_args_chance ctx
+      then add_function_with_varied_args ()
+      else add_expression ());
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that
      do, which a zero_alloc test would see. *)
   if !props && (not (on "interrupts")) && not collecting_callbacks
@@ -386,9 +568,16 @@ let program ~ox ~effect_syntax tc =
     @@ repeat ctx 0 2 (fun _ ->
       maybe_split ctx items;
       add_item items (Zero_alloc.test ctx !env gen));
-  if on "effargs" then add_item items "let () = print_endline (string_of_int !ticks)\n";
-  if on "observe" then add_item items "let () = print_endline (string_of_int !obs)\n";
-  head ^ conversion_definitions () ^ assemble (List.rev items.items)
+  if on "side_effects"
+  then add_item items "let () = print_endline (string_of_int !ticks)\n";
+  if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";
+  if on "observe" || on "assigns"
+  then add_item items "let () = print_endline (string_of_int !obs)\n";
+  head
+  ^ conversion_definitions ()
+  ^ Memory.declarations ()
+  ^ assemble
+      (List.rev_append type_declarations (Printer.definitions () @ List.rev items.items))
 ;;
 
 (* The erased version is also compiled without optimization hints, as a

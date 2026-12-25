@@ -1,4 +1,5 @@
 open Ctx
+open Env
 
 let is_name =
   String.for_all (function
@@ -6,11 +7,23 @@ let is_name =
     | _ -> false)
 ;;
 
+(* Without flambda, native code computes the [f] of [f a] before [a], and bytecode
+   computes it after. So if computing [f] can show the order, [f] is bound first. The
+   parentheses stop [is_name] from taking the variable for a name with a known type. *)
+let sequenced_head ctx fn =
+  if shows_order ctx fn
+  then (
+    let head = fresh ctx "h" in
+    [%string "let %{head} = %{fn} in "], [%string "(%{head})"])
+  else "", fn
+;;
+
 (* [fn] applied to [args], directly or, when [primitive], through a primitive
    that applies it. [@@] and [|>] become a direct application of [fn], so [fn]
    must be a name, and since they are polymorphic they need [values]: the last
    argument and the result have value layouts. *)
 let call ?primitive ctx ~values fn args =
+  let bind_head, fn = sequenced_head ctx fn in
   let primitive =
     match primitive with
     | Some primitive -> primitive
@@ -38,5 +51,5 @@ let call ?primitive ctx ~values fn args =
     | _ -> choose ctx identity
   in
   let call = if primitive then through_primitive () else words (fn :: args) in
-  [%string "(%{call})"]
+  [%string "(%{bind_head}%{call})"]
 ;;

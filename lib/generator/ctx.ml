@@ -10,6 +10,13 @@ type ctx =
   ; mutable decls : decl array
   ; mutable effects : effect_decl list
   ; used : (string, unit) Hashtbl.t
+  ; decides : (string, unit) Hashtbl.t (* variables that a condition reads *)
+  ; mutable all_mutable_vars :
+      string list (* every local [ref] and [let mutable] so far *)
+  ; mutable let_mutables : string list (* those that are [let mutable]s *)
+  ; varied_args_chance : float
+    (* how strongly this program prefers the varied_args feature *)
+  ; live_across_chance : float (* the same for the live_across feature *)
   }
 
 let fresh ctx prefix =
@@ -63,6 +70,13 @@ let subset ctx n l =
 let unused ctx vars = List.filter (fun (x, _) -> not (Hashtbl.mem ctx.used x)) vars
 let paren s = if String.length s > 0 && s.[0] = '-' then [%string "(%{s})"] else s
 
+(* [=] is false for nan, also when it is inside another value. *)
+let equals ty value known_value =
+  match ty with
+  | Int | Bool | Char | Int64 | Str -> [%string "%{value} = %{paren known_value}"]
+  | _ -> [%string "compare %{value} (%{known_value}) = 0"]
+;;
+
 (* The [f = v; ...] inside a record expression, with each value drawn by [value]. *)
 let field_values value fields =
   String.concat
@@ -83,17 +97,16 @@ let span ?(label = repeat_label) ctx f =
       (Generators.Ppx_internal.composite_with_label ~label (fun _ -> f ()))
 ;;
 
-let repeat ctx lo hi f =
+let repeat ?(p = 0.7) ctx lo hi f =
+  (* The stop flip is drawn after the last element too, so that shrinking can
+     delete any element without shifting the draws after the list. *)
+  let continue_p i = if i < lo then 1. else if i < hi then p else 0. in
   let rec go i =
-    if i >= hi
-    then []
-    else (
-      match
-        span ctx (fun () ->
-          if flip ~p:(if i < lo then 1. else 0.7) ctx then Some (f i) else None)
-      with
-      | Some x -> x :: go (i + 1)
-      | None -> [])
+    match
+      span ctx (fun () -> if flip ~p:(continue_p i) ctx then Some (f i) else None)
+    with
+    | Some x -> x :: go (i + 1)
+    | None -> []
   in
   go 0
 ;;

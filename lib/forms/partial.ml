@@ -29,7 +29,9 @@ let partial ctx env ty gen =
   let expr = gen.expr in
   let fn = fresh ctx "f" in
   let arity = int_in ctx 1 4 in
-  let env = closure env in
+  let default_env = closure env in
+  let outer_body_env = called_once env in
+  let env = operand_env env in
   let params, body_env =
     List.fold_left
       (fun (params, body_env) i ->
@@ -55,12 +57,12 @@ let partial ctx env ty gen =
              , [%string "~(%{param} : %{param_ty#Ty})"]
              , Some { positional = false; text = [%string "~%{param}:(%{arg})"] } )
            | Optional ->
-             let param_ty, default = gen.of_shape env (Any value_types) in
+             let param_ty, default = gen.of_shape default_env (Any value_types) in
              param_ty, [%string "?(%{param} : %{param_ty#Ty} = %{default})"], None
          in
          ( params @ [ { name = param; ty = param_ty; kind; decl; fixed_arg } ]
          , bind body_env param param_ty ))
-      ([], env)
+      ([], outer_body_env)
       (List.init arity Fun.id)
   in
   let arg ~omittable param =
@@ -114,17 +116,25 @@ let partial ctx env ty gen =
     | first :: rest ->
       List.fold_left
         (fun applied_so_far chunk ->
+           let bind_head, applied_so_far = Calls.sequenced_head ctx applied_so_far in
            choose
              ctx
-             ([ (fun () -> [%string "(%{applied_so_far} %{chunk})"])
-              ; (fun () -> [%string "((Sys.opaque_identity %{applied_so_far}) %{chunk})"])
+             ([ (fun () -> [%string "(%{bind_head}%{applied_so_far} %{chunk})"])
+              ; (fun () ->
+                  [%string
+                    "(%{bind_head}(Sys.opaque_identity %{applied_so_far}) %{chunk})"])
               ; (fun () ->
                   let applied = fresh ctx "q" in
-                  [%string "(let %{applied} = %{applied_so_far} in %{applied} %{chunk})"])
+                  [%string
+                    "(%{bind_head}let %{applied} = %{applied_so_far} in %{applied} \
+                     %{chunk})"])
               ]
               @
               if !Config.ox_mode
-              then [ (fun () -> [%string "(%{applied_so_far} %{chunk} [@nontail])"]) ]
+              then
+                [ (fun () ->
+                    [%string "(%{bind_head}%{applied_so_far} %{chunk} [@nontail])"])
+                ]
               else []))
         [%string "(%{head} %{first})"]
         rest
