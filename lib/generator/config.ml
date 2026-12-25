@@ -112,6 +112,7 @@ let all_features =
   ; "live_across"
   ; "requested_params"
   ; "requested_calls"
+  ; "repeated_values"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;
