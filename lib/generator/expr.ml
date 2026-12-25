@@ -45,9 +45,39 @@ let rec body ctx env ty depth =
     Hashtbl.replace ctx.decides name ();
     use var
   in
+  (* Usually adds a call in which a condition on the integer [name] has the other result. For
+     the conditions here, one of these few values always gives it. *)
+  let request_other_result name holds =
+    let known_value =
+      Option.bind (List.assoc_opt name env.varying) (fun varying_var ->
+        Option.bind varying_var.known_value int_of_literal)
+    in
+    Option.iter
+      (fun known_value ->
+         let others =
+           List.init 9 Fun.id @ [ known_value + 1 ]
+           |> List.filter (fun value -> holds value <> holds known_value)
+         in
+         if others <> []
+         then maybe_add_call ctx env name (fun () -> string_of_int (pick ctx others)))
+      known_value
+  in
   (* Either value about half the time, depending on [var]. *)
-  let parity ((_, var_ty) as var) =
+  let parity ((name, var_ty) as var) =
+    if var_ty = Int
+    then
+      request_other_result name (fun value ->
+        Hashtbl.hash (string_of_int value) land 1 = 0);
     [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{decide var}) land 1 = 0"]
+  in
+  (* Which values have another parity is known here only for integers. So where calls can
+     be added, a condition on another type compares with the argument of the first call.
+     Every other argument then takes the other branch. *)
+  let condition_on ((name, var_ty) as var) =
+    match List.assoc_opt name env.varying with
+    | Some { known_value = Some known_value; add_call = Some _ } when var_ty <> Int ->
+      equals var_ty (decide var) known_value
+    | _ -> parity var
   in
   let varying =
     if ty = Bool && ctx.varied_args_chance > 0.
@@ -59,17 +89,30 @@ let rec body ctx env ty depth =
   let varying_condition () =
     let ((name, var_ty) as var) = pick ctx varying in
     match (List.assoc name env.varying).known_value, var_ty with
-    | _, Bool -> decide var
+    | known_value, Bool ->
+      maybe_add_call ctx env name (fun () -> string_of_bool (known_value <> Some "true"));
+      decide var
     | Some known_value, _ when (not (restricted var_ty)) && flip ctx ->
+      if var_ty = Int
+      then
+        request_other_result name (fun value -> int_of_literal known_value = Some value);
       [%string "(%{equals var_ty (decide var) known_value})"]
     | _, Int ->
       choose
         ctx
-        [ (fun () -> [%string "(%{decide var} land 1 = 0)"])
-        ; (fun () -> [%string "(%{decide var} land 3 = %{int_in ctx 0 3#Int})"])
-        ; (fun () -> [%string "(%{decide var} > %{int_in ctx 0 7#Int})"])
+        [ (fun () ->
+            request_other_result name (fun value -> value land 1 = 0);
+            [%string "(%{decide var} land 1 = 0)"])
+        ; (fun () ->
+            let low_bits = int_in ctx 0 3 in
+            request_other_result name (fun value -> value land 3 = low_bits);
+            [%string "(%{decide var} land 3 = %{low_bits#Int})"])
+        ; (fun () ->
+            let limit = int_in ctx 0 7 in
+            request_other_result name (fun value -> value > limit);
+            [%string "(%{decide var} > %{limit#Int})"])
         ]
-    | _ -> [%string "(%{parity var})"]
+    | _ -> [%string "(%{condition_on var})"]
   in
   let new_param = new_param env ty in
   let variable_or_constant () =
@@ -82,7 +125,7 @@ let rec body ctx env ty depth =
       in
       use (if prefer_unused then List.nth unused index else List.nth vars (choice - 1)))
     else if ty = Bool && hashable <> [] && flip ~p:0.7 ctx
-    then [%string "(%{parity (pick ctx hashable)})"]
+    then [%string "(%{condition_on (pick ctx hashable)})"]
     else (
       let lit = literal ctx ty in
       if (not (restricted ty)) && on "opaque" && flip ~p:0.15 ctx
@@ -169,8 +212,11 @@ let rec body ctx env ty depth =
       (* A comparison with a literal is almost always false. *)
       let condition =
         if !checks_on && (is_num var_ty || not (restricted var_ty)) && flip ~p:0.75 ctx
-        then parity (var, var_ty)
-        else [%string "%{use (var, var_ty)} = %{literal ctx var_ty}"]
+        then condition_on (var, var_ty)
+        else (
+          let compared = literal ctx var_ty in
+          maybe_add_call ctx env var (fun () -> compared);
+          [%string "%{use (var, var_ty)} = %{compared}"])
       in
       computing [%string "(if %{condition} then %{expr env ty} else %{expr env ty})"]
     | _ ->
@@ -261,6 +307,12 @@ and gen ctx depth =
   ; scrutinee =
       (fun ?candidates ?alt env shape ->
         let local = flip ~p:0.6 ctx in
-        at ctx env ?candidates ~local ?alt shape depth)
+        if accepts_varied_param env
+        then (
+          let ty = draw_ty ctx ?candidates shape in
+          match new_scrutinee ctx env ty with
+          | Some param -> ty, param, false
+          | None -> at ctx env ~local ?alt (Is ty) depth)
+        else at ctx env ?candidates ~local ?alt shape depth)
   }
 ;;

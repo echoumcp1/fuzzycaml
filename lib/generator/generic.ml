@@ -79,6 +79,11 @@ let list_match ctx env ty gen =
     gen.scrutinee ~candidates:(candidates ctx env lists) env (List_of (Any value_types))
   in
   let elem_ty = elem_of list_ty in
+  request_examples
+    ctx
+    env
+    list
+    [ (fun () -> "[]"); (fun () -> [%string "[%{literal ctx (elem_of list_ty)}]"]) ];
   let head = fresh ctx "h" in
   let tail = fresh ctx "t" in
   let cons_env = bind_part local (bind_part local env head elem_ty) tail list_ty in
@@ -102,6 +107,11 @@ let option_match ctx env ty gen =
     | Option content_ty -> content_ty
     | _ -> assert false
   in
+  request_examples
+    ctx
+    env
+    option
+    [ (fun () -> "None"); (fun () -> [%string "(Some %{literal ctx content_ty})"]) ];
   let var = fresh ctx "x" in
   let some_env = bind_part local env var content_ty in
   [%string
@@ -363,9 +373,14 @@ let example_value ctx example =
 let constant_match ctx env ty gen =
   let { scrutinee_ty; subject; code; examples } = draw_constant_match ctx env ty gen in
   let value =
-    if flip ~p:0.1 ctx
-    then ordered_scrutinee ctx scrutinee_ty (gen.expr env scrutinee_ty)
-    else [%string "(%{example_value ctx (pick ctx examples)} : %{scrutinee_ty#Ty})"]
+    match new_scrutinee ctx env scrutinee_ty with
+    | Some param ->
+      request_examples ctx env param examples;
+      param
+    | None ->
+      if flip ~p:0.1 ctx
+      then ordered_scrutinee ctx scrutinee_ty (gen.expr env scrutinee_ty)
+      else [%string "(%{example_value ctx (pick ctx examples)} : %{scrutinee_ty#Ty})"]
   in
   if Text.mentions (code "") subject
   then [%string "(let %{subject} = %{value} in %{code subject})"]
@@ -411,7 +426,7 @@ let pattern_match ctx env ty gen ~restore =
     | Pair _ when tuple -> scrutinee
     | _ -> ordered_scrutinee ctx scrutinee_ty scrutinee
   in
-  let arms, _ =
+  let arms, examples =
     match_arms
       ctx
       env
@@ -422,6 +437,7 @@ let pattern_match ctx env ty gen ~restore =
       ~guard:(fun arm_env -> expr arm_env Bool)
       ~result:(fun arm_env -> expr arm_env ty)
   in
+  request_examples ctx env scrutinee examples;
   let in_arm = exn_arm && (not local) && not (restricted scrutinee_ty) in
   let arms =
     String.concat

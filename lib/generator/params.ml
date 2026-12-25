@@ -4,7 +4,9 @@ open Ctx
 open Gen_ty
 open Env
 
-(* The only parameter of a function, and the argument of its call. *)
+(* The only parameter of a function. [argument] is what the generated code passes: a value
+   for the parameter, or a whole collection if a library function applies the function to the
+   elements. *)
 type param =
   { name : string
   ; param_ty : ty
@@ -21,11 +23,15 @@ let with_param ctx env ~prefix ~varies ~types ~draw body =
     let drawn = ref None in
     let add_param param_ty =
       drawn := Some (draw (Is param_ty));
-      let varying_param = if varies then Some { known_value = None } else None in
+      let varying_param =
+        if varies then Some { known_value = None; add_call = None } else None
+      in
       { param = name; param_ty; varying_param }
     in
     let accepts ty = types.unboxed || not (restricted ty) in
-    let requests = { requested = ref []; limit = 1; accepts; add_param } in
+    let requests =
+      { requested = ref []; limit = 1; accepts; varied_calls = false; add_param }
+    in
     let code = body { env with param_requests = Some requests } in
     let param_ty, argument =
       match !drawn with
@@ -35,7 +41,7 @@ let with_param ctx env ~prefix ~varies ~types ~draw body =
     { name; param_ty; argument }, code)
   else (
     let param_ty, argument = draw (Any types) in
-    let bind = if varies then bind_varying ?known_value:None else bind in
+    let bind = if varies then bind_varying ?known_value:None ?add_call:None else bind in
     { name; param_ty; argument }, body (bind env name param_ty))
 ;;
 

@@ -474,6 +474,18 @@ let program ~ox ~effect_syntax tc =
      paths. *)
   let add_function_with_varied_args () =
     let fn = fresh ctx "f" in
+    let requested_calls = ref [] in
+    let call_adder { param; first; _ } =
+      if on "requested_calls"
+      then
+        Some
+          (fun argument ->
+            let call = param, argument in
+            let repeated = argument = first || List.mem call !requested_calls in
+            if List.length !requested_calls < 5 && not repeated
+            then requested_calls := call :: !requested_calls)
+      else None
+    in
     let draw_param param_ty =
       let param = fresh ctx "p" in
       let draw () = Draw.with_draws (fun () -> literal ctx param_ty) in
@@ -499,8 +511,13 @@ let program ~ox ~effect_syntax tc =
     in
     let body_env =
       List.fold_left
-        (fun env { param; param_ty; first; _ } ->
-           bind_varying ~known_value:first env param param_ty)
+        (fun env param ->
+           bind_varying
+             ~known_value:param.first
+             ?add_call:(call_adder param)
+             env
+             param.param
+             param.param_ty)
         !env
         params
     in
@@ -511,7 +528,8 @@ let program ~ox ~effect_syntax tc =
       added := param :: !added;
       { param = param.param
       ; param_ty
-      ; varying_param = Some { known_value = Some param.first }
+      ; varying_param =
+          Some { known_value = Some param.first; add_call = call_adder param }
       }
     in
     let param_requests =
@@ -519,7 +537,8 @@ let program ~ox ~effect_syntax tc =
       then
         Some
           { requested = ref []
-          ; limit = 3 - List.length params
+          ; limit = (if on "requested_calls" then 4 else 3) - List.length params
+          ; varied_calls = true
           ; accepts = (fun ty -> first_order ty && not (restricted ty))
           ; add_param
           }
@@ -527,12 +546,22 @@ let program ~ox ~effect_syntax tc =
     in
     let ty, body = expression { body_env with param_requests } in
     let params = params @ List.rev !added in
+    List.iter
+      (fun param ->
+         match call_adder param with
+         | Some add_call
+           when flip ~p:0.9 ctx
+                && param.second = None
+                && not (List.mem_assoc param.param !requested_calls) ->
+           add_call (literal ctx param.param_ty)
+         | _ -> ())
+      params;
     let use_param body { param; param_ty; first; _ } =
       if Hashtbl.mem ctx.decides param
       then body
       else (
         let condition =
-          if restricted param_ty || flip ~p:0.3 ctx
+          if restricted param_ty || ((not (on "requested_calls")) && flip ~p:0.3 ctx)
           then [%string "Hashtbl.hash (%{short_printer param_ty} %{param}) land 1 = 0"]
           else equals param_ty param first
         in
@@ -574,7 +603,10 @@ let program ~ox ~effect_syntax tc =
         items
         [%string "let () = print_endline (%{short_printer ty} (%{call arguments}))\n"]
     in
-    List.iter (fun { param; second; _ } -> Option.iter (show_call param) second) params
+    List.iter (fun { param; second; _ } -> Option.iter (show_call param) second) params;
+    List.iter
+      (fun (param, argument) -> show_call param argument)
+      (List.rev !requested_calls)
   in
   ignore
   @@ repeat ctx 2 8 (fun _ ->

@@ -20,6 +20,13 @@ let int_literal ctx =
     ]
 ;;
 
+(* The value of an [int_literal]. *)
+let int_of_literal = function
+  | "max_int" -> Some max_int
+  | "min_int" -> Some min_int
+  | literal -> int_of_string_opt (Text.remove_all "(" (Text.remove_all ")" literal))
+;;
+
 let show_int64 n = paren (Printf.sprintf "%LdL" n)
 
 let rec float_literal ctx =
