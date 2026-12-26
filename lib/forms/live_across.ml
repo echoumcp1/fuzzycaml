@@ -71,8 +71,7 @@ let define ctx env gen =
     let live_values = [ first.live_value; second.live_value ] in
     let names = List.map (fun { name; _ } -> name) live_values in
     let unboxed = List.exists (fun { value_ty; _ } -> restricted value_ty) live_values in
-    (* Compilers evaluate the parts of a pair in different orders, so one is bound
-       first. *)
+    (* Compilers evaluate the parts of a pair in different orders, so one is bound first. *)
     let part = fresh ctx "s" in
     let parts =
       [ part; [%string "(%{second.value} : %{second.live_value.value_ty#Ty})"] ]
@@ -128,8 +127,7 @@ type failing_operation =
   ; caught : string
   }
 
-(* The array is not read with [a.(i)], because -unsafe removes the check of that
-   syntax. *)
+(* The array is not read with [a.(i)], because -unsafe removes the check of that syntax. *)
 let draw_failing_operation ctx =
   let ignored fn operand caught () =
     { apply = (fun operand -> [%string "ignore (%{fn} %{operand})"]); operand; caught }

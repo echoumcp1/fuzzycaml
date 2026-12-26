@@ -33,6 +33,13 @@ let pick ctx l = Draw.pick ctx.tc l
    prefers it. *)
 let unreachable ctx junk = if flip ctx then junk () else "(assert false)"
 
+(* A call of [Gc.full_major] or [Gc.compact]. A function without dead code has up to 80 calls,
+   and a full collection in each of them would make the program too slow. So these programs
+   run only the first few, and minor collections after that. *)
+let full_collection collect =
+  if Config.on "no_dead_code" then "limited_collection " ^ collect else collect ^ " ()"
+;;
+
 (* The start of a range at most [width] long: usually [usual], sometimes at an
    end of [int]. *)
 let range_start ctx ~usual ~width =

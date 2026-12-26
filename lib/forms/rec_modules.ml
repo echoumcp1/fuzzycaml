@@ -290,7 +290,7 @@ let rec definition ctx env gen modules targets ~user { name; kind } =
     in
     let body =
       function_body ctx (bind_all env second_params) gen targets ~count result
-      |> Used_params.all result second_params
+      |> Used_params.all ctx result second_params
     in
     let params = Bindings.param_decls ((count, Int) :: second_params) in
     [%string "let%{attr} %{name} %{params} : %{result#Ty} = %{body}"]
@@ -506,11 +506,9 @@ let group ctx env ty gen =
 let in_expression ctx env ty gen =
   let { items; entry_call; other_calls; exports; _ } = group ctx env ty gen in
   let other_calls =
-    String.concat
-      ""
-      (List.map
-         (fun (call_ty, call) -> [%string "let _ : %{call_ty#Ty} = %{call} in "])
-         other_calls)
+    List.map
+      (fun (var_ty, value) -> { Bindings.var = fresh ctx "r"; var_ty; value })
+      other_calls
   in
   let result =
     if flip ctx
@@ -520,7 +518,10 @@ let in_expression ctx env ty gen =
       [%string "let %{var} : %{ty#Ty} = %{entry_call} in %{body}"])
     else entry_call
   in
-  [%string "(let open struct %{items}end in %{other_calls}%{result})"]
+  let result =
+    List.fold_left (Dependency.on_variable ctx ty) result (Bindings.types other_calls)
+  in
+  [%string "(let open struct %{items}end in %{Bindings.lets other_calls}%{result})"]
 ;;
 
 let recursive_set ctx env ty gen =

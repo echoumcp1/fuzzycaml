@@ -127,7 +127,15 @@ let rec body ctx env ty depth =
       (* The shrinker can turn the second coin off, and the constant then takes the place of
          the parameter. *)
       let constant = Branches.draw_concrete ctx ty in
-      if flip ~p:0.95 ctx then use (add_param constant, ty) else constant.code
+      let becomes_param = flip ~p:0.95 ctx in
+      (match if becomes_param then add_param constant else None with
+       | Some param -> use (param, ty)
+       | None when becomes_param && vars <> [] ->
+         (* Another draw here would move all later draws if the shrinker removes a
+            parameter, and the program would change completely. *)
+         let preferred = if unused = [] then vars else unused in
+         use (List.nth preferred (Hashtbl.hash constant.draws mod List.length preferred))
+       | None -> constant.code)
     | None, Some add_param when flip ~p:0.7 ctx -> use (add_param (), ty)
     | _ -> variable_or_constant ()
   in

@@ -122,6 +122,7 @@ let saved_read ctx env ty gen ~restore =
   let raising =
     match if without_dead_code () then Branches.in_separate_call ctx env else None with
     | Some raising -> raising
+    | None when without_dead_code () -> raise Inapplicable
     | None -> { condition = expr inner Bool; if_true = env; if_false = env }
   in
   let maybe_raise condition = [%string "if %{condition} then raise Exit"] in
@@ -177,7 +178,14 @@ let raise_declared ctx env ty gen =
     then (
       let drawn = Reached_arms.draw ctx exn_ty ~max_arms:3 ~constants:(ref []) in
       let { Reached_arms.scrutinee; arms_code; _ } =
-        Reached_arms.select ctx env exn_ty gen drawn ~result:(fun env -> gen.expr env ty)
+        Reached_arms.select
+          ctx
+          env
+          exn_ty
+          gen
+          drawn
+          ~otherwise:(fun () -> Literal.literal ctx ty)
+          ~result:(fun env -> gen.expr env ty)
       in
       scrutinee, arms_code)
     else (

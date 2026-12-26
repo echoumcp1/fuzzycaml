@@ -257,7 +257,7 @@ let bigstring ctx env gen =
     let size = gen.expr env Int in
     let init =
       gen.expr (bind_varying (closure env) index Int) Char
-      |> Used_params.all Char [ index, Int ]
+      |> Used_params.all ctx Char [ index, Int ]
     in
     let skipped = int_in ctx 0 7 in
     let whole =

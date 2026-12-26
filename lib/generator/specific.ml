@@ -125,7 +125,7 @@ let bool_forms ctx env gen =
           Params.with_list_element ~stops_early:true ctx env gen (fun body_env ->
             expr body_env Bool)
         in
-        let body = Used_params.all Bool [ name, param_ty ] body in
+        let body = Used_params.all ctx Bool [ name, param_ty ] body in
         [%string "(List.exists (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
     ]
 ;;
@@ -214,7 +214,7 @@ let string_forms ctx env gen =
       let length = Counts.draw ~mask:7 ~from:0 in
       let char_expr =
         expr (bind_varying ~seen:length.seen (closure env) loop_var Int) Char
-        |> Used_params.all Char [ loop_var, Int ]
+        |> Used_params.all ctx Char [ loop_var, Int ]
       in
       [%string
         "(String.init %{length.count (expr env Int)} (fun (%{loop_var} : int) -> \
@@ -229,7 +229,7 @@ let string_forms ctx env gen =
       in
       let char_expr =
         expr (bind_varying (closure env) char_var Char) Char
-        |> Used_params.all Char [ char_var, Char ]
+        |> Used_params.all ctx Char [ char_var, Char ]
       in
       [%string "(String.map (fun (%{char_var} : char) -> %{char_expr}) %{string_var})"])
   ; (fun () ->
@@ -348,7 +348,7 @@ let array_forms ctx env ty gen elem_ty =
            let loop_var = fresh ctx "i" in
            let elem_expr =
              expr (bind_varying (closure env) loop_var Int) elem_ty
-             |> Used_params.all elem_ty [ loop_var, Int ]
+             |> Used_params.all ctx elem_ty [ loop_var, Int ]
            in
            [%string "(Array.init %{length ()} (fun (%{loop_var} : int) -> %{elem_expr}))"])
        ; (fun () ->
@@ -400,7 +400,7 @@ let list_forms ctx env ty gen elem_ty =
       let { Params.name; param_ty; argument }, body =
         Params.with_list_element ctx env gen (fun body_env -> expr body_env elem_ty)
       in
-      let body = Used_params.all elem_ty [ name, param_ty ] body in
+      let body = Used_params.all ctx elem_ty [ name, param_ty ] body in
       [%string "(List.map (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
   ; (fun () ->
       let var = fresh ctx "x" in
@@ -410,7 +410,7 @@ let list_forms ctx env ty gen elem_ty =
       in
       let keep_expr =
         expr (bind_varying ~seen:elements (closure env) var elem_ty) Bool
-        |> Used_params.all Bool [ var, elem_ty ]
+        |> Used_params.all ctx Bool [ var, elem_ty ]
       in
       [%string
         "(List.filter (fun (%{var} : %{elem_ty#Ty}) -> %{keep_expr}) %{collection})"])
@@ -419,7 +419,7 @@ let list_forms ctx env ty gen elem_ty =
       let length = Counts.draw ~mask:7 ~from:0 in
       let elem_expr =
         expr (bind_varying ~seen:length.seen (closure env) index Int) elem_ty
-        |> Used_params.all elem_ty [ index, Int ]
+        |> Used_params.all ctx elem_ty [ index, Int ]
       in
       [%string
         "(List.init %{length.count (expr env Int)} (fun (%{index} : int) -> \
@@ -442,7 +442,7 @@ let option_forms ctx env gen content_ty =
       in
       let found =
         expr (bind_varying ~seen:elements (closure env) var content_ty) Bool
-        |> Used_params.all Bool [ var, content_ty ]
+        |> Used_params.all ctx Bool [ var, content_ty ]
       in
       [%string
         "(List.find_opt (fun (%{var} : %{content_ty#Ty}) -> %{found}) %{collection})"])
@@ -470,7 +470,7 @@ let option_forms ctx env gen content_ty =
             | source_ty -> source_ty)
           (fun body_env -> expr body_env content_ty)
       in
-      let body = Used_params.all content_ty [ name, param_ty ] body in
+      let body = Used_params.all ctx content_ty [ name, param_ty ] body in
       [%string "(Option.map (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
   ]
 ;;
@@ -589,7 +589,7 @@ let specific ctx env ty gen =
     [ (fun () ->
         let x = fresh ctx "x" in
         let body_gen = if without_dead_code () then gen.leaf else expr in
-        let body = body_gen (bind (escape env) x a) b |> Used_params.all b [ x, a ] in
+        let body = body_gen (bind (escape env) x a) b |> Used_params.all ctx b [ x, a ] in
         [%string "(fun (%{x} : %{a#Ty}) -> %{body})"])
     ]
   | Named i -> named_forms ctx env ty gen i

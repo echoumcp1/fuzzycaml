@@ -409,9 +409,9 @@ let neutral ctx env ty gen s =
               pick
                 ctx
                 [ "Gc.minor ()"
-                ; "Gc.full_major ()"
+                ; full_collection "Gc.full_major"
                 ; "ignore (Gc.major_slice 0)"
-                ; "Gc.compact ()"
+                ; full_collection "Gc.compact"
                 ]
             in
             [%string "(%{collection}; %{hole})"])

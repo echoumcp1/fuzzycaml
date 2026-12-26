@@ -13,12 +13,13 @@ type mutable_var =
   }
 
 (* A value that is known while the program is generated. The text of a value can differ in
-   the erased version, so two values are compared by their number, or by the draws that made
-   them. *)
+   the erased version, so two values are compared by their number, or by what they are made
+   from. *)
 type concrete_value =
   { code : string
   ; number : int option (* for integers and booleans *)
   ; draws : Draw.draw list
+  ; constants : string list (* constructors and constants that come from a pattern *)
   }
 
 (* A variable that usually has a different value each time the code runs. [known_value] is
@@ -202,16 +203,20 @@ let new_param env ty =
   | _ -> None
 ;;
 
-(* Like [new_param], for a constant that becomes the first argument. *)
+(* Like [new_param], for a constant that becomes the first argument. The limit is checked only
+   when the parameter is added, so that code draws the same choices with and without room. *)
 let new_param_for_constant env ty =
   match env.param_requests with
   | Some { requested; limit; accepts; add_param_for = Some add_param_for; _ }
-    when accepts ty && List.length !requested < limit ->
+    when accepts ty ->
     Some
       (fun constant ->
-        let added = add_param_for ty constant in
-        requested := added :: !requested;
-        added.param)
+        if List.length !requested >= limit
+        then None
+        else (
+          let added = add_param_for ty constant in
+          requested := added :: !requested;
+          Some added.param))
   | _ -> None
 ;;
 

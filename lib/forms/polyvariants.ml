@@ -133,17 +133,19 @@ type case =
   ; case_env : env
   }
 
-let refined ctx ty gen var cases =
-  let arm { tag; case_env } =
-    let vars = List.map (fun arg_ty -> fresh ctx "q", arg_ty) tag.args in
-    let pattern =
-      match vars with
-      | [] -> quoted tag
-      | vars -> [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst vars)}))"]
-    in
-    [%string "| %{pattern} -> %{gen.expr (bind_all case_env vars) ty}"]
+let case_arm ctx ty gen { tag; case_env } =
+  let vars = List.map (fun arg_ty -> fresh ctx "q", arg_ty) tag.args in
+  let pattern =
+    match vars with
+    | [] -> quoted tag
+    | vars -> [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst vars)}))"]
   in
-  [%string "(match %{var} with %{String.concat \" \" (List.map arm cases)})"]
+  [%string "| %{pattern} -> %{gen.expr (bind_all case_env vars) ty}"]
+;;
+
+let refined ctx ty gen var cases =
+  let arms = List.map (case_arm ctx ty gen) cases in
+  [%string "(match %{var} with %{String.concat \" \" arms})"]
 ;;
 
 (* Arms where each tag is in one arm. Every tag occurs in some call, so every arm runs. *)
@@ -158,15 +160,7 @@ let arms_for_each_tag ctx ty gen ~declare_type cases =
       cases
   in
   let arm = function
-    | [ { tag; case_env } ] ->
-      let vars = List.map (fun arg_ty -> fresh ctx "q", arg_ty) tag.args in
-      let pattern =
-        match vars with
-        | [] -> quoted tag
-        | vars ->
-          [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst vars)}))"]
-      in
-      [%string "| %{pattern} -> %{gen.expr (bind_all case_env vars) ty}"]
+    | [ case ] -> case_arm ctx ty gen case
     | group ->
       let tags = List.map (fun { tag; _ } -> tag) group in
       let pattern =

@@ -35,7 +35,7 @@ let effectful ctx env ty gen =
            in
            let body =
              expr (bind (bind (closure env) param param_ty) int_param Int) ty
-             |> Used_params.all ty [ param, param_ty; int_param, Int ]
+             |> Used_params.all ctx ty [ param, param_ty; int_param, Int ]
            in
            [%string
              "(let %{fn} = (ticks := !ticks + %{int_in ctx 1 99#Int}; fun (%{param} : \

@@ -109,6 +109,11 @@ let prelude () =
     ; "track", {|let[@inline never] track s = obs := !obs + Hashtbl.hash s|}
     ; "seen", {|let[@inline never] seen show value = track (show value); value|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
+    ; ( "limited_collection"
+      , {|let full_collections = ref 0
+let[@inline never] limited_collection collect =
+  if !full_collections < 8 then (incr full_collections; collect ()) else Gc.minor ()|}
+      )
     ; ( "check_copy"
       , [%string
           {|let check_copy count copied expected = for i = 0 to count - 1 do if not (String.equal (copied i) (expected i)) then print_endline "%{Markers.failure}wrong copy" done|}]
