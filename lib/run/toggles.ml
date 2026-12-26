@@ -38,7 +38,6 @@ let ox_toggles =
   ; "-use-ssa"
   ; "-flambda2-result-types-all-functions"
   ; "-flambda2-expert-can-inline-recursive-functions"
-  ; "-flambda2-match-in-match"
   ; "-flambda2-join-algorithm n-way"
   ; "-experimental-universe ai-reviewed"
   ; "-cfg-block-layout"
@@ -48,7 +47,6 @@ let ox_toggles =
   ; "-dbranch-relaxation-max-displacement 16"
   ; "-dbranch-relaxation-max-displacement 1024"
   ; "-verify-binary-emitter"
-  ; "-flambda2-expert-cont-specialization-threshold 1000"
   ; "-no-flambda2-simplify-stubs"
   ; "-g -gdwarf-may-alter-codegen -gdwarf-may-alter-codegen-experimental"
   ; "-flambda2-debug-concrete-types-only-on-canonicals"
@@ -71,6 +69,17 @@ let reaper_toggles =
   ; "-reaper-max-unbox-size 1"
   ; "-no-reaper-change-calling-conventions"
   ; "-lto-support"
+  ]
+;;
+
+(* Only drawn with match-in-match, each with its own chance. The threshold lets it copy more
+   code. The lifting budget limits how many parameters it may add in one function. A budget
+   of 5 is soon used up, which turns off about half of the copies, so it is rare. The last
+   flag keeps bindings that only a debugger reads, and match-in-match has to copy them too. *)
+let match_in_match_toggles =
+  [ "-flambda2-expert-cont-specialization-threshold 1000", 0.3
+  ; "-flambda2-expert-cont-lifting-budget 5", 0.08
+  ; "-flambda2-expert-phantom-lets -g", 0.3
   ]
 ;;
 
@@ -103,7 +112,9 @@ let supports compiler toggle =
 ;;
 
 let unsupported compiler =
-  List.filter (fun toggle -> not (supports compiler toggle)) (ox_toggles @ reaper_toggles)
+  List.filter
+    (fun toggle -> not (supports compiler toggle))
+    (ox_toggles @ reaper_toggles @ List.map fst match_in_match_toggles)
 ;;
 
 let with_toggles tc backends =
@@ -119,6 +130,29 @@ let with_toggles tc backends =
       @ List.filter
           (fun toggle -> Draw.bool ~p:0.9 tc && not (List.mem toggle picked))
           aggressive_toggles
+    else picked
+  in
+  let match_in_match = "-flambda2-match-in-match" in
+  let copies_matches = Draw.bool ~p:0.3 tc in
+  let picked =
+    if copies_matches && not (List.mem match_in_match picked)
+    then match_in_match :: picked
+    else picked
+  in
+  (* Below -O2, flambda2 does not combine what it knows about the paths that meet, so
+     match-in-match does nothing. *)
+  let level =
+    if copies_matches && List.mem level [ ""; "-Oclassic" ] && Draw.bool ~p:0.9 tc
+    then "-O3"
+    else level
+  in
+  let picked =
+    if List.mem match_in_match picked
+    then
+      picked
+      @ List.filter_map
+          (fun (toggle, p) -> if Draw.bool ~p tc then Some toggle else None)
+          match_in_match_toggles
     else picked
   in
   let picked =
