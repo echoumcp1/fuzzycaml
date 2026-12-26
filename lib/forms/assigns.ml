@@ -131,6 +131,9 @@ let operation_with_assignments ctx env ty gen =
     then value
     else [%string "(%{with_assignment} land %{largest#Int})"]
   in
+  let at_least_one bound =
+    if without_dead_code () then [%string "(%{bound} lor 1)"] else bound
+  in
   choose
     ctx
     ([ (fun () ->
@@ -139,31 +142,45 @@ let operation_with_assignments ctx env ty gen =
            if flip ctx
            then (
              let operator = pick ctx [ "&&"; "||" ] in
-             [%string "%{condition} %{operator} %{operand Bool (leaf Bool)}"])
+             [%string "(%{condition} %{operator} %{operand Bool (leaf Bool)})"])
            else condition
          in
-         let if_true = gen.expr env ty in
-         [%string "(if %{condition} then %{if_true} else %{leaf ty})"])
+         let { Branches.condition; if_true; if_false } =
+           Branches.on_value ctx env condition
+         in
+         let result = gen.expr if_true ty in
+         [%string "(if %{condition} then %{result} else %{leaf ~env:if_false ty})"])
      ; (fun () ->
          let var = fresh ctx "x" in
-         let scrutinee = operand Int (leaf Int) in
-         let arm_env = bind env var Int in
+         let scrutinee, zero_env, other_env =
+           if without_dead_code ()
+           then (
+             let { Branches.condition; if_true; if_false } = Branches.draw ctx env gen in
+             let other = [%string "(%{leaf Int} lor 1)"] in
+             let scrutinee = [%string "(if %{condition} then 0 else %{other})"] in
+             operand Int scrutinee, if_true, if_false)
+           else operand Int (leaf Int), env, env
+         in
+         let arm_env = bind other_env var Int in
          let guard = operand ~env:arm_env Bool (leaf ~env:arm_env Bool) in
-         let guarded = gen.expr arm_env ty in
+         let { Branches.condition = guard; if_true; if_false } =
+           Branches.on_value ctx arm_env guard
+         in
+         let guarded = gen.expr if_true ty in
          [%string
-           "(match %{scrutinee} with 0 -> %{leaf ty} | %{var} when %{guard} -> \
-            %{guarded} | %{var} -> %{leaf ~env:arm_env ty})"])
+           "(match %{scrutinee} with 0 -> %{leaf ~env:zero_env ty} | %{var} when \
+            %{guard} -> %{guarded} | %{var} -> %{leaf ~env:if_false ty})"])
      ; (fun () ->
          let loop_var = fresh ctx "i" in
          let first = small_operand 1 in
-         let last = small_operand 3 in
+         let last = at_least_one (small_operand 3) in
          let body = operand Int (leaf ~env:(bind_varying env loop_var Int) Int) in
          [%string
            "(for %{loop_var} = %{first} to %{last} do ignore (%{body} : int) done; \
             %{gen.expr env ty})"])
      ; (fun () ->
          let count = fresh ctx "k" in
-         let limit = small_operand 3 in
+         let limit = at_least_one (small_operand 3) in
          let body = operand Int (leaf Int) in
          [%string
            "(let %{count} = ref 0 in while !%{count} < %{limit} do incr %{count}; ignore \
@@ -229,11 +246,12 @@ let declare ctx env ty gen =
     if on "exits" && flip ctx
     then
       with_rollback ctx env (fun restore ->
-        let body = operation_in { env with in_try = true } in
+        let raises = flip ctx in
+        let body_in env = operation_in { env with in_try = true } in
         let body =
-          if flip ctx
-          then [%string "let _ : %{ty#Ty} = %{body} in %{Literal.raise_at ctx ty}"]
-          else body
+          if raises
+          then [%string "let _ : %{ty#Ty} = %{body_in env} in %{Literal.raise_at ctx ty}"]
+          else (Exits.body ctx env ty body_in).body
         in
         let handler = show_mutable_vars env ty mutable_vars (gen.leaf env ty) in
         [%string "(try %{body} with Exit -> %{restore}%{handler})"])

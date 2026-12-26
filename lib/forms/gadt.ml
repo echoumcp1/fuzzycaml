@@ -80,7 +80,12 @@ let witness_match ctx env ty gen =
     | Option _ -> [%string "Some %{x}"]
     | _ -> x
   in
-  let others = List.init (int_in ctx 1 3) (fun _ -> decode ctx value_types) in
+  (* The function has one caller, so the branches of other types are dead code. *)
+  let others =
+    List.init
+      (if without_dead_code () then 0 else int_in ctx 1 3)
+      (fun _ -> decode ctx value_types)
+  in
   let index = int_in ctx 0 (List.length others) in
   let witness_tys =
     List.filteri (fun i _ -> i < index) others
@@ -108,14 +113,24 @@ let witness_match ctx env ty gen =
     | Option _ -> "a option"
     | _ -> "a"
   in
-  let witness = if polymorphic && flip ctx then "Wany" else constructor index in
   let m = fresh ctx "W" in
+  let witness =
+    let known = [%string "%{m}.%{constructor index}"] in
+    let any = [%string "%{m}.Wany"] in
+    if polymorphic && without_dead_code ()
+    then (
+      let { Branches.condition; _ } = Branches.draw ctx env gen in
+      [%string "(if %{condition} then %{any} else %{known})"])
+    else if polymorphic && flip ctx
+    then any
+    else known
+  in
   let constructors = String.concat " " constructors in
   let branches = String.concat " " branches in
   [%string
     "(let module %{m} = struct type _ w = %{constructors} let f : type a. a w -> int -> \
      a -> %{result} = fun w %{n} %{x} -> match w with %{branches} end in %{m}.f \
-     %{m}.%{witness} %{gen.expr env Int} %{gen.expr env elem_ty})"]
+     %{witness} %{gen.expr env Int} %{gen.expr env elem_ty})"]
 ;;
 
 let forms ctx env ty gen =

@@ -4,16 +4,44 @@ open Ctx
 open Env
 open Gen_ty
 
+type setup =
+  { handled : effect_decl list
+  ; exit_env : env option (* for code that handles [Exit] *)
+  ; body_env : env
+  ; raise_first : ty -> string -> string
+    (* adds a raise, so that the handler for [Exit] runs *)
+  }
+
 let handler_setup ctx env =
   let handled = subset ctx 3 ctx.effects in
   let handled = if handled = [] then [ List.hd ctx.effects ] else handled in
   let catches_exit = flip ~p:0.3 ctx in
-  ( handled
-  , catches_exit
-  , { env with
+  let raising =
+    if catches_exit && without_dead_code ()
+    then Branches.in_separate_call ctx env
+    else None
+  in
+  let with_effects env =
+    { env with
       handled_effects = handled @ env.handled_effects
     ; in_try = env.in_try || catches_exit
-    } )
+    }
+  in
+  match raising with
+  | Some { condition; if_true; if_false } ->
+    { handled
+    ; exit_env = Some if_true
+    ; body_env = with_effects if_false
+    ; raise_first =
+        (fun ty body ->
+          [%string "(if %{condition} then %{Literal.raise_at ctx ty} else %{body})"])
+    }
+  | None ->
+    { handled
+    ; exit_env = (if catches_exit then Some env else None)
+    ; body_env = with_effects env
+    ; raise_first = (fun _ body -> body)
+    }
 ;;
 
 let computation ctx env handled gen =
@@ -25,28 +53,43 @@ let computation ctx env handled gen =
     (Any first_order_types)
 ;;
 
+(* A function without dead code has up to 80 calls. Full collections in all of them would make
+   the program slow, so they are drawn less often there. *)
+let more_minor_collections minor =
+  if without_dead_code () then List.init 15 (Fun.const minor) else []
+;;
+
 (* A collection while a fiber is suspended, or inside one after it resumed, scans
    its stack and may promote the continuation. *)
 let collection ?(p = 0.3) ctx =
   if on "gc" && flip ~p ctx
-  then
+  then (
+    let minor = "Gc.minor (); " in
     pick
       ctx
-      [ "Gc.minor (); "
-      ; "Gc.minor (); "
-      ; "ignore (Gc.major_slice 0); "
-      ; "Gc.full_major (); "
-      ; "Gc.compact (); "
-      ]
+      ([ minor
+       ; minor
+       ; "ignore (Gc.major_slice 0); "
+       ; "Gc.full_major (); "
+       ; "Gc.compact (); "
+       ]
+       @ more_minor_collections minor))
   else ""
 ;;
 
 (* The computation starts with a perform, so every handler runs at least one
-   effect; generated code performs too rarely on its own. *)
-let performing ?ty ctx body_env handled gen =
+   effect; generated code performs too rarely on its own. Without dead code, it performs
+   every effect that the handler handles. *)
+let performing ?ty ctx { handled; body_env; raise_first; _ } gen =
   let expr = gen.expr in
-  let effect_ = pick ctx handled in
-  let inner_env, perform = perform ctx body_env effect_ ~argument:(expr body_env) in
+  let performed = if without_dead_code () then handled else [ pick ctx handled ] in
+  let inner_env, performs =
+    List.fold_left_map
+      (fun env effect_ -> perform ctx env effect_ ~argument:(expr env))
+      body_env
+      performed
+  in
+  let perform = String.concat "" performs in
   let collect = collection ctx in
   let live_across = flip ~p:(0.8 *. ctx.live_across_chance) ctx in
   let body_ty, inner =
@@ -59,7 +102,7 @@ let performing ?ty ctx body_env handled gen =
       ty, Live_across.across ctx inner_env ty gen
     | None -> computation ctx inner_env handled gen
   in
-  body_ty, [%string "(%{perform}%{collect}%{inner})"]
+  body_ty, raise_first body_ty [%string "(%{perform}%{collect}%{inner})"]
 ;;
 
 type arm =
@@ -73,7 +116,7 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
   let continuation = fresh ctx "k" in
   let arm_env = bind env payload arg in
   let resumed_result = fresh ctx "r" in
-  let resumed () =
+  let resumed ?(arm_env = arm_env) () =
     let collect = collection ctx in
     [%string "(%{collect}%{resume continuation (expr arm_env result) result})"]
   in
@@ -85,6 +128,18 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
       "(let %{mutable_var} = ref %{continuation} in %{collect}%{resume (\"!\" ^ \
        mutable_var) (expr arm_env result) result})"]
   in
+  (* If the handler does not resume the computation, the rest of it does not run. In a
+     program without dead code, only one call does this. *)
+  let abandoned abandon () =
+    match
+      if without_dead_code () then Branches.in_separate_call ctx arm_env else None
+    with
+    | Some { condition; if_true; if_false } ->
+      let resumed = resumed ~arm_env:if_false () in
+      [%string "(if %{condition} then %{abandon if_true} else %{resumed})"]
+    | None -> if without_dead_code () then resumed () else abandon arm_env
+  in
+  let resumed () = resumed () in
   { payload
   ; continuation
   ; body =
@@ -95,7 +150,7 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
              [%string
                "(let %{resumed_result} : %{ty#Ty} = %{resumed ()} in %{expr (bind \
                 arm_env resumed_result ty) ty})"])
-         ; (fun () ->
+         ; abandoned (fun arm_env ->
              let collect = collection ctx in
              [%string "(ignore %{continuation}; %{restore}%{collect}%{expr arm_env ty})"])
          ]
@@ -104,7 +159,9 @@ let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
          @ (if ctx.live_across_chance > 0. then [ resumed; resumed; resumed ] else [])
          @
          if discontinue && env.in_try
-         then [ (fun () -> [%string "Effect.Deep.discontinue %{continuation} Exit"]) ]
+         then
+           [ abandoned (fun _ -> [%string "Effect.Deep.discontinue %{continuation} Exit"])
+           ]
          else [])
   }
 ;;
@@ -113,10 +170,9 @@ let deep_resume continuation value result =
   [%string "Effect.Deep.continue %{continuation} (%{value} : %{result#Ty})"]
 ;;
 
-let exception_handler env ty expr ~restore catches_exit =
-  if catches_exit
-  then [%string "(function Exit -> %{restore}%{expr env ty} | ex -> raise ex)"]
-  else "raise"
+let exception_handler ty expr ~restore = function
+  | Some env -> [%string "(function Exit -> %{restore}%{expr env ty} | ex -> raise ex)"]
+  | None -> "raise"
 ;;
 
 let perform_let ctx env expr effect_ ty =
@@ -132,9 +188,9 @@ let without_captures env = { env with locals = []; mutable_vars = [] }
 let handler ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
-  let handled, catches_exit, body_env = handler_setup ctx env in
+  let ({ handled; exit_env; _ } as setup) = handler_setup ctx env in
   let returned = fresh ctx "x" in
-  let exnc = exception_handler env ty expr ~restore catches_exit in
+  let exnc = exception_handler ty expr ~restore exit_env in
   let arm ({ constructor; _ } as effect_) =
     let { payload; continuation; body } =
       arm_body ctx env ty expr ~restore ~resume:deep_resume ~discontinue:true effect_
@@ -144,7 +200,7 @@ let handler ctx env ty gen ~restore =
        Effect.Deep.continuation) -> %{body})"]
   in
   let arms = String.concat " " (List.map arm handled) in
-  let body_ty, body = performing ctx body_env handled gen in
+  let body_ty, body = performing ctx setup gen in
   let ret = expr (bind env returned body_ty) ty in
   [%string
     "(Effect.Deep.match_with (fun () -> %{body}) () { Effect.Deep.retc = (fun \
@@ -155,12 +211,12 @@ let handler ctx env ty gen ~restore =
 let shallow ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
-  let handled, catches_exit, body_env = handler_setup ctx env in
+  let ({ handled; exit_env; _ } as setup) = handler_setup ctx env in
   let continue_ = fresh ctx "go" in
   let type_var = fresh ctx "c" in
   let returned = fresh ctx "x" in
-  let exnc = exception_handler env ty expr ~restore catches_exit in
-  let body_ty, body = performing ctx body_env handled gen in
+  let exnc = exception_handler ty expr ~restore exit_env in
+  let body_ty, body = performing ctx setup gen in
   let arm ({ constructor; _ } as effect_) =
     let resume continuation value _ = [%string "%{continue_} %{continuation} %{value}"] in
     let { payload; continuation; body } =
@@ -184,18 +240,32 @@ let shallow ctx env ty gen ~restore =
 let effect_match ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
-  let handled, catches_exit, body_env = handler_setup ctx env in
+  let ({ handled; exit_env; _ } as setup) = handler_setup ctx env in
   let as_try = flip ctx in
   let returned = fresh ctx "x" in
   let body_ty, body =
-    if as_try
-    then performing ~ty ctx body_env handled gen
-    else performing ctx body_env handled gen
+    if as_try then performing ~ty ctx setup gen else performing ctx setup gen
   in
   let arm ({ constructor; arg; _ } as effect_) =
+    let body_of arm_env =
+      arm_body ctx arm_env ty expr ~restore ~resume:deep_resume ~discontinue:true effect_
+    in
+    let guarded =
+      if without_dead_code () && flip ~p:0.4 ctx
+      then Some (Branches.draw ctx env gen)
+      else None
+    in
+    let env =
+      Option.fold guarded ~none:env ~some:(fun { Branches.if_false; _ } -> if_false)
+    in
     let refutable =
-      if flip ~p:0.4 ctx
-      then (
+      match guarded with
+      | Some { condition; if_true; _ } ->
+        let { payload; continuation; body } = body_of if_true in
+        [%string
+          "| effect %{constructor} %{payload}, %{continuation} when %{condition} -> \
+           %{body} "]
+      | None when flip ~p:(if without_dead_code () then 0. else 0.4) ctx ->
         let { Pattern.text = pattern; bound; _ } =
           Pattern.pattern ~at_root:true ctx arg 2 ~binds:true
         in
@@ -203,33 +273,20 @@ let effect_match ctx env ty gen ~restore =
         let guard =
           if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else ""
         in
-        let { payload; continuation; body } =
-          arm_body
-            ctx
-            arm_env
-            ty
-            expr
-            ~restore
-            ~resume:deep_resume
-            ~discontinue:true
-            effect_
-        in
+        let { payload; continuation; body } = body_of arm_env in
         [%string
           "| effect %{constructor} (%{pattern} as %{payload}), %{continuation}%{guard} \
-           -> %{body} "])
-      else ""
+           -> %{body} "]
+      | None -> ""
     in
-    let { payload; continuation; body } =
-      arm_body ctx env ty expr ~restore ~resume:deep_resume ~discontinue:true effect_
-    in
+    let { payload; continuation; body } = body_of env in
     [%string "%{refutable}| effect %{constructor} %{payload}, %{continuation} -> %{body}"]
   in
   let exit_arm =
-    if not catches_exit
-    then ""
-    else if as_try
-    then [%string " | Exit -> %{restore}%{expr env ty}"]
-    else [%string " | exception Exit -> %{restore}%{expr env ty}"]
+    match exit_env with
+    | None -> ""
+    | Some env when as_try -> [%string " | Exit -> %{restore}%{expr env ty}"]
+    | Some env -> [%string " | exception Exit -> %{restore}%{expr env ty}"]
   in
   let arms = String.concat " " (List.map arm handled) in
   if as_try

@@ -72,7 +72,8 @@ let rec distinct ctx count available =
    hashes alone, which mixed variants with many tags rarely reach. *)
 let draw_tags ctx =
   let constant = flip ~p:0.3 ctx in
-  let names = distinct ctx (int_in ctx 2 12) tag_names in
+  let most = if without_dead_code () then 7 else 12 in
+  let names = distinct ctx (int_in ctx 2 most) tag_names in
   List.map
     (fun name ->
        { name
@@ -94,9 +95,9 @@ let build ctx env gen tags =
     ctx
     [ (fun () -> construct env gen (pick ctx tags))
     ; (fun () ->
-        let condition = gen.expr env Bool in
-        let first = construct env gen (pick ctx tags) in
-        let second = construct env gen (pick ctx tags) in
+        let { Branches.condition; if_true; if_false } = Branches.draw ctx env gen in
+        let first = construct if_true gen (pick ctx tags) in
+        let second = construct if_false gen (pick ctx tags) in
         [%string "(if %{condition} then %{first} else %{second})"])
     ; (fun () ->
         let index = gen.expr env Int in
@@ -127,17 +128,62 @@ let arg_patterns ctx tag ~binds =
   pattern, List.concat_map (fun part -> part.Pattern.bound) parts
 ;;
 
-let refined ctx env ty gen var tags =
-  let arm tag =
+type case =
+  { tag : tag
+  ; case_env : env
+  }
+
+let refined ctx ty gen var cases =
+  let arm { tag; case_env } =
     let vars = List.map (fun arg_ty -> fresh ctx "q", arg_ty) tag.args in
     let pattern =
       match vars with
       | [] -> quoted tag
       | vars -> [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst vars)}))"]
     in
-    [%string "| %{pattern} -> %{gen.expr (bind_all env vars) ty}"]
+    [%string "| %{pattern} -> %{gen.expr (bind_all case_env vars) ty}"]
   in
-  [%string "(match %{var} with %{String.concat \" \" (List.map arm tags)})"]
+  [%string "(match %{var} with %{String.concat \" \" (List.map arm cases)})"]
+;;
+
+(* Arms where each tag is in one arm. Every tag occurs in some call, so every arm runs. *)
+let arms_for_each_tag ctx ty gen ~declare_type cases =
+  let groups =
+    List.fold_left
+      (fun groups case ->
+         match groups with
+         | group :: others when flip ~p:0.4 ctx -> (group @ [ case ]) :: others
+         | _ -> [ case ] :: groups)
+      []
+      cases
+  in
+  let arm = function
+    | [ { tag; case_env } ] ->
+      let vars = List.map (fun arg_ty -> fresh ctx "q", arg_ty) tag.args in
+      let pattern =
+        match vars with
+        | [] -> quoted tag
+        | vars ->
+          [%string "(%{quoted tag} (%{String.concat \", \" (List.map fst vars)}))"]
+      in
+      [%string "| %{pattern} -> %{gen.expr (bind_all case_env vars) ty}"]
+    | group ->
+      let tags = List.map (fun { tag; _ } -> tag) group in
+      let pattern =
+        if flip ctx
+        then [%string "#%{declare_type tags}.t"]
+        else [%string "(%{String.concat \" | \" (List.map wildcard tags)})"]
+      in
+      let var = fresh ctx "w" in
+      [%string "| (%{pattern} as %{var}) -> %{refined ctx ty gen var group}"]
+  in
+  let last_matches_all = flip ctx in
+  List.rev groups
+  |> List.mapi (fun index group ->
+    match group with
+    | [ { case_env; _ } ] when last_matches_all && index = List.length groups - 1 ->
+      [%string "| _ -> %{gen.expr case_env ty}"]
+    | _ -> arm group)
 ;;
 
 let polyvariant ctx env ty gen =
@@ -145,14 +191,28 @@ let polyvariant ctx env ty gen =
   let annotation =
     choose
       ctx
-      [ (fun () -> Exact)
-      ; (fun () -> Open)
-      ; (fun () -> Upper)
-      ; (fun () ->
-          match subset ctx 12 tags with
-          | [] -> Coerced [ List.hd tags ]
-          | smaller -> Coerced smaller)
-      ]
+      ([ (fun () -> Exact); (fun () -> Open); (fun () -> Upper) ]
+       (* The arms for the other tags would be dead code. *)
+       @ gate
+           (not (without_dead_code ()))
+           [ (fun () ->
+               match subset ctx 12 tags with
+               | [] -> Coerced [ List.hd tags ]
+               | smaller -> Coerced smaller)
+           ])
+  in
+  let build_reached () =
+    Branches.one_expression_of
+      ctx
+      env
+      gen
+      (List.map (fun tag env -> construct env gen tag) tags)
+  in
+  let reached = if without_dead_code () then Some (build_reached ()) else None in
+  let build ctx env gen tags =
+    match reached with
+    | Some { selected; _ } -> selected
+    | None -> build ctx env gen tags
   in
   let value =
     match annotation with
@@ -165,11 +225,17 @@ let polyvariant ctx env ty gen =
   in
   let scrutinee = fresh ctx "pv" in
   let local_types = ref [] in
+  let declare_type alternatives =
+    let module_name = fresh ctx "Pv" in
+    local_types := (module_name, alternatives) :: !local_types;
+    module_name
+  in
   let nonempty_subset () =
     match subset ctx 12 tags with
     | [] -> [ List.hd tags ]
     | some -> some
   in
+  let in_env = List.map (fun tag -> { tag; case_env = env }) in
   let arm () =
     choose
       ctx
@@ -190,16 +256,16 @@ let polyvariant ctx env ty gen =
            then (
              let var = fresh ctx "w" in
              [%string
-               "| (%{pattern} as %{var}) -> %{refined ctx env ty gen var alternatives}"])
+               "| (%{pattern} as %{var}) -> %{refined ctx ty gen var (in_env \
+                alternatives)}"])
            else [%string "| %{pattern} -> %{gen.expr env ty}"])
        ; (fun () ->
            let alternatives = nonempty_subset () in
-           let module_name = fresh ctx "Pv" in
-           local_types := (module_name, alternatives) :: !local_types;
+           let module_name = declare_type alternatives in
            let var = fresh ctx "w" in
            [%string
-             "| (#%{module_name}.t as %{var}) -> %{refined ctx env ty gen var \
-              alternatives}"])
+             "| (#%{module_name}.t as %{var}) -> %{refined ctx ty gen var (in_env \
+              alternatives)}"])
        ]
        @
        match annotation with
@@ -216,13 +282,23 @@ let polyvariant ctx env ty gen =
          ]
        | Exact | Upper | Coerced _ -> [])
   in
-  let arms = List.init (int_in ctx 1 5) (fun _ -> arm ()) in
-  let last =
-    if flip ctx
-    then [%string "| _ -> %{gen.expr env ty}"]
-    else (
-      let every = String.concat " | " (List.map wildcard tags) in
-      [%string "| %{every} -> %{gen.expr env ty}"])
+  let any_arms () =
+    let arms = List.init (int_in ctx 1 5) (fun _ -> arm ()) in
+    let last =
+      if flip ctx
+      then [%string "| _ -> %{gen.expr env ty}"]
+      else (
+        let every = String.concat " | " (List.map wildcard tags) in
+        [%string "| %{every} -> %{gen.expr env ty}"])
+    in
+    arms @ [ last ]
+  in
+  let arms =
+    match reached with
+    | Some { envs; _ } ->
+      let cases = List.map2 (fun tag case_env -> { tag; case_env }) tags envs in
+      arms_for_each_tag ctx ty gen ~declare_type cases
+    | None -> any_arms ()
   in
   let modules =
     String.concat
@@ -238,7 +314,7 @@ let polyvariant ctx env ty gen =
   in
   [%string
     "(let %{scrutinee} = %{value} in %{modules}match %{matched} with %{String.concat \" \
-     \" arms} %{last})"]
+     \" arms})"]
 ;;
 
 let forms ctx env ty gen =

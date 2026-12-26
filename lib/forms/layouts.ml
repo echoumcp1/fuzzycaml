@@ -116,8 +116,8 @@ let kinded_record ctx env ty gen =
   let module_ = fresh ctx "L" in
   let record = fresh ctx "b" in
   let first = gen.expr env ty in
-  let overwrite = gen.expr env Bool in
-  let second = gen.expr env ty in
+  let { Branches.condition = overwrite; if_true; _ } = Branches.draw ctx env gen in
+  let second = gen.expr if_true ty in
   let type_param = ox_syntax [%string "('a : %{kind ctx ty})"] "'a" in
   [%string
     "(let module %{module_} = struct type %{type_param} box = { mutable contents : 'a; \
@@ -200,8 +200,8 @@ let in_option ctx env ty gen =
 let in_ref ctx env ty gen =
   let mutable_var = fresh ctx "r" in
   let first = gen.expr env ty in
-  let overwrite = gen.expr env Bool in
-  let second = gen.expr env ty in
+  let { Branches.condition = overwrite; if_true; _ } = Branches.draw ctx env gen in
+  let second = gen.expr if_true ty in
   [%string
     "(let %{mutable_var} = ref %{first} in (if %{overwrite} then %{mutable_var} := \
      %{second}); !%{mutable_var})"]
@@ -223,10 +223,25 @@ let literal_match ctx env ty gen =
   let literal n =
     unboxed_hash () ^ string_of_int n ^ Literal.literal_suffix (Unboxed number)
   in
-  let scrutinee = gen.expr env (Unboxed number) in
-  let zero = gen.expr env ty in
-  let one = gen.expr env ty in
-  let other = gen.expr env ty in
+  let scrutinee, zero_env, one_env, other_env =
+    if without_dead_code ()
+    then (
+      let other env = gen.expr env (Unboxed number) in
+      match
+        Branches.one_expression_of
+          ctx
+          env
+          gen
+          [ Fun.const (literal 0); Fun.const (literal 1); other ]
+      with
+      | { selected; envs = [ zero_env; one_env; other_env ] } ->
+        selected, zero_env, one_env, other_env
+      | _ -> assert false)
+    else gen.expr env (Unboxed number), env, env, env
+  in
+  let zero = gen.expr zero_env ty in
+  let one = gen.expr one_env ty in
+  let other = gen.expr other_env ty in
   [%string
     "(match %{num_module (Unboxed number)}.logand %{scrutinee} %{literal 3} with \
      %{literal 0} -> %{zero} | %{literal 1} -> %{one} | _ -> %{other})"]

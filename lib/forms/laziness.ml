@@ -16,8 +16,13 @@ let lazy_value ctx env ty gen =
     ctx
     [ (fun () ->
         let force = [%string "(Lazy.force %{lazy_var})"] in
-        [%string
-          "(let %{lazy_var} = lazy %{body} in %{expr (bind env force value_ty) ty})"])
+        let result = expr (bind env force value_ty) ty in
+        let result =
+          if without_dead_code ()
+          then [%string "let %{var} = %{result} in ignore %{force}; %{var}"]
+          else result
+        in
+        [%string "(let %{lazy_var} = lazy %{body} in %{result})"])
     ; (fun () ->
         [%string
           "(match lazy %{body} with lazy %{var} -> %{expr (bind env var value_ty) ty})"])

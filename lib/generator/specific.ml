@@ -122,7 +122,8 @@ let bool_forms ctx env gen =
         [%string "(List.mem %{expr env (elem_of list_ty)} %{list})"])
     ; (fun () ->
         let { Params.name; param_ty; argument }, body =
-          Params.with_list_element ctx env gen (fun body_env -> expr body_env Bool)
+          Params.with_list_element ~stops_early:true ctx env gen (fun body_env ->
+            expr body_env Bool)
         in
         [%string "(List.exists (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
     ]
@@ -209,25 +210,35 @@ let string_forms ctx env gen =
   ; (fun () -> [%string "(String.concat %{expr env Str} %{expr env (List Str)})"])
   ; (fun () ->
       let loop_var = fresh ctx "i" in
-      let char_expr = expr (bind_varying (closure env) loop_var Int) Char in
+      let length = Counts.draw ~mask:7 ~from:0 in
+      let char_expr =
+        expr (bind_varying ~seen:length.seen (closure env) loop_var Int) Char
+      in
       [%string
-        "(String.init (%{expr env Int} land 7) (fun (%{loop_var} : int) -> %{char_expr}))"])
+        "(String.init %{length.count (expr env Int)} (fun (%{loop_var} : int) -> \
+         %{char_expr}))"])
   ; (fun () ->
       let char_var = fresh ctx "c" in
       let string_var = expr env Str in
+      let string_var =
+        if without_dead_code ()
+        then [%string "(String.make 1 %{literal ctx Char} ^ %{string_var})"]
+        else string_var
+      in
       let char_expr = expr (bind_varying (closure env) char_var Char) Char in
       [%string "(String.map (fun (%{char_var} : char) -> %{char_expr}) %{string_var})"])
   ; (fun () ->
       let buffer = fresh ctx "b" in
       let loop_var = fresh ctx "i" in
-      let loop_env = bind_varying env loop_var Int in
+      let last = Counts.draw ~mask:7 ~from:0 in
+      let loop_env = bind_varying ~seen:last.seen env loop_var Int in
       let char_expr = expr loop_env Char in
       let position = expr loop_env Int in
       [%string
         "(let %{buffer} = Bytes.of_string %{expr env Str} in for %{loop_var} = 0 to \
-         (%{expr env Int} land 7) do if Bytes.length %{buffer} > 0 then Bytes.unsafe_set \
-         %{buffer} ((%{position} land max_int) mod Bytes.length %{buffer}) %{char_expr} \
-         done; Bytes.to_string %{buffer})"])
+         %{last.count (expr env Int)} do if Bytes.length %{buffer} > 0 then \
+         Bytes.unsafe_set %{buffer} ((%{position} land max_int) mod Bytes.length \
+         %{buffer}) %{char_expr} done; Bytes.to_string %{buffer})"])
   ; (fun () ->
       let buffer = fresh ctx "b" in
       let loop_var = fresh ctx "i" in
@@ -385,13 +396,21 @@ let list_forms ctx env ty gen elem_ty =
   ; (fun () ->
       let var = fresh ctx "x" in
       let list = expr env ty in
-      let keep_expr = expr (bind_varying (closure env) var elem_ty) Bool in
-      [%string "(List.filter (fun (%{var} : %{elem_ty#Ty}) -> %{keep_expr}) %{list})"])
+      let { Params.collection; elements } =
+        Params.nonempty_list ctx ~stops_early:false elem_ty list
+      in
+      let keep_expr = expr (bind_varying ~seen:elements (closure env) var elem_ty) Bool in
+      [%string
+        "(List.filter (fun (%{var} : %{elem_ty#Ty}) -> %{keep_expr}) %{collection})"])
   ; (fun () ->
       let index = fresh ctx "i" in
-      let elem_expr = expr (bind_varying (closure env) index Int) elem_ty in
+      let length = Counts.draw ~mask:7 ~from:0 in
+      let elem_expr =
+        expr (bind_varying ~seen:length.seen (closure env) index Int) elem_ty
+      in
       [%string
-        "(List.init (%{expr env Int} land 7) (fun (%{index} : int) -> %{elem_expr}))"])
+        "(List.init %{length.count (expr env Int)} (fun (%{index} : int) -> \
+         %{elem_expr}))"])
   ]
   @ (if first_order elem_ty
      then [ (fun () -> [%string "(List.sort compare %{expr env ty})"]) ]
@@ -404,25 +423,35 @@ let option_forms ctx env gen content_ty =
   [ (fun () -> [%string "(Some %{expr env content_ty})"])
   ; (fun () ->
       let var = fresh ctx "x" in
+      let list = expr env (List content_ty) in
+      let { Params.collection; elements } =
+        Params.nonempty_list ctx ~stops_early:true content_ty list
+      in
+      let found = expr (bind_varying ~seen:elements (closure env) var content_ty) Bool in
       [%string
-        "(List.find_opt (fun (%{var} : %{content_ty#Ty}) -> %{expr (bind_varying \
-         (closure env) var content_ty) Bool}) %{expr env (List content_ty)})"])
+        "(List.find_opt (fun (%{var} : %{content_ty#Ty}) -> %{found}) %{collection})"])
   ; (fun () ->
       let options =
         candidates ctx env (function
           | Option _ as content_ty -> Some content_ty
           | _ -> None)
       in
+      let never_empty = without_dead_code () in
       let { Params.name; param_ty; argument }, body =
         Params.with_element
+          ~source:(fun _ code ->
+            { Params.collection =
+                (if never_empty then [%string "(Some %{code})"] else code)
+            ; elements = []
+            })
           ctx
           env
           gen
-          ~collection_of:(fun shape -> Option_of shape)
-          ~candidates:options
+          ~collection_of:(fun shape -> if never_empty then shape else Option_of shape)
+          ~candidates:(if never_empty then [] else options)
           ~element_ty:(function
-            | Option source_ty -> source_ty
-            | _ -> assert false)
+            | Option source_ty when not never_empty -> source_ty
+            | source_ty -> source_ty)
           (fun body_env -> expr body_env content_ty)
       in
       [%string "(Option.map (fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"])
@@ -500,17 +529,18 @@ let named_forms ctx env ty gen decl =
         [ (fun () ->
             let record = fresh ctx "r" in
             let loop_var = fresh ctx "i" in
+            let last = Counts.draw ~mask:7 ~from:0 in
             let field = pick ctx mutables in
             let loop_env =
               List.fold_left
                 (fun env other -> bind env [%string "%{record}.%{other.name}"] other.ty)
-                (bind_varying env loop_var Int)
+                (bind_varying ~seen:last.seen env loop_var Int)
                 fields
             in
             [%string
               "(let %{record} = { %{field_values_expr ()} } in for %{loop_var} = 0 to \
-               (%{expr env Int} land 7) do %{record}.%{field.name} <- %{expr loop_env \
-               field.ty} done; %{record})"])
+               %{last.count (expr env Int)} do %{record}.%{field.name} <- %{expr \
+               loop_env field.ty} done; %{record})"])
         ])
 ;;
 
@@ -541,7 +571,9 @@ let specific ctx env ty gen =
   | Arrow (a, b) ->
     [ (fun () ->
         let x = fresh ctx "x" in
-        [%string "(fun (%{x} : %{a#Ty}) -> %{expr (bind (escape env) x a) b})"])
+        let body_gen = if without_dead_code () then gen.leaf else expr in
+        let body = body_gen (bind (escape env) x a) b in
+        [%string "(fun (%{x} : %{a#Ty}) -> %{body})"])
     ]
   | Named i -> named_forms ctx env ty gen i
 ;;

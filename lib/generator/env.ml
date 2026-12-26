@@ -12,10 +12,22 @@ type mutable_var =
   ; assignable : bool
   }
 
+(* A value that is known while the program is generated. The text of a value can differ in
+   the erased version, so two values are compared by their number, or by the draws that made
+   them. *)
+type concrete_value =
+  { code : string
+  ; number : int option (* for integers and booleans *)
+  ; draws : Draw.draw list
+  }
+
 (* A variable that usually has a different value each time the code runs. [known_value] is
    one of its values. *)
 type varying_var =
   { known_value : string option
+  ; seen : concrete_value list
+    (* Each run of the code around the variable gives it all these values, one after
+       another. *)
   ; add_call : (string -> unit) option
     (* Adds a call of the function that has this parameter, with the given argument for
        it. *)
@@ -38,6 +50,39 @@ type param_requests =
   ; add_param : ty -> requested_param
     (* Also draws the argument. The shrinker can then remove the use of the parameter
        and the argument in one step. *)
+  ; add_param_for : (ty -> concrete_value -> requested_param) option
+    (* The same for a constant that is already drawn and becomes the first argument. *)
+  }
+
+type arguments = (string * concrete_value) list
+
+type called_param =
+  { called_name : string
+  ; called_ty : ty
+  ; first : concrete_value (* the argument in the first call *)
+  }
+
+(* The calls of a function that is generated together with its calls. *)
+type calls =
+  { mutable params : called_param list
+  ; mutable later :
+      arguments list (* only the arguments that differ from the first call *)
+  ; mutable reserved : arguments
+    (* A call with one of these arguments leaves the body early, for example with an
+       exception. So a call that is added to run other code cannot use them. *)
+  ; can_add_param : ty -> bool
+  ; new_param : ?first:concrete_value -> ty -> called_param option
+  }
+
+(* How calls reach a point in the body of such a function. *)
+type path =
+  { calls : calls
+  ; reaching : arguments list (* at least one of these calls reaches it *)
+  ; conditions : (string * (concrete_value -> bool)) list
+    (* what the argument for a parameter must satisfy *)
+  ; fixed : string list
+    (* It is not known which branch these parameters select, so no added call changes
+       them. *)
   }
 
 (* What generated code can use at a point in the program. *)
@@ -54,6 +99,7 @@ type env =
   ; observable : bool (* whether [track] may run here *)
   ; varying : (string * varying_var) list
   ; param_requests : param_requests option
+  ; path : path option (* [None] outside a function that is generated with its calls *)
   }
 
 let new_mutable_var ctx mutable_var_ty ~let_mutable =
@@ -117,8 +163,10 @@ let restrict_vars env keep =
 
 let bind env var ty = { env with vars = (var, ty) :: env.vars }
 
-let bind_varying ?known_value ?add_call env var ty =
-  { (bind env var ty) with varying = (var, { known_value; add_call }) :: env.varying }
+let bind_varying ?known_value ?(seen = []) ?add_call env var ty =
+  { (bind env var ty) with
+    varying = (var, { known_value; seen; add_call }) :: env.varying
+  }
 ;;
 
 let bind_requested env { param; param_ty; varying_param } =
@@ -149,6 +197,19 @@ let new_param env ty =
     Some
       (fun () ->
         let added = add_param ty in
+        requested := added :: !requested;
+        added.param)
+  | _ -> None
+;;
+
+(* Like [new_param], for a constant that becomes the first argument. *)
+let new_param_for_constant env ty =
+  match env.param_requests with
+  | Some { requested; limit; accepts; add_param_for = Some add_param_for; _ }
+    when accepts ty && List.length !requested < limit ->
+    Some
+      (fun constant ->
+        let added = add_param_for ty constant in
         requested := added :: !requested;
         added.param)
   | _ -> None
@@ -281,6 +342,7 @@ let pure env =
     ; observable = env.observable
     ; varying = env.varying
     ; param_requests = env.param_requests
+    ; path = env.path
     }
 ;;
 

@@ -55,10 +55,11 @@ let write ctx env ty gen constructors =
     if on "loops" && flip ctx
     then (
       let loop_var = fresh ctx "i" in
-      let last = gen.expr env Int in
+      let last = Counts.draw ~mask:7 ~from:0 in
+      let number = gen.expr env Int in
       [%string
-        "for %{loop_var} = 0 to (%{last} land 7) do %{assign (bind_varying env loop_var \
-         Int)} done"])
+        "for %{loop_var} = 0 to %{last.count number} do %{assign (bind_varying \
+         ~seen:last.seen env loop_var Int)} done"])
     else assign env
   in
   let body = gen.expr (bind (with_fields env) whole (Named constructor.decl)) ty in
@@ -68,11 +69,21 @@ let write ctx env ty gen constructors =
 ;;
 
 let copy ctx env gen constructor =
-  let source = gen.expr env (Named constructor.decl) in
+  let arm_env, source =
+    if without_dead_code ()
+    then (
+      let { Branches.condition; if_true; if_false } = Branches.draw ctx env gen in
+      let copied =
+        Literal.construct constructor.name (List.map (gen.expr if_true) constructor.args)
+      in
+      let other = gen.expr if_false (Named constructor.decl) in
+      if_true, [%string "(if %{condition} then %{copied} else %{other})"])
+    else env, gen.expr env (Named constructor.decl)
+  in
   let record = fresh ctx "r" in
   let other = fresh ctx "v" in
   let field = pick ctx constructor.fields in
-  let arm_env = bind_all env (Pattern.field_reads record constructor.fields) in
+  let arm_env = bind_all arm_env (Pattern.field_reads record constructor.fields) in
   [%string
     "(match %{source} with %{constructor.name} %{record} -> %{constructor.name} { \
      %{record} with %{field.name} = %{gen.expr arm_env field.ty} } | %{other} -> \

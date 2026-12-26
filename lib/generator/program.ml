@@ -102,10 +102,19 @@ let start_program ~ox ~effect_syntax tc =
   if not !erase then Emi.regions := [];
   ox_mode := ox;
   let { forced; pool; chance } = Lazy.force swarm in
-  features
-  := List.filter
-       (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
-       all_features;
+  let drawn =
+    List.filter
+      (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
+      all_features
+  in
+  (* [no_dead_code] needs other features. It turns them on, unless this run may not use
+     them. *)
+  let needed =
+    if List.mem "no_dead_code" drawn
+    then List.filter (listed_in (pool @ forced)) needed_without_dead_code
+    else []
+  in
+  features := List.filter (fun f -> List.mem f drawn || List.mem f needed) all_features;
   effect_syntax_on := effect_syntax;
   Declared.reset ();
   conversions := [];
@@ -374,20 +383,17 @@ let program ~ox ~effect_syntax tc =
       ; observable = true
       ; varying = []
       ; param_requests = None
+      ; path = None
       }
   in
   let globals = atomic_globals ctx items env in
-  let update_a_global () =
-    match globals with
-    | [] -> ()
-    | _ ->
-      let global, ty = pick ctx globals in
-      let expr = (gen ctx (depth - 1)).expr in
-      add_item
-        items
-        [%string
-          "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
-           let () = print_endline (%{short_printer ty} (Atomic.get %{global}))\n"]
+  let update_global (global, ty) =
+    let expr = (gen ctx (depth - 1)).expr in
+    add_item
+      items
+      [%string
+        "let () = %{Atomics.update ctx !env (Atomics.atomic global ty) expr}\n\
+         let () = print_endline (%{short_printer ty} (Atomic.get %{global}))\n"]
   in
   (* A group contains many expressions, so each one is less deep. *)
   let group_gen = gen ctx (depth - 3) in
@@ -411,6 +417,14 @@ let program ~ox ~effect_syntax tc =
     let group = Rec_modules.group ctx !env ty group_gen in
     add_item items ~names:group.names group.items;
     add_value ty group.entry_call;
+    List.iter
+      (fun (call_ty, call) ->
+         add_item
+           items
+           (if first_order call_ty && not (restricted call_ty)
+            then [%string "let () = print_endline (%{short_printer call_ty} %{call})\n"]
+            else [%string "let _ : %{call_ty#Ty} = %{call}\n"]))
+      group.other_calls;
     env := bind_all !env group.exports
   in
   (* The result of a match deep in an expression is often lost, so a wrong arm would not
@@ -418,7 +432,12 @@ let program ~ox ~effect_syntax tc =
   let add_constant_match () =
     let ty = if flip ctx then first_order_type ctx else Int in
     let { Generic.scrutinee_ty; subject; code; examples } =
-      Generic.draw_constant_match ctx (closure !env) ty (Expr.gen ctx 1)
+      let draw =
+        if without_dead_code ()
+        then Generic.draw_reached_constant_match
+        else Generic.draw_constant_match
+      in
+      draw ctx (closure !env) ty (Expr.gen ctx 1)
     in
     let show_case = fresh ctx "case" in
     add_item
@@ -437,11 +456,23 @@ let program ~ox ~effect_syntax tc =
     in
     List.iter
       (fun example ->
-         List.iter show (repeat ctx 0 3 (fun _ -> Generic.example_value ctx example)))
+         let least = if without_dead_code () then 1 else 0 in
+         List.iter show (repeat ctx least 3 (fun _ -> Generic.example_value ctx example)))
       examples
   in
   let expression env =
     let toplevel_exits = on "toplevel_exits" && flip ctx in
+    let raising =
+      if toplevel_exits && without_dead_code ()
+      then Branches.in_separate_call ctx env
+      else None
+    in
+    let toplevel_exits =
+      toplevel_exits && (Option.is_some raising || not (without_dead_code ()))
+    in
+    let env =
+      Option.fold raising ~none:env ~some:(fun { Branches.if_false; _ } -> if_false)
+    in
     let unboxed = flip ~p:(if ox && on "layouts" then 0.3 else 0.) ctx in
     let ordinary () =
       gen.of_shape
@@ -461,6 +492,12 @@ let program ~ox ~effect_syntax tc =
         let across () = Live_across.across ctx { env with toplevel_exits } ty gen in
         ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
       else ordinary ()
+    in
+    let rhs =
+      match raising with
+      | None -> rhs
+      | Some { condition; _ } ->
+        [%string "if %{condition} then %{raise_at ctx ty} else %{rhs}"]
     in
     let rhs =
       if toplevel_exits
@@ -535,7 +572,7 @@ let program ~ox ~effect_syntax tc =
       { param = param.param
       ; param_ty
       ; varying_param =
-          Some { known_value = Some param.first; add_call = call_adder param }
+          Some { known_value = Some param.first; seen = []; add_call = call_adder param }
       }
     in
     let param_requests =
@@ -547,6 +584,7 @@ let program ~ox ~effect_syntax tc =
           ; varied_calls = true
           ; accepts = (fun ty -> first_order ty && not (restricted ty))
           ; add_param
+          ; add_param_for = None
           }
       else None
     in
@@ -614,16 +652,149 @@ let program ~ox ~effect_syntax tc =
       (fun (param, argument) -> show_call param argument)
       (List.rev !requested_calls)
   in
+  (* A new function where each condition comes with a call for each branch. *)
+  let add_function_without_dead_code draw_body =
+    let fn = fresh ctx "f" in
+    let requested = ref [] in
+    let max_params = 12 in
+    let accepts ty = first_order ty && not (restricted ty) in
+    let rec calls = { params = []; later = []; reserved = []; can_add_param; new_param }
+    and can_add_param ty = accepts ty && List.length calls.params < max_params
+    and add_called_param ?first ty =
+      let first =
+        match first with
+        | Some first -> first
+        | None -> Branches.draw_concrete ctx ty
+      in
+      let param = { called_name = fresh ctx "p"; called_ty = ty; first } in
+      calls.params <- param :: calls.params;
+      param
+    and new_param ?first ty =
+      if can_add_param ty
+      then (
+        let param = add_called_param ?first ty in
+        requested := as_variable param :: !requested;
+        Some param)
+      else None
+    and as_variable { called_name; called_ty; first } =
+      { param = called_name
+      ; param_ty = called_ty
+      ; varying_param = Some { known_value = Some first.code; seen = []; add_call = None }
+      }
+    in
+    let param_requests =
+      { requested
+      ; limit = max_params / 2 (* The other half is for conditions. *)
+      ; accepts
+      ; varied_calls = false
+      ; add_param = (fun ty -> as_variable (add_called_param ty))
+      ; add_param_for =
+          Some (fun ty constant -> as_variable (add_called_param ~first:constant ty))
+      }
+    in
+    let path = { calls; reaching = [ [] ]; conditions = []; fixed = [] } in
+    let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
+    let ty, body =
+      draw_body { !env with param_requests = Some param_requests; path = Some path }
+    in
+    (* A form can add a parameter and then raise [Inapplicable], which leaves the
+       parameter without a use. *)
+    let params =
+      List.filter
+        (fun { called_name; _ } ->
+           Text.mentions body called_name || Emi.replacement_mentions called_name)
+        (List.rev calls.params)
+    in
+    let decls =
+      if params = []
+      then "()"
+      else
+        Bindings.param_decls
+          (List.map (fun { called_name; called_ty; _ } -> called_name, called_ty) params)
+    in
+    add_item
+      items
+      ~names:[ fn ]
+      [%string "let%{attribute} %{fn} %{decls} : %{ty#Ty} = %{body}\n"];
+    calls.params <- params;
+    let call arguments =
+      if params = []
+      then fn ^ " ()"
+      else
+        String.concat
+          " "
+          (fn
+           :: List.map
+                (fun { called_name; _ } ->
+                   paren (Branches.argument calls arguments called_name).code)
+                params)
+    in
+    add_value ty (call []);
+    let later = List.rev calls.later in
+    calls.later <- [];
+    List.iter (Branches.add_call calls) later;
+    let later = List.rev calls.later in
+    let print_result call = [%string "print_endline (%{short_printer ty} (%{call}))"] in
+    if List.compare_length_with later 3 <= 0
+    then
+      List.iter
+        (fun arguments ->
+           add_item items [%string "let () = %{print_result (call arguments)}\n"])
+        later
+    else (
+      (* Many calls with every argument would take more text than the function. *)
+      let print_call = "print_" ^ fn in
+      let names = List.map (fun { called_name; _ } -> called_name) params in
+      let optional_params =
+        List.map
+          (fun { called_name; called_ty; first } ->
+             [%string "?(%{called_name} : %{called_ty#Ty} = %{first.code})"])
+          params
+      in
+      let call_with_params = String.concat " " (fn :: names) in
+      add_item
+        items
+        ~names:[ print_call ]
+        [%string
+          "let %{print_call} %{String.concat \" \" optional_params} () = %{print_result \
+           call_with_params}\n"];
+      let passed arguments (name : string) =
+        List.assoc_opt name arguments
+        |> Option.map (fun (value : concrete_value) ->
+          [%string "~%{name}:%{paren value.code} "])
+      in
+      List.iter
+        (fun arguments ->
+           let changed = List.filter_map (passed arguments) names in
+           add_item
+             items
+             [%string "let () = %{print_call} %{String.concat \"\" changed}()\n"])
+        later)
+  in
+  let updated_global (global, ty) env =
+    let expr = (Expr.gen ctx (depth - 1)).expr in
+    let update = Atomics.update ctx env (Atomics.atomic global ty) expr in
+    ty, [%string "(%{update}; Atomic.get %{global})"]
+  in
   (* A function with its calls is shorter than most other values, so a program that prefers
      functions gets a few more of them. *)
-  let another_value = if prefers_functions () then 0.76 else 0.7 in
+  let another_value =
+    if without_dead_code () then 0.82 else if prefers_functions () then 0.76 else 0.7
+  in
   ignore
   @@ repeat ~p:another_value ctx 2 8 (fun _ ->
     maybe_split ctx items;
     let matches = flip ~p:0.4 ctx in
     if matches then add_constant_match ();
     if flip ~p:(if on "rec_modules" then 0.15 else 0.) ctx then add_recursive_modules ();
-    if flip ~p:0.4 ctx then update_a_global ();
+    if flip ~p:0.4 ctx && globals <> []
+    then (
+      let global = pick ctx globals in
+      (* Each call of the function updates the global. An update such as [s ^ s] could double
+         a string or a list each time. *)
+      if without_dead_code () && Atomics.fixed_size (snd global)
+      then add_function_without_dead_code (updated_global global)
+      else update_global global);
     if flip ~p:(if on "includes" then 0.2 else 0.) ctx
     then (
       let text, vars = Includes.toplevel ctx !env gen in
@@ -632,7 +803,9 @@ let program ~ox ~effect_syntax tc =
     (* Some matches take the place of a value, so that programs stay the same size. *)
     if (not matches) || flip ~p:0.4 ctx
     then
-      if flip ~p:ctx.varied_args_chance ctx
+      if without_dead_code ()
+      then add_function_without_dead_code expression
+      else if flip ~p:ctx.varied_args_chance ctx
       then add_function_with_varied_args ()
       else add_expression ());
   (* Interrupt callbacks allocate, and collecting ones may run finalizers that

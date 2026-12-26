@@ -44,7 +44,8 @@ let string_load ctx env ty expr =
 
 (* A match on literals that share prefixes around the 8-byte word, for the
    compiler's string-match code. *)
-let string_match ctx env ty expr =
+let string_match ctx env ty gen =
+  let expr = gen.expr in
   let letter () = Char.chr (int_in ctx (Char.code 'a') (Char.code 'c')) in
   let base = String.init (int_in ctx 5 17) (fun _ -> letter ()) in
   let length = String.length base in
@@ -60,7 +61,7 @@ let string_match ctx env ty expr =
   let literals =
     List.sort_uniq compare (List.init (int_in ctx 1 5) (fun _ -> near_base ()))
   in
-  let scrutinee =
+  let scrutinee () =
     choose
       ctx
       [ (fun () -> expr env Str)
@@ -72,17 +73,25 @@ let string_match ctx env ty expr =
             (expr env Str))
       ]
   in
+  let scrutinee, arm_envs =
+    if without_dead_code ()
+    then (
+      let in_no_literal = String.concat "" literals ^ "z" in
+      let values =
+        List.map (fun value _ -> Printf.sprintf "%S" value) (literals @ [ in_no_literal ])
+      in
+      let { Branches.selected; envs } = Branches.one_expression_of ctx env gen values in
+      selected, envs)
+    else scrutinee (), env :: List.map (Fun.const env) literals
+  in
+  let arm_code pattern arm_env = Printf.sprintf "| %s -> %s" pattern (expr arm_env ty) in
+  let patterns = List.map (Printf.sprintf "%S") literals @ [ "_" ] in
   Printf.sprintf
-    "(match %s with %s | _ -> %s)"
+    "(match %s with %s)"
     scrutinee
-    (String.concat
-       " "
-       (List.map
-          (fun literal -> Printf.sprintf "| %S -> %s" literal (expr env ty))
-          literals))
-    (expr env ty)
+    (String.concat " " (List.map2 arm_code patterns arm_envs))
 ;;
 
 let forms ctx env ty gen =
-  if on "strings" then [ (fun () -> string_match ctx env ty gen.expr) ] else []
+  if on "strings" then [ (fun () -> string_match ctx env ty gen) ] else []
 ;;

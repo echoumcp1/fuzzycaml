@@ -113,12 +113,22 @@ let all_features =
   ; "requested_params"
   ; "requested_calls"
   ; "repeated_values"
+  ; "no_dead_code"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;
 
 let features = ref all_features
 let on feature = List.mem feature !features
+
+(* The features that make a function whose calls can take every branch of its body. *)
+let needed_without_dead_code = [ "varied_args"; "requested_params"; "requested_calls" ]
+
+(* Whether this program should have no code that never runs. Code that is made to stay dead,
+   such as the wrappers of props mode, does not count. *)
+let without_dead_code () =
+  !checks_on && on "no_dead_code" && List.for_all on needed_without_dead_code
+;;
 
 (* Library features that every backend's compiler has, found by [Backend.probe]. *)
 let available : string list ref = ref []
