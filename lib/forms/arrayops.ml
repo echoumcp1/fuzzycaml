@@ -226,7 +226,9 @@ let source ctx env gen c =
     let elem =
       if flip ~p:0.75 ctx
       then indexed ctx c.elem_ty index
-      else expr (bind_varying (closure env) index Int) c.elem_ty
+      else
+        expr (bind_varying (closure env) index Int) c.elem_ty
+        |> Used_params.all c.elem_ty [ index, Int ]
     in
     [%string "(%{m}.init %{length} (fun (%{index} : int) -> %{elem}))"]
   in
@@ -354,7 +356,10 @@ let step ctx gen stage =
   let then_run code stage = { stage with lets = stage.lets ^ code } in
   let copied () = made [%string "%{m}.copy %{array}"] c in
   let mapped result_c =
-    let body = expr (bind (closure env) elem_var c.elem_ty) result_c.elem_ty in
+    let body =
+      expr (bind (closure env) elem_var c.elem_ty) result_c.elem_ty
+      |> Used_params.all result_c.elem_ty [ elem_var, c.elem_ty ]
+    in
     [%string "(fun (%{elem_var} : %{c.elem_ty#Ty}) -> %{body})"]
   in
   (* A range is sometimes out of bounds, because the exception must be the same with
@@ -525,6 +530,7 @@ let step ctx gen stage =
                expr
                  (bind_varying (bind_varying (closure env) index Int) elem_var c.elem_ty)
                  c.elem_ty
+               |> Used_params.all c.elem_ty [ index, Int; elem_var, c.elem_ty ]
              in
              made
                [%string
@@ -600,7 +606,7 @@ let reduce ctx ty gen { array; container = c; stage_env = env; _ } =
   let elem_var = fresh ctx "x" in
   let acc = fresh ctx "acc" in
   let step_env = bind (bind (closure env) acc ty) elem_var c.elem_ty in
-  let step () = expr step_env ty in
+  let step () = expr step_env ty |> Used_params.all ty [ acc, ty; elem_var, c.elem_ty ] in
   let general =
     [ (fun () ->
         let step = step () in
@@ -632,6 +638,7 @@ let reduce ctx ty gen { array; container = c; stage_env = env; _ } =
                elem_var
                c.elem_ty)
             ty
+          |> Used_params.all ty [ index, Int; elem_var, c.elem_ty ]
         in
         [%string
           "(let %{result} = ref (%{init} : %{ty#Ty}) in %{m}.iteri (fun (%{index} : int) \
@@ -640,7 +647,10 @@ let reduce ctx ty gen { array; container = c; stage_env = env; _ } =
     ]
   in
   let predicate () =
-    let body = expr (bind (closure env) elem_var c.elem_ty) Bool in
+    let body =
+      expr (bind (closure env) elem_var c.elem_ty) Bool
+      |> Used_params.all Bool [ elem_var, c.elem_ty ]
+    in
     [%string "(fun (%{elem_var} : %{c.elem_ty#Ty}) -> %{body})"]
   in
   let specific =

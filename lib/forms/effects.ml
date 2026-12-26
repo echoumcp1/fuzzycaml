@@ -201,7 +201,9 @@ let handler ctx env ty gen ~restore =
   in
   let arms = String.concat " " (List.map arm handled) in
   let body_ty, body = performing ctx setup gen in
-  let ret = expr (bind env returned body_ty) ty in
+  let ret =
+    expr (bind env returned body_ty) ty |> Used_params.all ty [ returned, body_ty ]
+  in
   [%string
     "(Effect.Deep.match_with (fun () -> %{body}) () { Effect.Deep.retc = (fun \
      (%{returned} : %{body_ty#Ty}) -> %{ret}); exnc = %{exnc}; effc = (fun (type a) (eff \
@@ -227,7 +229,9 @@ let shallow ctx env ty gen ~restore =
        Effect.Shallow.continuation) -> %{body})"]
   in
   let arms = String.concat " " (List.map arm handled) in
-  let ret = expr (bind env returned body_ty) ty in
+  let ret =
+    expr (bind env returned body_ty) ty |> Used_params.all ty [ returned, body_ty ]
+  in
   [%string
     "(let rec %{continue_} : type %{type_var}. (%{type_var}, %{body_ty#Ty}) \
      Effect.Shallow.continuation -> %{type_var} -> %{ty#Ty} = fun k v -> \

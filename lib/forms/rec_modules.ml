@@ -288,7 +288,10 @@ let rec definition ctx env gen modules targets ~user { name; kind } =
     let second_params =
       List.map (fun param_ty -> fresh ctx "p", param_ty) (Option.to_list second_param)
     in
-    let body = function_body ctx (bind_all env second_params) gen targets ~count result in
+    let body =
+      function_body ctx (bind_all env second_params) gen targets ~count result
+      |> Used_params.all result second_params
+    in
     let params = Bindings.param_decls ((count, Int) :: second_params) in
     [%string "let%{attr} %{name} %{params} : %{result#Ty} = %{body}"]
   | Closure { param; result } ->

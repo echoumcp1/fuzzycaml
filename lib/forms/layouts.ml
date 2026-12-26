@@ -100,7 +100,10 @@ let kinded_application ctx env ty gen =
   let fn = fresh ctx "app" in
   let param = fresh ctx "p" in
   let param_ty, arg = gen.of_shape env (Any all_types) in
-  let body = gen.expr (bind (closure env) param param_ty) ty in
+  let body =
+    gen.expr (bind (closure env) param param_ty) ty
+    |> Used_params.all ty [ param, param_ty ]
+  in
   let type_params =
     ox_syntax
       [%string "(type (a : %{kind ctx param_ty}) (b : %{kind ctx ty}))"]
@@ -253,7 +256,7 @@ let many_args ctx env ty gen =
   let fn = fresh ctx "wide" in
   let args = Bindings.bindings ctx gen env (int_in ctx 6 10) all_types (fun _ -> "k") in
   let params = List.map (fun arg -> fresh ctx "a", arg.Bindings.var_ty) args in
-  let body = gen.expr (bind_all (closure env) params) ty in
+  let body = gen.expr (bind_all (closure env) params) ty |> Used_params.all ty params in
   let param_decls = Bindings.param_decls params in
   let lets, operands = Bindings.operands ctx args in
   [%string
@@ -272,6 +275,7 @@ let labeled_args ctx env ty gen =
   let default = Literal.literal ctx optional_ty in
   let body =
     gen.expr (bind (bind (closure env) label label_ty) optional optional_ty) ty
+    |> Used_params.all ty [ label, label_ty; optional, optional_ty ]
   in
   let passed = flip ctx in
   let optional_arg =

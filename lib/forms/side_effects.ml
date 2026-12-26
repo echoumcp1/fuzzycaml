@@ -33,7 +33,10 @@ let effectful ctx env ty gen =
            let param_ty, arg =
              gen.of_shape ~candidates:(candidates ctx env some_ty) env (Any value_types)
            in
-           let body = expr (bind (bind (closure env) param param_ty) int_param Int) ty in
+           let body =
+             expr (bind (bind (closure env) param param_ty) int_param Int) ty
+             |> Used_params.all ty [ param, param_ty; int_param, Int ]
+           in
            [%string
              "(let %{fn} = (ticks := !ticks + %{int_in ctx 1 99#Int}; fun (%{param} : \
               %{param_ty#Ty}) (%{int_param} : int) -> %{body}) %{paren arg} in let _ = \
