@@ -75,7 +75,7 @@ let rec body ctx env ty depth =
      Every other argument then takes the other branch. *)
   let condition_on ((name, var_ty) as var) =
     match List.assoc_opt name env.varying with
-    | Some { known_value = Some known_value; add_call = Some _ } when var_ty <> Int ->
+    | Some { known_value = Some known_value; add_call = Some _; _ } when var_ty <> Int ->
       equals var_ty (decide var) known_value
     | _ -> parity var
   in
@@ -98,20 +98,9 @@ let rec body ctx env ty depth =
         request_other_result name (fun value -> int_of_literal known_value = Some value);
       [%string "(%{equals var_ty (decide var) known_value})"]
     | _, Int ->
-      choose
-        ctx
-        [ (fun () ->
-            request_other_result name (fun value -> value land 1 = 0);
-            [%string "(%{decide var} land 1 = 0)"])
-        ; (fun () ->
-            let low_bits = int_in ctx 0 3 in
-            request_other_result name (fun value -> value land 3 = low_bits);
-            [%string "(%{decide var} land 3 = %{low_bits#Int})"])
-        ; (fun () ->
-            let limit = int_in ctx 0 7 in
-            request_other_result name (fun value -> value > limit);
-            [%string "(%{decide var} > %{limit#Int})"])
-        ]
+      let { Branches.test; holds } = Branches.int_test ctx (decide var) in
+      request_other_result name (fun value -> holds (Branches.concrete_int value));
+      test
     | _ -> [%string "(%{condition_on var})"]
   in
   let new_param = new_param env ty in
@@ -133,8 +122,13 @@ let rec body ctx env ty depth =
       else lit)
   in
   let leaf () =
-    match new_param with
-    | Some add_param when flip ~p:0.7 ctx -> use (add_param (), ty)
+    match new_param_for_constant env ty, new_param with
+    | Some add_param, _ when flip ~p:0.7 ctx ->
+      (* The shrinker can turn the second coin off, and the constant then takes the place of
+         the parameter. *)
+      let constant = Branches.draw_concrete ctx ty in
+      if flip ~p:0.95 ctx then use (add_param constant, ty) else constant.code
+    | None, Some add_param when flip ~p:0.7 ctx -> use (add_param (), ty)
     | _ -> variable_or_constant ()
   in
   let p_inner_node =
@@ -176,6 +170,8 @@ let rec body ctx env ty depth =
   let computing code = { code; computes = true } in
   if varies
   then computing (varying_condition ())
+  else if raises && without_dead_code ()
+  then computing (Exits.body ctx env ty (fun env -> expr env ty)).body
   else if raises
   then
     { code = Assigns.maybe_assign_before ctx env ty gen (raise_at ctx ty)
@@ -208,7 +204,9 @@ let rec body ctx env ty depth =
       | Option _ | Pair _ | Arrow _ | Named _ | UTuple _ | Or_null _ -> 0.4
     in
     match other_vars with
-    | (var, var_ty) :: _ when use_other ->
+    | _ :: _ when use_other && without_dead_code () && Branches.possible env ->
+      computing (if_then_else ctx env ty gen)
+    | (var, var_ty) :: _ when use_other && not (without_dead_code ()) ->
       (* A comparison with a literal is almost always false. *)
       let condition =
         if !checks_on && (is_num var_ty || not (restricted var_ty)) && flip ~p:0.75 ctx

@@ -32,7 +32,7 @@ let functor_app ctx env ty gen =
   let attr = pick ctx [ ""; "[@inline never]"; "[@inline]"; "[@specialise]" ] in
   let first_k = expr env ty in
   let second_k = expr env ty in
-  let which = expr env Bool in
+  let { Branches.condition = which; _ } = Branches.draw ctx env gen in
   let ty_name = show_ty ty in
   let bind_head, head =
     Calls.sequenced_head ctx [%string "(if %{which} then %{first}.g else %{second}.g)"]
@@ -64,13 +64,19 @@ let first_class ctx env ty gen =
   in
   let second = instance second_body in
   let first = instance first_body in
-  let which = expr env Bool in
-  let dead = unreachable ctx (fun () -> unpacked ^ ".k") in
+  let { Branches.condition = which; _ } = Branches.draw ctx env gen in
+  let selected = [%string "%{unpacked}.f %{argument}"] in
+  let selected =
+    if without_dead_code ()
+    then selected
+    else (
+      let dead = unreachable ctx (fun () -> unpacked ^ ".k") in
+      [%string "if Sys.opaque_identity false then %{dead} else %{selected}"])
+  in
   [%string
     "(let module %{signature} = struct module type S = sig val k : %{ty#Ty} val f : \
      %{param_ty#Ty} -> %{ty#Ty} end end in let module %{unpacked} = (val (if %{which} \
-     then %{first} else %{second}) : %{signature}.S) in if Sys.opaque_identity false \
-     then %{dead} else %{unpacked}.f %{argument})"]
+     then %{first} else %{second}) : %{signature}.S) in %{selected})"]
 ;;
 
 let forms ctx env ty gen =

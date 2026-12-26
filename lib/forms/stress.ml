@@ -28,13 +28,19 @@ let register_pressure ctx env ty gen =
   in
   let ints = sum Int " + " "0" in
   let floats = sum Float " +. " "0." in
-  let else_ = expr body_env ty in
-  let then_ = expr body_env ty in
   (* Each int flips the branch, where an equality would almost never hold. *)
+  let { Branches.condition; if_true; if_false } =
+    Branches.on_value
+      ctx
+      body_env
+      [%string
+        "(((%{ints} + %{parity}) land 1 = 0) <> (%{floats} > float_of_int %{parity}))"]
+  in
+  let else_ = expr if_false ty in
+  let then_ = expr if_true ty in
   [%string
     "(%{lets vars} let %{parity} = (Sys.opaque_identity succ) %{expr env Int} in if \
-     ((%{ints} + %{parity}) land 1 = 0) <> (%{floats} > float_of_int %{parity}) then \
-     %{then_} else %{else_})"]
+     %{condition} then %{then_} else %{else_})"]
 ;;
 
 (* More int and float parameters than arm64 passes in registers, in a
@@ -89,13 +95,14 @@ let many_args ctx env ty gen =
     choose ctx [ (fun () -> fn); (fun () -> [%string "(%{fn} [@inlined never])"]) ]
   in
   let count_expr = expr (operand_env env) Int in
+  let steps = Counts.draw ~mask:7 ~from:1 in
   let base = expr body_env ty in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let decls = param_decls params in
   [%string
     "(let%{attr} rec %{fn} (%{remaining} : int) %{decls} : %{ty#Ty} = if %{remaining} <= \
      0 then %{base} else (%{inner_lets}%{fn} %{recursive_args}) in let %{first_count} = \
-     %{count_expr} land 7 in %{outer_lets}%{head} %{outer_args})"]
+     %{steps.count count_expr} in %{outer_lets}%{head} %{outer_args})"]
 ;;
 
 (* A million calls in tail position, which overflow the stack programs run with
@@ -182,7 +189,10 @@ let loop ctx env ty gen =
   in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let loop_env =
-    bind (bind { (closure env) with vars = []; param_requests = None } n Int) acc ty
+    bind
+      (bind { (closure env) with vars = []; param_requests = None; path = None } n Int)
+      acc
+      ty
   in
   let body = step (int_in ctx 0 3) loop_env in
   let constants = String.concat "" (List.rev !constants) in
@@ -193,7 +203,16 @@ let loop ctx env ty gen =
 
 (* Sometimes the loop passes a function through, and its result is applied. *)
 let tail_loop ctx env ty gen =
-  if flip ctx
+  if without_dead_code ()
+  then (
+    (* A program without dead code calls the function around the loop many times. The
+       loop is slow, so it runs in only one of these calls. *)
+    match Branches.in_separate_call ctx env with
+    | Some { condition; if_false; _ } ->
+      let looped = loop ctx env ty { gen with expr = gen.leaf } in
+      [%string "(if %{condition} then %{looped} else %{gen.expr if_false ty})"]
+    | None -> raise Inapplicable)
+  else if flip ctx
   then loop ctx env ty gen
   else (
     let arg_ty, arg = gen.of_shape env (Any all_types) in
@@ -206,8 +225,12 @@ let tail_loop ctx env ty gen =
    among them. *)
 let gc ctx env ty gen =
   let allocations = bindings ctx gen env (int_in ctx 2 6) all_types (fun _ -> "g") in
+  let minor = "Gc.minor ()" in
   let gc =
-    pick ctx [ "Gc.minor ()"; "Gc.minor ()"; "Gc.full_major ()"; "Gc.compact ()" ]
+    pick
+      ctx
+      ([ minor; minor; "Gc.full_major ()"; "Gc.compact ()" ]
+       @ Effects.more_minor_collections minor)
   in
   [%string
     "(%{lets allocations}%{gc}; %{gen.expr (bind_all env (types allocations)) ty})"]

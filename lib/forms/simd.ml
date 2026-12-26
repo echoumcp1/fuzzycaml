@@ -10,9 +10,9 @@ let simd ctx env ty gen =
     let module_ = Neon.name vector in
     let leaf () =
       let lane = fresh ctx "i" in
-      [%string
-        "(%{module_}.init (fun (%{lane} : int) -> %{expr (bind (closure env) lane Int) \
-         (Neon.lane vector)}))"]
+      let lane_ty = Neon.lane vector in
+      let lane_value = expr (bind (closure env) lane Int) lane_ty in
+      [%string "(%{module_}.init (fun (%{lane} : int) -> %{lane_value}))"]
     in
     if depth = 0
     then leaf ()

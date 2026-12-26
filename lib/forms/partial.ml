@@ -55,16 +55,34 @@ let partial ctx env ty gen =
         , [%string "~(%{name} : %{ty#Ty})"]
         , Some { positional = false; text = [%string "~%{name}:(%{arg})"] } )
       | Optional ->
-        let ty, default = gen.of_shape default_env (shape value_types) in
         let labeled text = Some { positional = false; text } in
-        let arg =
-          choose
-            ctx
-            [ (fun () -> None)
-            ; (fun () -> labeled [%string "?%{name}:None"])
-            ; (fun () -> labeled [%string "?%{name}:(Some %{gen.expr env ty})"])
-            ; (fun () -> labeled [%string "~%{name}:(%{gen.expr env ty})"])
-            ]
+        let uses_default ty =
+          let default = gen.expr default_env ty in
+          let left_out = flip ctx in
+          default, if left_out then None else labeled [%string "?%{name}:None"]
+        in
+        let ty, (default, arg) =
+          if without_dead_code ()
+          then (
+            (* The default runs only if the call does not pass the argument. *)
+            let ty = draw_ty ctx (shape value_types) in
+            if flip ctx
+            then ty, uses_default ty
+            else (
+              let default = gen.leaf default_env ty in
+              ty, (default, labeled [%string "~%{name}:(%{gen.expr env ty})"])))
+          else (
+            let ty, default = gen.of_shape default_env (shape value_types) in
+            let arg =
+              choose
+                ctx
+                [ (fun () -> None)
+                ; (fun () -> labeled [%string "?%{name}:None"])
+                ; (fun () -> labeled [%string "?%{name}:(Some %{gen.expr env ty})"])
+                ; (fun () -> labeled [%string "~%{name}:(%{gen.expr env ty})"])
+                ]
+            in
+            ty, (default, arg))
         in
         ty, [%string "?(%{name} : %{ty#Ty} = %{default})"], arg
     in
@@ -94,6 +112,7 @@ let partial ctx env ty gen =
       ; accepts = Fun.const true
       ; varied_calls = false
       ; add_param
+      ; add_param_for = None
       }
     in
     let body = gen.expr { outer_body_env with param_requests = Some requests } ty in

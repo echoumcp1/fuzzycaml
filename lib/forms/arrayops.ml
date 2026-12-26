@@ -209,7 +209,11 @@ let source ctx env gen c =
      their arrays stay smaller than that. *)
   let length () =
     let value = position_value ctx env gen in
-    let short = [%string "(%{value} land 7)"] in
+    let short =
+      if without_dead_code ()
+      then [%string "(1 + (%{value} land 7))"]
+      else [%string "(%{value} land 7)"]
+    in
     let usual = [%string "(4 + (%{value} land 7))"] in
     let long = [%string "(257 + (%{value} land 255))"] in
     pick
@@ -596,21 +600,22 @@ let reduce ctx ty gen { array; container = c; stage_env = env; _ } =
   let elem_var = fresh ctx "x" in
   let acc = fresh ctx "acc" in
   let step_env = bind (bind (closure env) acc ty) elem_var c.elem_ty in
+  let step () = expr step_env ty in
   let general =
     [ (fun () ->
-        let step = expr step_env ty in
+        let step = step () in
         let init = expr env ty in
         [%string
           "%{m}.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem_var} : %{c.elem_ty#Ty}) -> \
            %{step}) %{init} %{array}"])
     ; (fun () ->
-        let step = expr step_env ty in
+        let step = step () in
         let init = expr env ty in
         [%string
           "%{m}.fold_right (fun (%{elem_var} : %{c.elem_ty#Ty}) (%{acc} : %{ty#Ty}) -> \
            %{step}) %{array} %{init}"])
     ; (fun () ->
-        let empty = expr env ty in
+        let empty = (if without_dead_code () then gen.leaf else expr) env ty in
         let index = expr env Int in
         let body = expr (bind env elem_var c.elem_ty) ty in
         [%string
@@ -678,14 +683,20 @@ let printable_elem ctx =
 ;;
 
 let result ctx ty gen stage =
-  if not (!checks_on && flip ctx)
+  let both_results_run =
+    (not (without_dead_code ())) || Branches.can_compare_unknown stage.stage_env
+  in
+  if not (!checks_on && flip ctx && both_results_run)
   then reduce ctx ty gen stage
   else if ty = Int
   then digest stage
   else (
-    let reduced = reduce ctx ty gen stage in
-    let other = gen.expr stage.stage_env ty in
-    [%string "(if %{digest stage} land 1 = 0 then %{reduced} else %{other})"])
+    let { Branches.condition; if_true; if_false } =
+      Branches.on_value ctx stage.stage_env [%string "(%{digest stage} land 1 = 0)"]
+    in
+    let reduced = reduce ctx ty gen { stage with stage_env = if_true } in
+    let other = gen.expr if_false ty in
+    [%string "(if %{condition} then %{reduced} else %{other})"])
 ;;
 
 let pipeline ctx env ty gen =

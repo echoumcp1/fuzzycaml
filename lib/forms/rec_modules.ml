@@ -398,6 +398,8 @@ type group =
   { items : string
   ; names : string list
   ; entry_call : string (* has the type that the caller asked for *)
+  ; other_calls : (ty * string) list
+    (* reach the members that nothing else may use, in a program without dead code *)
   ; exports : (string * ty) list
   }
 
@@ -474,18 +476,39 @@ let group ctx env ty gen =
   let entry_target = List.hd all_targets in
   let count = [%string "(%{gen.expr env Int} land 3)"] in
   let _, entry_call = Option.get (call ctx env gen entry_target count) in
+  let other_calls =
+    if without_dead_code ()
+    then
+      List.concat_map
+        (fun ({ path; target_kind; _ } as target) ->
+           match target_kind with
+           | Suspended content_ty -> [ content_ty, [%string "(Lazy.force %{path})"] ]
+           | Closure { param; result } ->
+             [ result, [%string "(%{path} %{paren (gen.expr env param)})"] ]
+           | _ -> List.filter_map (call ctx env gen target) [ "0"; "3" ])
+        all_targets
+    else []
+  in
   let definitions = definitions @ unnamed in
   let definitions = if reversed then List.rev definitions else definitions in
   let definitions = String.concat "\nand " definitions in
   { items = [%string "%{mutable_var}module rec %{definitions}\n"]
   ; names = List.map (fun rec_module -> rec_module.module_name) modules
   ; entry_call
+  ; other_calls
   ; exports
   }
 ;;
 
 let in_expression ctx env ty gen =
-  let { items; entry_call; exports; _ } = group ctx env ty gen in
+  let { items; entry_call; other_calls; exports; _ } = group ctx env ty gen in
+  let other_calls =
+    String.concat
+      ""
+      (List.map
+         (fun (call_ty, call) -> [%string "let _ : %{call_ty#Ty} = %{call} in "])
+         other_calls)
+  in
   let result =
     if flip ctx
     then (
@@ -494,7 +517,7 @@ let in_expression ctx env ty gen =
       [%string "let %{var} : %{ty#Ty} = %{entry_call} in %{body}"])
     else entry_call
   in
-  [%string "(let open struct %{items}end in %{result})"]
+  [%string "(let open struct %{items}end in %{other_calls}%{result})"]
 ;;
 
 let recursive_set ctx env ty gen =
@@ -510,7 +533,9 @@ let recursive_set ctx env ty gen =
   let initial = gen.expr env ty in
   let fold_env = bind (closure env) acc ty in
   let leaf = gen.expr (bind fold_env content content_ty) ty in
-  let node = gen.expr fold_env ty in
+  (* This code does not run if both elements are equal, so without dead code it is
+     short. *)
+  let node = (if without_dead_code () then gen.leaf else gen.expr) fold_env ty in
   let content_name = show_ty content_ty in
   [%string
     "(let open struct module rec %{elem_module} : sig type t = Leaf of %{content_name} | \

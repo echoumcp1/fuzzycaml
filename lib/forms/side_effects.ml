@@ -17,6 +17,11 @@ let effectful ctx env ty gen =
   let ticked = ticked_in env in
   let raising_ticked = ticked_in (raising_operand_env env) in
   let value = not (restricted ty) in
+  let handler handler_ty ~raises =
+    if raises || not (without_dead_code ())
+    then expr env handler_ty
+    else literal ctx handler_ty
+  in
   [ ticked ty ]
   @ (if value
      then
@@ -60,9 +65,9 @@ let effectful ctx env ty gen =
             ]
         in
         let numerator = choose ctx [ (fun () -> "0"); raising_ticked Int ] in
+        let handler = handler Int ~raises:(denominator = "0") in
         [%string
-          "(try %{numerator} %{op} %{denominator} with Division_by_zero -> %{expr env \
-           Int})"])
+          "(try %{numerator} %{op} %{denominator} with Division_by_zero -> %{handler})"])
     ]
   | Int64 ->
     [ (fun () -> [%string "(Int64.mul %{ticked Int64 ()} 0L)"])
@@ -77,9 +82,10 @@ let effectful ctx env ty gen =
                 [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{divisor_literal})"])
             ]
         in
+        let handler = handler Int64 ~raises:(denominator = "0L") in
         [%string
           "(try %{fn} %{raising_ticked Int64 ()} %{denominator} with Division_by_zero -> \
-           %{expr env Int64})"])
+           %{handler})"])
     ]
   | _ -> []
 ;;

@@ -7,7 +7,18 @@ open Env
    an extension constructor without arguments. *)
 let allowed_in_let_rec ty = not (restricted ty || is_extension ty)
 
-let rec_value ctx env ty expr =
+(* The number of steps of a function that calls itself with a smaller count until it is 0 or
+   1. In a program without dead code, both cases are reached. *)
+let steps_of_two ctx env gen =
+  if without_dead_code ()
+  then (
+    let { Branches.condition; _ } = Branches.draw ctx env gen in
+    [%string "(if %{condition} then 2 else 3)"])
+  else [%string "(%{gen.expr env Int} land 7)"]
+;;
+
+let rec_value ctx env ty gen =
+  let expr = gen.expr in
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
   let body env = expr (bind_varying (closure env) count Int) ty in
@@ -20,7 +31,7 @@ let rec_value ctx env ty expr =
           "(let rec %{lazy_var} : %{ty#Ty} Lazy.t = lazy %{expr (lazy_body env) ty} and \
            %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then Lazy.force \
            %{lazy_var} else if %{count} = 1 then %{body env} else %{fn} (%{count} - 2) \
-           in %{fn} (%{expr env Int} land 7))"])
+           in %{fn} %{steps_of_two ctx env gen})"])
     ]
   @ [ (fun () ->
         let value = fresh ctx "v" in
@@ -29,14 +40,19 @@ let rec_value ctx env ty expr =
           "(let %{value} : %{ty#Ty} = %{expr env ty} in let rec %{pair} = (%{fn}, \
            %{value}) and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
            snd %{pair} else if %{count} = 1 then %{body env} else (fst %{pair}) \
-           (%{count} - 2) in (fst %{pair}) (%{expr env Int} land 7))"])
+           (%{count} - 2) in (fst %{pair}) %{steps_of_two ctx env gen})"])
     ; (fun () ->
         let other = fresh ctx "g" in
+        let steps =
+          if without_dead_code ()
+          then steps_of_two ctx env gen
+          else [%string "(%{expr env Int} land 15)"]
+        in
         [%string
           "(let rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} <= 0 then %{body \
            env} else %{other} (%{count} - 1) and %{other} (%{count} : int) : %{ty#Ty} = \
-           if %{count} <= 0 then %{body env} else %{fn} (%{count} - 1) in %{fn} (%{expr \
-           env Int} land 15))"])
+           if %{count} <= 0 then %{body env} else %{fn} (%{count} - 1) in %{fn} \
+           %{steps})"])
     ]
   @
   match ty with
@@ -92,7 +108,7 @@ let rec_constructor ctx env ty gen (constructor, args) =
      constructor (List.map (fun argument -> argument.Bindings.var) arguments)} \
      %{bound_together}and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 \
      then %{block} else if %{count} = 1 then %{body} else %{fn} (%{count} - 2) in %{fn} \
-     (%{gen.expr env Int} land 7))"]
+     %{steps_of_two ctx env gen})"]
 ;;
 
 let constructor_forms ctx env ty gen =
@@ -112,6 +128,6 @@ let constructor_forms ctx env ty gen =
 
 let forms ctx env ty gen =
   if (not (restricted ty)) && on "recvals"
-  then boost (rec_value ctx env ty gen.expr @ constructor_forms ctx env ty gen)
+  then boost (rec_value ctx env ty gen @ constructor_forms ctx env ty gen)
   else []
 ;;

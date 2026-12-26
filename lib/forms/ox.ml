@@ -46,15 +46,28 @@ let unboxed_and_mutable ctx env ty gen =
            let nullable_ty, nullable =
              gen.of_shape ~candidates:nulls env (Or_null_of (Any value_types))
            in
+           let { Branches.condition; if_true; if_false } =
+             if without_dead_code ()
+             then Branches.draw ctx env gen
+             else { condition = "true"; if_true = env; if_false = env }
+           in
            let value_ty =
              match nullable_ty with
              | Or_null value_ty -> value_ty
              | _ -> assert false
            in
            let var = fresh ctx "x" in
-           let this_branch = expr (bind env var value_ty) ty in
+           let null_branch = expr if_true ty in
+           let this_branch = expr (bind if_false var value_ty) ty in
+           let nullable =
+             if without_dead_code ()
+             then (
+               let filled = Literal.this (expr if_false value_ty) in
+               [%string "(if %{condition} then %{null_constructor ()} else %{filled})"])
+             else nullable
+           in
            [%string
-             "(match %{nullable} with %{null_constructor ()} -> %{expr env ty} | \
+             "(match %{nullable} with %{null_constructor ()} -> %{null_branch} | \
               %{this_constructor ()} %{var} -> %{this_branch})"])
        ]
      else [])

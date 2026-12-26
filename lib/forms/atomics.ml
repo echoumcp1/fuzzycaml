@@ -157,8 +157,10 @@ let update ctx env target expr =
          let set_from_result = set (bind env result operation.result_ty) in
          [%string "(let %{result} = %{result_expr} in %{set_from_result})"])
      ; (fun () ->
-         let condition = compare_and_set ctx env target expr in
-         let set_after = set env in
+         let { Branches.condition; if_true; _ } =
+           Branches.on_value ctx env (compare_and_set ctx env target expr)
+         in
+         let set_after = set if_true in
          [%string "(if %{condition} then %{set_after})"])
      ]
      @ (if content_ty = Int && not (is_array target)
@@ -196,7 +198,10 @@ let updates ctx env expr ~is_local ~can_loop ~reads operation =
     then bind_all env (List.map (fun (var, _, ty) -> var, ty) snapshots)
     else bind_all env reads
   in
-  let body_env = if loops then bind_varying body_env loop_var Int else body_env in
+  let last = Counts.draw ~mask:7 ~from:0 in
+  let body_env =
+    if loops then bind_varying ~seen:last.seen body_env loop_var Int else body_env
+  in
   let operations = String.concat "; " (repeat ctx 0 3 (fun _ -> operation body_env)) in
   let used_snapshots =
     List.filter
@@ -210,7 +215,7 @@ let updates ctx env expr ~is_local ~can_loop ~reads operation =
   if operations = ""
   then ""
   else if loops
-  then [%string "for %{loop_var} = 0 to (%{count} land 7) do %{body} done; "]
+  then [%string "for %{loop_var} = 0 to %{last.count count} do %{body} done; "]
   else body ^ "; "
 ;;
 

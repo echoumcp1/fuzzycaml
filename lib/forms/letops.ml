@@ -94,27 +94,31 @@ let definitions ctx monad captured =
 let lift ctx env gen monad ~final value_ty =
   let expr = gen.expr in
   let value () = expr env value_ty in
+  (* A failure here would skip the rest of the chain. *)
+  let can_fail = gate (not (without_dead_code ())) in
   match monad with
   | Option_like ->
     choose
       ctx
-      [ (fun () -> [%string "(Some (%{value ()}))"])
-      ; (fun () ->
-          let condition = expr env Bool in
-          [%string "(if %{condition} then Some (%{value ()}) else None)"])
-      ; (fun () -> [%string "(%{expr env (Option value_ty)})"])
-      ]
+      ((fun () -> [%string "(Some (%{value ()}))"])
+       :: can_fail
+            [ (fun () ->
+                let { Branches.condition; _ } = Branches.draw ctx env gen in
+                [%string "(if %{condition} then Some (%{value ()}) else None)"])
+            ; (fun () -> [%string "(%{expr env (Option value_ty)})"])
+            ])
   | Result_like ->
     choose
       ctx
-      [ (fun () -> [%string "(Ok (%{value ()}))"])
-      ; (fun () ->
-          let condition = expr env Bool in
-          let ok = value () in
-          [%string
-            "(if %{condition} then Ok (%{ok}) else Error %{paren (Literal.literal ctx \
-             Int)})"])
-      ]
+      ((fun () -> [%string "(Ok (%{value ()}))"])
+       :: can_fail
+            [ (fun () ->
+                let { Branches.condition; _ } = Branches.draw ctx env gen in
+                let ok = value () in
+                [%string
+                  "(if %{condition} then Ok (%{ok}) else Error %{paren (Literal.literal \
+                   ctx Int)})"])
+            ])
   | State ->
     let v = fresh ctx "v" in
     let s = fresh ctx "s" in
@@ -148,17 +152,18 @@ let lift ctx env gen monad ~final value_ty =
     let k = fresh ctx "k" in
     choose
       ctx
-      [ (fun () ->
-          let bound = value () in
-          [%string "(let %{v} = %{bound} in fun %{k} -> %{k} %{v})"])
-      ; (fun () ->
-          let condition = expr env Bool in
-          let abort = expr (closure env) final in
-          let bound = value () in
-          [%string
-            "(if %{condition} then (fun (_ : %{value_ty#Ty} -> %{final#Ty}) -> %{abort}) \
-             else let %{v} = %{bound} in fun %{k} -> %{k} %{v})"])
-      ]
+      ((fun () ->
+         let bound = value () in
+         [%string "(let %{v} = %{bound} in fun %{k} -> %{k} %{v})"])
+       :: can_fail
+            [ (fun () ->
+                let { Branches.condition; if_true; _ } = Branches.draw ctx env gen in
+                let abort = expr (closure if_true) final in
+                let bound = value () in
+                [%string
+                  "(if %{condition} then (fun (_ : %{value_ty#Ty} -> %{final#Ty}) -> \
+                   %{abort}) else let %{v} = %{bound} in fun %{k} -> %{k} %{v})"])
+            ])
   | Identity -> [%string "(%{value ()})"]
 ;;
 
@@ -195,17 +200,18 @@ let rec chain ctx env gen monad ~final groups =
   [%string "%{joined} in %{body}"]
 ;;
 
-let run ctx env gen monad ty m =
+let run ctx env ~failed_env gen monad ty m =
   let expr = gen.expr in
   match monad with
   | Option_like ->
     let v = fresh ctx "v" in
-    [%string "(match %{m} with Some %{v} -> %{v} | None -> %{expr env ty})"]
+    [%string "(match %{m} with Some %{v} -> %{v} | None -> %{expr failed_env ty})"]
   | Result_like ->
     let v = fresh ctx "v" in
     let e = fresh ctx "e" in
     [%string
-      "(match %{m} with Ok %{v} -> %{v} | Error %{e} -> %{expr (bind env e Int) ty})"]
+      "(match %{m} with Ok %{v} -> %{v} | Error %{e} -> %{expr (bind failed_env e Int) \
+       ty})"]
   | State ->
     let start = fresh ctx "s" in
     let v = fresh ctx "v" in
@@ -233,12 +239,45 @@ let letops ctx env ty gen =
     | Continuation | Identity -> false
   in
   let captured_value = if capture then Some (gen.expr env Int) else None in
+  (* The operators fail if [captured land 7] is 0. That would skip the rest of the
+     chain, so a program without dead code has one call that fails, and [lor 1] prevents
+     other failures. *)
+  let captured_value =
+    if without_dead_code () && monad = Option_like
+    then Option.map (fun value -> [%string "(%{value} lor 1)"]) captured_value
+    else captured_value
+  in
   let c = fresh ctx "c" in
   let captured = Option.map (fun _ -> c) captured_value in
   let defs = definitions ctx monad captured in
   let m = fresh ctx "m" in
+  let failing =
+    match monad with
+    | (Option_like | Result_like | Continuation) when without_dead_code () ->
+      Branches.in_separate_call ctx env
+    | _ -> None
+  in
+  let failed_env, env =
+    match failing with
+    | Some { if_true; if_false; _ } -> if_true, if_false
+    | None -> env, env
+  in
   let chain = chain ctx env gen monad ~final:ty (int_in ctx 1 3) in
-  let run = run ctx env gen monad ty m in
+  let chain =
+    match failing, monad with
+    | Some { condition; _ }, Option_like ->
+      [%string "if %{condition} then None else (%{chain})"]
+    | Some { condition; _ }, Result_like ->
+      let error = paren (Literal.literal ctx Int) in
+      [%string "if %{condition} then Error %{error} else (%{chain})"]
+    | Some { condition; _ }, Continuation ->
+      let abort = gen.expr (closure failed_env) ty in
+      [%string
+        "if %{condition} then (fun (_ : %{ty#Ty} -> %{ty#Ty}) -> %{abort}) else \
+         (%{chain})"]
+    | _ -> chain
+  in
+  let run = run ctx env ~failed_env gen monad ty m in
   let capture =
     match captured_value with
     | Some value -> [%string "let %{c} : int = %{value} in "]

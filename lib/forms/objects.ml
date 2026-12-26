@@ -21,7 +21,7 @@ let objects ctx env ty gen =
   let init = expr env ty in
   let arg = expr env ty in
   let arg2 = expr env ty in
-  let use_subclass = expr env Bool in
+  let { Branches.condition = use_subclass; _ } = Branches.draw ctx env gen in
   let t = show_ty ty in
   [%string
     "(let module %{module_} = struct class c (i : %{t}) = object (self) val mutable \

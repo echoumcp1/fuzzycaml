@@ -71,7 +71,8 @@ let define ctx env gen =
     let live_values = [ first.live_value; second.live_value ] in
     let names = List.map (fun { name; _ } -> name) live_values in
     let unboxed = List.exists (fun { value_ty; _ } -> restricted value_ty) live_values in
-    (* Compilers evaluate the parts of a pair in different orders, so one is bound first. *)
+    (* Compilers evaluate the parts of a pair in different orders, so one is bound
+       first. *)
     let part = fresh ctx "s" in
     let parts =
       [ part; [%string "(%{second.value} : %{second.live_value.value_ty#Ty})"] ]
@@ -99,7 +100,11 @@ let changed ctx env mutable_var gen old =
     else Mutate_val.constant_step ctx ()
   in
   let fresh_value ty =
-    if flip ctx then gen.expr env ty else paren (Literal.literal ctx ty)
+    (* [Mutate_val] can put this value in a branch that depends on the old value. That
+       branch may never run, so without dead code it gets only a literal. *)
+    if flip ctx && not (without_dead_code ())
+    then gen.expr env ty
+    else paren (Literal.literal ctx ty)
   in
   Mutate_val.value ctx ~step ~fresh_value mutable_var.mutable_var_ty old
 ;;
@@ -123,7 +128,8 @@ type failing_operation =
   ; caught : string
   }
 
-(* The array is not read with [a.(i)], because -unsafe removes the check of that syntax. *)
+(* The array is not read with [a.(i)], because -unsafe removes the check of that
+   syntax. *)
 let draw_failing_operation ctx =
   let ignored fn operand caught () =
     { apply = (fun operand -> [%string "ignore (%{fn} %{operand})"]); operand; caught }
@@ -161,18 +167,22 @@ let across_handler ctx env mutable_var gen =
     assign_mutable_var mutable_var (next_value ctx body_env mutable_var gen)
   in
   let in_operand = flip ctx && assigns_in_raising_operands in
-  let body =
+  let body, handler_env =
     if in_operand
-    then apply [%string "(%{assignment}; %{operand})"]
+    then apply [%string "(%{assignment}; %{operand})"], env
     else if flip ctx
-    then [%string "%{assignment}; if %{gen.leaf env Bool} then %{apply operand}"]
-    else [%string "%{assignment}; %{apply operand}"]
+    then (
+      let { Branches.condition; if_true; _ } =
+        Branches.draw_with ctx env ~unknown:(fun () -> gen.leaf env Bool)
+      in
+      [%string "%{assignment}; if %{condition} then %{apply operand}"], if_true)
+    else [%string "%{assignment}; %{apply operand}"], env
   in
   (* Most handlers leave the mutable variable as it is, so that the output shows the
      assignment before the exception. *)
   let handler =
     if flip ~p:0.3 ctx
-    then assign_mutable_var mutable_var (next_value ctx env mutable_var gen)
+    then assign_mutable_var mutable_var (next_value ctx handler_env mutable_var gen)
     else "()"
   in
   with_rollback ctx env (fun restore ->
@@ -181,13 +191,18 @@ let across_handler ctx env mutable_var gen =
 ;;
 
 let across_branch ctx env mutable_var gen =
-  let condition = gen.leaf env Bool in
-  let if_true = assign_mutable_var mutable_var (next_value ctx env mutable_var gen) in
+  let { Branches.condition; if_true = true_env; if_false = false_env } =
+    Branches.draw_with ctx env ~unknown:(fun () -> gen.leaf env Bool)
+  in
+  let if_true =
+    assign_mutable_var mutable_var (next_value ctx true_env mutable_var gen)
+  in
   let if_false =
     if flip ctx
     then
       [%string
-        " else %{assign_mutable_var mutable_var (next_value ctx env mutable_var gen)}"]
+        " else %{assign_mutable_var mutable_var (next_value ctx false_env mutable_var \
+         gen)}"]
     else ""
   in
   [%string "(if %{condition} then %{if_true}%{if_false}); "]

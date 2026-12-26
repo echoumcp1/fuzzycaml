@@ -101,10 +101,56 @@ let show_constant ty constant =
   | Text text -> Printf.sprintf "%S" text
 ;;
 
+(* What a pattern matches, without variables. For a value, [Anything] is a part that is not
+   known. *)
+type shape =
+  | Anything
+  | Block of string * shape list (* a constructor or a constant, and its parts *)
+  | One_of of shape list
+  | Characters of char * char
+
+let show_char = Printf.sprintf "%C"
+
+(* [None] if it depends on a part of the value that is not known. *)
+let rec matches pattern value =
+  let every results =
+    if List.mem (Some false) results
+    then Some false
+    else if List.mem None results
+    then None
+    else Some true
+  in
+  match pattern, value with
+  | Anything, _ -> Some true
+  | One_of patterns, _ ->
+    let results = List.map (fun pattern -> matches pattern value) patterns in
+    if List.mem (Some true) results
+    then Some true
+    else if List.mem None results
+    then None
+    else Some false
+  | Block (name, parts), Block (value_name, value_parts) ->
+    if name = value_name && List.compare_lengths parts value_parts = 0
+    then every (List.map2 matches parts value_parts)
+    else Some false
+  | Characters (first, last), Block (name, []) ->
+    let in_range code = name = show_char (Char.chr code) in
+    let first = Char.code first in
+    Some (List.exists in_range (List.init (Char.code last - first + 1) (( + ) first)))
+  | (Block _ | Characters _), (Anything | One_of _ | Characters _) | Characters _, Block _
+    -> None
+;;
+
+type example =
+  { value : string
+  ; value_shape : shape
+  }
+
 type pattern =
   { text : string
   ; bound : (string * ty) list
-  ; example : unit -> string (* draws a value that the pattern matches *)
+  ; shape : shape
+  ; example : unit -> example (* draws a value that the pattern matches *)
   }
 
 let hidden value = [%string "(Sys.opaque_identity %{value})"]
@@ -121,7 +167,11 @@ let char_range ctx =
   in
   { text = Printf.sprintf "(%C .. %C)" (Char.chr first) (Char.chr last)
   ; bound = []
-  ; example = (fun () -> hidden (Printf.sprintf "%C" (Char.chr (int_in ctx first last))))
+  ; shape = Characters (Char.chr first, Char.chr last)
+  ; example =
+      (fun () ->
+        let char = show_char (Char.chr (int_in ctx first last)) in
+        { value = hidden char; value_shape = Block (char, []) })
   }
 ;;
 
@@ -129,8 +179,21 @@ let char_range ctx =
    or-pattern must bind the same variables, so they are drawn with [~binds:false], which
    binds none. [constants] holds the constants drawn so far for the same match. *)
 let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
-  let exactly text = { text; bound = []; example = (fun () -> hidden text) } in
-  let anything text bound = { text; bound; example = (fun () -> literal ctx ty) } in
+  let exactly text =
+    let shape = Block (text, []) in
+    { text
+    ; bound = []
+    ; shape
+    ; example = (fun () -> { value = hidden text; value_shape = shape })
+    }
+  in
+  let anything text bound =
+    { text
+    ; bound
+    ; shape = Anything
+    ; example = (fun () -> { value = literal ctx ty; value_shape = Anything })
+    }
+  in
   let var_pattern () =
     if binds
     then (
@@ -153,10 +216,17 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
       tys
   in
   let same_place = pattern ~at_root ~constants ctx ty (depth - 1) in
-  let combine parts build =
+  let combine ?(shape_of = fun parts -> Block ("", parts)) parts build =
     { text = build (List.map (fun part -> part.text) parts)
     ; bound = List.concat_map (fun part -> part.bound) parts
-    ; example = (fun () -> build (List.map (fun part -> part.example ()) parts))
+    ; shape = shape_of (List.map (fun part -> part.shape) parts)
+    ; example =
+        (fun () ->
+          let examples = List.map (fun part -> part.example ()) parts in
+          { value = build (List.map (fun { value; _ } -> value) examples)
+          ; value_shape =
+              shape_of (List.map (fun { value_shape; _ } -> value_shape) examples)
+          })
     }
   in
   let either alternatives =
@@ -164,6 +234,7 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
         [%string
           "(%{String.concat \" | \" (List.map (fun part -> part.text) alternatives)})"]
     ; bound = []
+    ; shape = One_of (List.map (fun part -> part.shape) alternatives)
     ; example = (fun () -> (pick ctx alternatives).example ())
     }
   in
@@ -180,14 +251,30 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
              (List.map (fun (field, part) -> assigned field part.text) parts)
            ^ "_")
     ; bound = List.concat_map (fun (_, part) -> part.bound) parts
+    ; shape =
+        Block
+          ( ""
+          , List.map
+              (fun (field, _) ->
+                 match List.assoc_opt field parts with
+                 | Some part -> part.shape
+                 | None -> Anything)
+              fields )
     ; example =
         (fun () ->
-          let value (field, field_ty) =
-            match List.assoc_opt field parts with
-            | Some part -> assigned field (part.example ())
-            | None -> assigned field (literal ctx field_ty)
+          let examples =
+            List.map
+              (fun (field, field_ty) ->
+                 match List.assoc_opt field parts with
+                 | Some part -> part.example ()
+                 | None -> { value = literal ctx field_ty; value_shape = Anything })
+              fields
           in
-          show (String.concat "" (List.map value fields)))
+          let value (field, _) { value; _ } = assigned field value in
+          { value = show (String.concat "" (List.map2 value fields examples))
+          ; value_shape =
+              Block ("", List.map (fun { value_shape; _ } -> value_shape) examples)
+          })
     }
   in
   let structural =
@@ -211,28 +298,45 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
       let array elems = [%string "[| %{String.concat \"; \" elems} |]"] in
       [ (fun () -> exactly "[||]")
       ; (fun () ->
-          let elems = combine (repeat ctx 1 3 (fun _ -> smaller elem_ty)) array in
-          { elems with example = (fun () -> hidden (elems.example ())) })
+          let shape_of parts = Block ("[|", parts) in
+          let elems =
+            combine ~shape_of (repeat ctx 1 3 (fun _ -> smaller elem_ty)) array
+          in
+          { elems with
+            example =
+              (fun () ->
+                let example = elems.example () in
+                { example with value = hidden example.value })
+          })
       ]
     | UBool -> [ (fun () -> exactly (ubool true)); (fun () -> exactly (ubool false)) ]
     | UUnit -> [ (fun () -> anything (uunit ()) []) ]
     | UTuple tys -> [ (fun () -> combine (parts tys) utuple) ]
     | List elem_ty ->
-      let list_of show tys () =
-        combine (parts tys) (function
+      let list_of ~shape_of show tys () =
+        combine ~shape_of (parts tys) (function
           | [ first; second ] -> show first second
           | _ -> assert false)
       in
       [ (fun () -> exactly "[]")
-      ; list_of (fun head tail -> [%string "(%{head} :: %{tail})"]) [ elem_ty; ty ]
       ; list_of
+          ~shape_of:(fun parts -> Block ("::", parts))
+          (fun head tail -> [%string "(%{head} :: %{tail})"])
+          [ elem_ty; ty ]
+      ; list_of
+          ~shape_of:(fun parts ->
+            List.fold_right
+              (fun head tail -> Block ("::", [ head; tail ]))
+              parts
+              (Block ("[]", [])))
           (fun first second -> [%string "[%{first}; %{second}]"])
           [ elem_ty; elem_ty ]
       ]
     | Option elem_ty ->
       [ (fun () -> exactly "None")
       ; (fun () ->
-          combine (parts [ elem_ty ]) (fun content ->
+          let shape_of parts = Block ("Some", parts) in
+          combine ~shape_of (parts [ elem_ty ]) (fun content ->
             [%string "(Some %{String.concat \"\" content})"]))
       ]
     | Pair (first, second) ->
@@ -255,7 +359,8 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
          List.map
            (fun (constructor, args) () ->
               let parts = parts args in
-              let drawn = combine parts (construct constructor) in
+              let shape_of parts = Block (constructor, parts) in
+              let drawn = combine ~shape_of parts (construct constructor) in
               match inline_fields constructor args with
               | Some fields when binds && on "inline_records" && flip ctx ->
                 let record = fresh ctx "r" in
@@ -287,4 +392,18 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
   else if depth > 1 && flip ~p:0.25 ctx
   then choose ctx (either_of_two :: (if binds then [ named ] else []))
   else choose ctx structural
+;;
+
+(* Whether a pattern matches every value of its type. *)
+let rec irrefutable ctx = function
+  | Anything -> true
+  | Block (name, parts) ->
+    let only_constructor = function
+      | Variant [ (constructor, _) ] -> constructor = name
+      | _ -> false
+    in
+    (name = "" || Array.exists only_constructor ctx.decls)
+    && List.for_all (irrefutable ctx) parts
+  | One_of shapes -> List.exists (irrefutable ctx) shapes
+  | Characters _ -> false
 ;;

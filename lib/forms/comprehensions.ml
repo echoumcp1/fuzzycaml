@@ -32,7 +32,7 @@ let comprehensions ctx env ty gen =
   let clause iter =
     let var = fresh ctx "x" in
     match iter with
-    | Some (container, to_list) when flip ctx ->
+    | Some (container, to_list) when flip ctx && not (without_dead_code ()) ->
       let elem_ty = pick ctx (scanned ()) in
       let source = fresh ctx "src" in
       { bindings = [%string "let %{source} = %{expr env (container elem_ty)} in "]
@@ -46,9 +46,16 @@ let comprehensions ctx env ty gen =
       let high = fresh ctx "hi" in
       let start = range_start ctx ~usual:"(-4)" ~width:15 in
       let bounds =
-        [%string
-          "let %{low} = %{start} + (%{expr env Int} land 15) in let %{high} = %{start} + \
-           (%{expr env Int} land 15) in "]
+        if without_dead_code ()
+        then (
+          let last = Counts.draw ~mask:7 ~from:0 in
+          [%string
+            "let %{low} = %{start} in let %{high} = %{low} + %{last.count (expr env \
+             Int)} in "])
+        else
+          [%string
+            "let %{low} = %{start} + (%{expr env Int} land 15) in let %{high} = %{start} \
+             + (%{expr env Int} land 15) in "]
       in
       let count = [%string "(max 0 (%{high} - %{low} + 1))"] in
       if flip ctx
@@ -75,8 +82,16 @@ let comprehensions ctx env ty gen =
         { (closure env) with handled_effects = [] }
         clauses
     in
+    let condition =
+      if flip ctx
+      then Some (Branches.on_value ctx body_env (expr body_env Bool))
+      else None
+    in
+    let body_env =
+      Option.fold condition ~none:body_env ~some:(fun { Branches.if_true; _ } -> if_true)
+    in
+    let condition = Option.map (fun { Branches.condition; _ } -> condition) condition in
     let body = expr body_env elem_ty in
-    let condition = if flip ctx then Some (expr body_env Bool) else None in
     let rec erased = function
       | [ { erased_source = source; var; var_ty = elem_ty; _ } ] ->
         (match condition with

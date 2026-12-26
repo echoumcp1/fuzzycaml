@@ -24,12 +24,6 @@ let local_exn ctx env ty gen =
   let is_mutable = inline && flip ctx in
   let read = if inline then payload ^ ".r0" else payload in
   let handler_env = bind env read payload_ty in
-  let write =
-    if is_mutable && flip ctx
-    then [%string "%{read} <- %{expr handler_env payload_ty}; "]
-    else ""
-  in
-  let handler = write ^ expr handler_env ty in
   let declared, raised =
     if inline
     then (
@@ -37,7 +31,17 @@ let local_exn ctx env ty gen =
       [%string "{ %{field} }"], Literal.inline_record [ payload ])
     else show_ty payload_ty, payload
   in
-  let condition = expr operand_env Bool in
+  let { Branches.condition; if_true = raising_env; if_false } =
+    Branches.draw ctx operand_env gen
+  in
+  let handler_env = { handler_env with path = raising_env.path } in
+  let write =
+    if is_mutable && flip ctx
+    then [%string "%{read} <- %{expr handler_env payload_ty}; "]
+    else ""
+  in
+  let handler = write ^ expr handler_env ty in
+  let env = { env with path = if_false.path } in
   let no_raise = expr (bind (bind env should_raise Bool) payload payload_ty) ty in
   let raise = pick ctx [ "raise"; "raise_notrace" ] in
   let attr = pick ctx [ ""; "[@inline never]" ] in
@@ -115,18 +119,30 @@ let saved_read ctx env ty gen ~restore =
   let attr =
     pick ctx [ ""; "[@inline never]"; "[@inline never] [@local never]"; "[@local never]" ]
   in
-  let maybe_raise () = [%string "if %{expr inner Bool} then raise Exit"] in
+  let raising =
+    match if without_dead_code () then Branches.in_separate_call ctx env else None with
+    | Some raising -> raising
+    | None -> { condition = expr inner Bool; if_true = env; if_false = env }
+  in
+  let maybe_raise condition = [%string "if %{condition} then raise Exit"] in
   let write (field : record_field) =
     let new_value =
       expr (bind inner [%string "%{param}.%{field.name}"] field.ty) field.ty
     in
     let write = [%string "%{param}.%{field.name} <- %{new_value}"] in
-    if flip ~p:0.3 ctx then [%string "%{write}; %{maybe_raise ()}"] else write
+    if flip ~p:(if without_dead_code () then 0. else 0.3) ctx
+    then [%string "%{write}; %{maybe_raise (expr inner Bool)}"]
+    else write
   in
-  let last = if flip ctx then "raise Exit" else maybe_raise () in
+  let last =
+    if flip ~p:(if without_dead_code () then 0. else 0.5) ctx
+    then "raise Exit"
+    else maybe_raise raising.condition
+  in
   let writes = String.concat "; " (List.map write fields @ [ last ]) in
-  let body = expr { after with in_try = true } ty in
-  let handler = expr after ty in
+  let { Branches.if_true; if_false; _ } = raising in
+  let body = expr { after with in_try = true; path = if_false.path } ty in
+  let handler = expr { after with path = if_true.path } ty in
   [%string
     "(let %{record} = %{fresh_record ctx inner gen decl} in %{declare} let%{attr} \
      %{writer} (%{param} : t%{decl#Int}) = %{writes} in try %{assign}; %{writer} \
@@ -144,7 +160,6 @@ let exception_types ctx =
    raise [Sys.Break] inside the [try], so the handler raises that again. *)
 let raise_declared ctx env ty gen =
   let exn_ty = Named (pick ctx (exception_types ctx)) in
-  let value = gen.expr env exn_ty in
   let exn = fresh ctx "e" in
   let raise = pick ctx [ "raise"; "raise_notrace" ] in
   let arm () =
@@ -157,8 +172,20 @@ let raise_declared ctx env ty gen =
     in
     [%string "| %{pattern}%{guard} -> %{gen.expr arm_env ty}"]
   in
-  let arms = String.concat " " (List.init (int_in ctx 1 3) (fun _ -> arm ())) in
-  let otherwise = gen.expr (bind env exn exn_ty) ty in
+  let value, arms =
+    if without_dead_code ()
+    then (
+      let drawn = Reached_arms.draw ctx exn_ty ~max_arms:3 ~constants:(ref []) in
+      let { Reached_arms.scrutinee; arms_code; _ } =
+        Reached_arms.select ctx env exn_ty gen drawn ~result:(fun env -> gen.expr env ty)
+      in
+      scrutinee, arms_code)
+    else (
+      let value = gen.expr env exn_ty in
+      let arms = String.concat " " (List.init (int_in ctx 1 3) (fun _ -> arm ())) in
+      let otherwise = gen.expr (bind env exn exn_ty) ty in
+      value, [%string "%{arms} | %{exn} -> %{otherwise}"])
+  in
   let break_arm = if on "interrupts" then "| Sys.Break -> raise Sys.Break " else "" in
   let body, thrower =
     if flip ctx
@@ -172,7 +199,7 @@ let raise_declared ctx env ty gen =
   in
   [%string
     "(let %{exn} : %{exn_ty#Ty} = %{value} in %{thrower}try %{body} with \
-     %{break_arm}%{arms} | %{exn} -> %{otherwise})"]
+     %{break_arm}%{arms})"]
 ;;
 
 let forms ctx env ty gen =
