@@ -114,6 +114,7 @@ let all_features =
   ; "requested_calls"
   ; "repeated_values"
   ; "no_dead_code"
+  ; "no_unused_params"
   ]
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;

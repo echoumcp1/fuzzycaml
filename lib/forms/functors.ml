@@ -28,6 +28,7 @@ let functor_app ctx env ty gen =
     value_param ctx env gen (fun body_env ->
       expr (bind body_env (arg_module ^ ".k") ty) ty)
   in
+  let body = Used_params.all ty [ param, param_ty ] body in
   let env = closure env in
   let attr = pick ctx [ ""; "[@inline never]"; "[@inline]"; "[@specialise]" ] in
   let first_k = expr env ty in
@@ -58,6 +59,7 @@ let first_class ctx env ty gen =
   let env = closure env in
   let instance body =
     let k_expr = expr env ty in
+    let body = Used_params.all ty [ param, param_ty ] body in
     [%string
       "(module struct let k = %{k_expr} let f (%{param} : %{param_ty#Ty}) : %{ty#Ty} = \
        %{body} end : %{signature}.S)"]

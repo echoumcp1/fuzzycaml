@@ -96,7 +96,7 @@ let many_args ctx env ty gen =
   in
   let count_expr = expr (operand_env env) Int in
   let steps = Counts.draw ~mask:7 ~from:1 in
-  let base = expr body_env ty in
+  let base = expr body_env ty |> Used_params.all ty params in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let decls = param_decls params in
   [%string

@@ -97,7 +97,8 @@ let partial ctx env ty gen =
     let body_env =
       bind_all outer_body_env (List.map (fun (ty, { name; _ }) -> name, ty) typed_params)
     in
-    List.map snd typed_params, gen.expr body_env ty
+    let named = List.map (fun (ty, { name; _ }) -> name, ty) typed_params in
+    List.map snd typed_params, Used_params.all ty named (gen.expr body_env ty)
   in
   let params_from_body () =
     let params = ref [] in
@@ -116,7 +117,10 @@ let partial ctx env ty gen =
       }
     in
     let body = gen.expr { outer_body_env with param_requests = Some requests } ty in
-    let unused = repeat ~p:0.3 ctx 0 2 (fun _ -> snd (draw_param (any_kind ()))) in
+    let most_unused = if on "no_unused_params" then 0 else 2 in
+    let unused =
+      repeat ~p:0.3 ctx 0 most_unused (fun _ -> snd (draw_param (any_kind ())))
+    in
     let params = unused @ !params in
     let last =
       List.find_opt (fun param -> param.kind = Positional) params

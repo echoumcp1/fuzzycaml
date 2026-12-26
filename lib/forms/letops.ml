@@ -225,7 +225,9 @@ let run ctx env ~failed_env gen monad ty m =
     [%string "(let (%{v}, %{w}) = %{m} in %{expr (bind (bind env v ty) w Int) ty})"]
   | Continuation ->
     let v = fresh ctx "v" in
-    [%string "(%{m} (fun (%{v} : %{ty#Ty}) -> %{expr (bind (closure env) v ty) ty}))"]
+    [%string
+      "(%{m} (fun (%{v} : %{ty#Ty}) -> %{expr (bind (closure env) v ty) ty |> \
+       Used_params.all ty [ v, ty ]}))"]
   | Identity -> m
 ;;
 

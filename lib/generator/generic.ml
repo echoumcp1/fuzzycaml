@@ -72,6 +72,7 @@ let applied_lambda ctx env ty gen =
       ~draw:(fun shape -> gen.of_shape env shape)
       (fun body_env -> gen.expr body_env ty)
   in
+  let body = Used_params.all ty [ name, param_ty ] body in
   [%string "((fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"]
 ;;
 
@@ -614,6 +615,7 @@ let list_fold ctx env ty gen =
     Params.with_list_element ctx env gen (fun step_env ->
       expr (bind_varying step_env acc ty) ty)
   in
+  let step = Used_params.all ty [ acc, ty; elem.name, elem.param_ty ] step in
   let init = expr env ty in
   [%string
     "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem.name} : %{elem.param_ty#Ty}) -> \
