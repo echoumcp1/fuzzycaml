@@ -98,7 +98,7 @@ let partial ctx env ty gen =
       bind_all outer_body_env (List.map (fun (ty, { name; _ }) -> name, ty) typed_params)
     in
     let named = List.map (fun (ty, { name; _ }) -> name, ty) typed_params in
-    List.map snd typed_params, Used_params.all ty named (gen.expr body_env ty)
+    List.map snd typed_params, Used_params.all ctx ty named (gen.expr body_env ty)
   in
   let params_from_body () =
     let params = ref [] in

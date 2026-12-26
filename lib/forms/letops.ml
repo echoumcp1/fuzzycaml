@@ -200,18 +200,17 @@ let rec chain ctx env gen monad ~final groups =
   [%string "%{joined} in %{body}"]
 ;;
 
-let run ctx env ~failed_env gen monad ty m =
+let run ctx env ~on_failure gen monad ty m =
   let expr = gen.expr in
   match monad with
   | Option_like ->
     let v = fresh ctx "v" in
-    [%string "(match %{m} with Some %{v} -> %{v} | None -> %{expr failed_env ty})"]
+    [%string "(match %{m} with Some %{v} -> %{v} | None -> %{on_failure []})"]
   | Result_like ->
     let v = fresh ctx "v" in
     let e = fresh ctx "e" in
-    [%string
-      "(match %{m} with Ok %{v} -> %{v} | Error %{e} -> %{expr (bind failed_env e Int) \
-       ty})"]
+    let on_error = on_failure [ e, Int ] in
+    [%string "(match %{m} with Ok %{v} -> %{v} | Error %{e} -> %{on_error})"]
   | State ->
     let start = fresh ctx "s" in
     let v = fresh ctx "v" in
@@ -227,7 +226,7 @@ let run ctx env ~failed_env gen monad ty m =
     let v = fresh ctx "v" in
     [%string
       "(%{m} (fun (%{v} : %{ty#Ty}) -> %{expr (bind (closure env) v ty) ty |> \
-       Used_params.all ty [ v, ty ]}))"]
+       Used_params.all ctx ty [ v, ty ]}))"]
   | Identity -> m
 ;;
 
@@ -279,7 +278,11 @@ let letops ctx env ty gen =
          (%{chain})"]
     | _ -> chain
   in
-  let run = run ctx env ~failed_env gen monad ty m in
+  let on_failure vars =
+    let runs = Option.is_some failing || not (without_dead_code ()) in
+    (if runs then gen.expr else gen.leaf) (bind_all failed_env vars) ty
+  in
+  let run = run ctx env ~on_failure gen monad ty m in
   let capture =
     match captured_value with
     | Some value -> [%string "let %{c} : int = %{value} in "]

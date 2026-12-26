@@ -72,7 +72,7 @@ let applied_lambda ctx env ty gen =
       ~draw:(fun shape -> gen.of_shape env shape)
       (fun body_env -> gen.expr body_env ty)
   in
-  let body = Used_params.all ty [ name, param_ty ] body in
+  let body = Used_params.all ctx ty [ name, param_ty ] body in
   [%string "((fun (%{name} : %{param_ty#Ty}) -> %{body}) %{argument})"]
 ;;
 
@@ -305,8 +305,7 @@ let ordered_scrutinee ctx scrutinee_ty scrutinee =
   | _ -> scrutinee
 ;;
 
-(* Types whose matches the compiler turns into comparisons of constants or array
-   lengths. *)
+(* Types whose matches the compiler turns into comparisons of constants or array lengths. *)
 let constant_scrutinee ctx =
   let numbers =
     [ Float; Int64 ]
@@ -408,54 +407,39 @@ let draw_constant_match ctx env ty gen =
   { scrutinee_ty; subject; code; examples = !examples }
 ;;
 
-(* A constant match with an example for each arm. *)
-let draw_reached_constant_match ctx env ty gen =
-  let scrutinee_ty = constant_scrutinee ctx in
-  let subject = fresh ctx "s" in
-  let { Reached_arms.arms; other_example; exhaustive } =
-    Reached_arms.draw ~p:0.9 ctx scrutinee_ty ~max_arms:12 ~constants:(ref [])
-  in
-  let results = ref [] in
-  let arm text =
-    let result =
-      if flip ~p:0.12 ctx then gen.leaf env ty else different_literal ctx ty results
-    in
-    [%string "| %{text} -> %{result}"]
-  in
-  let known_arms =
-    List.map (fun { Reached_arms.arm_pattern; _ } -> arm arm_pattern.text) arms
-  in
-  let last_arm = if exhaustive then "" else arm "_" in
-  let arms_code = String.concat " " known_arms in
-  let example (value : concrete_value) () = value.code in
-  { scrutinee_ty
-  ; subject
-  ; code =
-      (fun scrutinee -> [%string "(match %{scrutinee} with %{arms_code} %{last_arm})"])
-  ; examples =
-      List.map (fun { Reached_arms.arm_example; _ } -> example arm_example) arms
-      @ List.map example (Option.to_list other_example)
-  }
-;;
-
 let example_value ctx example =
   let value = example () in
   if flip ~p:0.3 ctx then hidden value else value
 ;;
 
-(* A value drawn like any other almost never equals a constant in the patterns, so most
-   matches get an example of one of their patterns. *)
-let constant_match_in_calls ctx env ty gen =
+let rec constant_match_in_calls ?(nests = true) ctx env ty gen =
   let scrutinee_ty = constant_scrutinee ctx in
   let arms = Reached_arms.draw ~p:0.9 ctx scrutinee_ty ~max_arms:12 ~constants:(ref []) in
-  let result env = if flip ~p:0.12 ctx then gen.expr env ty else literal ctx ty in
+  let results = ref [] in
+  let result env =
+    if flip ~p:0.12 ctx
+    then gen.expr env ty
+    else if nests && Branches.possible env && flip ~p:0.1 ctx
+    then constant_match_in_calls ~nests:false ctx env ty gen
+    else different_literal ctx ty results
+  in
   let ({ Reached_arms.scrutinee; arms_code; _ } as code) =
-    Reached_arms.select ~can_fail:true ctx env scrutinee_ty gen arms ~result
+    Reached_arms.select
+      ~can_fail:true
+      ctx
+      env
+      scrutinee_ty
+      gen
+      arms
+      ~result
+      ~otherwise:(fun () -> literal ctx ty)
   in
   [%string "(match (%{scrutinee} : %{scrutinee_ty#Ty}) with %{arms_code})"]
   |> Reached_arms.with_failure_handler code
 ;;
 
+(* A value drawn like any other almost never equals a constant in the patterns, so most
+   matches get an example of one of their patterns. *)
 let constant_match ctx env ty gen =
   let { scrutinee_ty; subject; code; examples } = draw_constant_match ctx env ty gen in
   let value =
@@ -493,8 +477,15 @@ let pattern_match_in_calls ctx env ty gen ~restore =
     Option.fold raising ~none:env ~some:(fun { Branches.if_false; _ } -> if_false)
   in
   let ({ Reached_arms.scrutinee; arms_code; _ } as code) =
-    Reached_arms.select ~can_fail:true ctx env scrutinee_ty gen drawn ~result:(fun env ->
-      gen.expr env ty)
+    Reached_arms.select
+      ~can_fail:true
+      ctx
+      env
+      scrutinee_ty
+      gen
+      drawn
+      ~otherwise:(fun () -> literal ctx ty)
+      ~result:(fun env -> gen.expr env ty)
   in
   let scrutinee = [%string "(%{scrutinee} : %{scrutinee_ty#Ty})"] in
   let matched =
@@ -615,7 +606,7 @@ let list_fold ctx env ty gen =
     Params.with_list_element ctx env gen (fun step_env ->
       expr (bind_varying step_env acc ty) ty)
   in
-  let step = Used_params.all ty [ acc, ty; elem.name, elem.param_ty ] step in
+  let step = Used_params.all ctx ty [ acc, ty; elem.name, elem.param_ty ] step in
   let init = expr env ty in
   [%string
     "(List.fold_left (fun (%{acc} : %{ty#Ty}) (%{elem.name} : %{elem.param_ty#Ty}) -> \
@@ -738,8 +729,8 @@ let guard_writes ctx env ty gen =
      match %{record} with %{arms} | _ -> 0)); %{expr env ty})"]
 ;;
 
-(* Without dead code, a match has fewer arms, and some forms are not possible everywhere. This
-   keeps the number of matches, handlers, loops and functions close to other programs. *)
+(* Without dead code, some forms are not possible everywhere, and the calls take text. Programs
+   would have even fewer matches, handlers, loops and functions without this. *)
 let more_often forms =
   if without_dead_code () then List.concat [ forms; forms; forms ] else forms
 ;;

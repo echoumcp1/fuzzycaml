@@ -13,7 +13,7 @@ let simd ctx env ty gen =
       let lane_ty = Neon.lane vector in
       let lane_value =
         expr (bind (closure env) lane Int) lane_ty
-        |> Used_params.all lane_ty [ lane, Int ]
+        |> Used_params.all ctx lane_ty [ lane, Int ]
       in
       [%string "(%{module_}.init (fun (%{lane} : int) -> %{lane_value}))"]
     in

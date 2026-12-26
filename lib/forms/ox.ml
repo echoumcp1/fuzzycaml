@@ -258,7 +258,9 @@ let addresses ctx env ty gen =
     let pointer = fresh ctx "p" in
     let x = fresh ctx "x" in
     let value = fresh ctx "v" in
-    let collection = pick ctx [ ""; "Gc.minor (); "; "Gc.compact (); " ] in
+    let collection =
+      pick ctx [ ""; "Gc.minor (); "; full_collection "Gc.compact" ^ "; " ]
+    in
     let value_expr = if write then expr env ty else "" in
     let pattern = if is_mutable then "addr_" else "addr_imm_" in
     let bind_value = [%string "let %{value} : %{ty#Ty} = %{value_expr} in "] in

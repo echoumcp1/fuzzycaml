@@ -5,8 +5,9 @@ type t =
   ; seen : concrete_value list (* values that the counter always takes *)
   }
 
-(* How often a loop or a recursion runs: at most [mask] times, and in a program without dead
-   code at least twice. The counter starts or ends at [from]. *)
+(* The number of steps of a loop or a recursion: from 0 to [mask], or in a program without
+   dead code from 2 to 2 + [mask] / 2, so that the code in it runs. The counter starts or ends
+   at [from]. *)
 let draw ~mask ~from =
   if Config.without_dead_code ()
   then

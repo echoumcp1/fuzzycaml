@@ -102,9 +102,16 @@ let start_program ~ox ~effect_syntax tc =
   if not !erase then Emi.regions := [];
   ox_mode := ox;
   let { forced; pool; chance } = Lazy.force swarm in
+  let chance_of feature =
+    let chance = Option.value chance ~default:0.5 in
+    (* Only props mode replaces code that never runs, so more of its programs need some. *)
+    if feature = "no_dead_code" && !props then chance /. 2. else chance
+  in
   let drawn =
     List.filter
-      (fun f -> (listed_in pool f && Draw.bool ?p:chance tc) || listed_in forced f)
+      (fun feature ->
+         (listed_in pool feature && Draw.bool ~p:(chance_of feature) tc)
+         || listed_in forced feature)
       all_features
   in
   (* [no_dead_code] needs other features. It turns them on, unless this run may not use
@@ -114,7 +121,10 @@ let start_program ~ox ~effect_syntax tc =
     then List.filter (listed_in (pool @ forced)) needed_without_dead_code
     else []
   in
-  features := List.filter (fun f -> List.mem f drawn || List.mem f needed) all_features;
+  features
+  := List.filter
+       (fun feature -> List.mem feature drawn || List.mem feature needed)
+       all_features;
   effect_syntax_on := effect_syntax;
   Declared.reset ();
   conversions := [];
@@ -264,7 +274,7 @@ let memprof_callbacks ctx items =
           [ cheap "Gc.minor (); "
           ; cheap "Gc.minor (); "
           ; cheap "ignore (Gc.major_slice 0); "
-          ; (fun () -> "Gc.full_major (); ", "0.0001")
+          ; (fun () -> full_collection "Gc.full_major" ^ "; ", "0.0001")
           ])
       else "", pick ctx [ "0.001"; "0.01"; "0.1"; "1." ]
     in
@@ -432,12 +442,7 @@ let program ~ox ~effect_syntax tc =
   let add_constant_match () =
     let ty = if flip ctx then first_order_type ctx else Int in
     let { Generic.scrutinee_ty; subject; code; examples } =
-      let draw =
-        if without_dead_code ()
-        then Generic.draw_reached_constant_match
-        else Generic.draw_constant_match
-      in
-      draw ctx (closure !env) ty (Expr.gen ctx 1)
+      Generic.draw_constant_match ctx (closure !env) ty (Expr.gen ctx 1)
     in
     let show_case = fresh ctx "case" in
     add_item
@@ -456,17 +461,12 @@ let program ~ox ~effect_syntax tc =
     in
     List.iter
       (fun example ->
-         let least = if without_dead_code () then 1 else 0 in
-         List.iter show (repeat ctx least 3 (fun _ -> Generic.example_value ctx example)))
+         List.iter show (repeat ctx 0 3 (fun _ -> Generic.example_value ctx example)))
       examples
   in
   let expression env =
     let toplevel_exits = on "toplevel_exits" && flip ctx in
-    let raising =
-      if toplevel_exits && without_dead_code ()
-      then Branches.in_separate_call ctx env
-      else None
-    in
+    let raising = if toplevel_exits then Exits.raising_call ctx env else None in
     let toplevel_exits =
       toplevel_exits && (Option.is_some raising || not (without_dead_code ()))
     in
@@ -771,21 +771,30 @@ let program ~ox ~effect_syntax tc =
              [%string "let () = %{print_call} %{String.concat \"\" changed}()\n"])
         later)
   in
+  let constant_match env =
+    let ty = if flip ctx then first_order_type ctx else Int in
+    let gen = Expr.gen ctx 1 in
+    ty, choose ctx [ (fun () -> Generic.constant_match_in_calls ctx env ty gen) ]
+  in
   let updated_global (global, ty) env =
     let expr = (Expr.gen ctx (depth - 1)).expr in
     let update = Atomics.update ctx env (Atomics.atomic global ty) expr in
     ty, [%string "(%{update}; Atomic.get %{global})"]
   in
-  (* A function with its calls is shorter than most other values, so a program that prefers
-     functions gets a few more of them. *)
+  (* A function with a few calls is shorter than most other values, so a program that prefers
+     such functions gets more of them. Without dead code, functions have more calls. *)
   let another_value =
-    if without_dead_code () then 0.82 else if prefers_functions () then 0.76 else 0.7
+    if prefers_functions () && not (without_dead_code ()) then 0.76 else 0.7
   in
   ignore
   @@ repeat ~p:another_value ctx 2 8 (fun _ ->
     maybe_split ctx items;
     let matches = flip ~p:0.4 ctx in
-    if matches then add_constant_match ();
+    if matches
+    then
+      if without_dead_code ()
+      then add_function_without_dead_code constant_match
+      else add_constant_match ();
     if flip ~p:(if on "rec_modules" then 0.15 else 0.) ctx then add_recursive_modules ();
     if flip ~p:0.4 ctx && globals <> []
     then (
@@ -803,8 +812,10 @@ let program ~ox ~effect_syntax tc =
     (* Some matches take the place of a value, so that programs stay the same size. *)
     if (not matches) || flip ~p:0.4 ctx
     then
-      if without_dead_code ()
+      if without_dead_code () && flip ~p:0.8 ctx
       then add_function_without_dead_code expression
+      else if without_dead_code ()
+      then add_expression ()
       else if flip ~p:ctx.varied_args_chance ctx
       then add_function_with_varied_args ()
       else add_expression ());

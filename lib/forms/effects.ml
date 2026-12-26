@@ -53,27 +53,19 @@ let computation ctx env handled gen =
     (Any first_order_types)
 ;;
 
-(* A function without dead code has up to 80 calls. Full collections in all of them would make
-   the program slow, so they are drawn less often there. *)
-let more_minor_collections minor =
-  if without_dead_code () then List.init 15 (Fun.const minor) else []
-;;
-
 (* A collection while a fiber is suspended, or inside one after it resumed, scans
    its stack and may promote the continuation. *)
 let collection ?(p = 0.3) ctx =
   if on "gc" && flip ~p ctx
-  then (
-    let minor = "Gc.minor (); " in
+  then
     pick
       ctx
-      ([ minor
-       ; minor
-       ; "ignore (Gc.major_slice 0); "
-       ; "Gc.full_major (); "
-       ; "Gc.compact (); "
-       ]
-       @ more_minor_collections minor))
+      [ "Gc.minor (); "
+      ; "Gc.minor (); "
+      ; "ignore (Gc.major_slice 0); "
+      ; full_collection "Gc.full_major" ^ "; "
+      ; full_collection "Gc.compact" ^ "; "
+      ]
   else ""
 ;;
 
@@ -202,7 +194,7 @@ let handler ctx env ty gen ~restore =
   let arms = String.concat " " (List.map arm handled) in
   let body_ty, body = performing ctx setup gen in
   let ret =
-    expr (bind env returned body_ty) ty |> Used_params.all ty [ returned, body_ty ]
+    expr (bind env returned body_ty) ty |> Used_params.all ctx ty [ returned, body_ty ]
   in
   [%string
     "(Effect.Deep.match_with (fun () -> %{body}) () { Effect.Deep.retc = (fun \
@@ -230,7 +222,7 @@ let shallow ctx env ty gen ~restore =
   in
   let arms = String.concat " " (List.map arm handled) in
   let ret =
-    expr (bind env returned body_ty) ty |> Used_params.all ty [ returned, body_ty ]
+    expr (bind env returned body_ty) ty |> Used_params.all ctx ty [ returned, body_ty ]
   in
   [%string
     "(let rec %{continue_} : type %{type_var}. (%{type_var}, %{body_ty#Ty}) \

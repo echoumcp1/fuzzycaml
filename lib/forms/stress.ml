@@ -96,7 +96,7 @@ let many_args ctx env ty gen =
   in
   let count_expr = expr (operand_env env) Int in
   let steps = Counts.draw ~mask:7 ~from:1 in
-  let base = expr body_env ty |> Used_params.all ty params in
+  let base = expr body_env ty |> Used_params.all ctx ty params in
   let attr = pick ctx [ ""; "[@inline never]" ] in
   let decls = param_decls params in
   [%string
@@ -203,7 +203,7 @@ let loop ctx env ty gen =
 
 (* Sometimes the loop passes a function through, and its result is applied. *)
 let tail_loop ctx env ty gen =
-  if without_dead_code ()
+  if without_dead_code () && env.path <> None
   then (
     (* A program without dead code calls the function around the loop many times. The
        loop is slow, so it runs in only one of these calls. *)
@@ -225,12 +225,14 @@ let tail_loop ctx env ty gen =
    among them. *)
 let gc ctx env ty gen =
   let allocations = bindings ctx gen env (int_in ctx 2 6) all_types (fun _ -> "g") in
-  let minor = "Gc.minor ()" in
   let gc =
     pick
       ctx
-      ([ minor; minor; "Gc.full_major ()"; "Gc.compact ()" ]
-       @ Effects.more_minor_collections minor)
+      [ "Gc.minor ()"
+      ; "Gc.minor ()"
+      ; full_collection "Gc.full_major"
+      ; full_collection "Gc.compact"
+      ]
   in
   [%string
     "(%{lets allocations}%{gc}; %{gen.expr (bind_all env (types allocations)) ty})"]
@@ -293,12 +295,13 @@ let walk ctx x ty =
              pick ctx ("Weak.get" :: (if copyable then [ "Weak.get_copy" ] else []))
            in
            [%string
-             "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); Gc.full_major (); \
-              match %{get} w 0 with Some y -> y | None -> %{x})"])
+             "(let w = Weak.create 1 in Weak.set w 0 (Some %{x}); %{full_collection \
+              \"Gc.full_major\"}; match %{get} w 0 with Some y -> y | None -> %{x})"])
        ; (fun () ->
            [%string
-             "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in Gc.full_major (); \
-              match Ephemeron.K1.query e k with Some y -> y | None -> %{x})"])
+             "(let k = ref 0 in let e = Ephemeron.K1.make k %{x} in %{full_collection \
+              \"Gc.full_major\"}; match Ephemeron.K1.query e k with Some y -> y | None \
+              -> %{x})"])
          (* Some values cannot be finalised, and when the finaliser runs depends on
          the backend, so it does nothing visible. *)
        ; (fun () ->

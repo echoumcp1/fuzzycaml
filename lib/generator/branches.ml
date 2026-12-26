@@ -24,15 +24,19 @@ let max_calls = 80
 let same_value first second =
   match first.number, second.number with
   | Some first, Some second -> first = second
-  | _ -> compare first.draws second.draws = 0
+  | _ -> compare (first.draws, first.constants) (second.draws, second.constants) = 0
 ;;
 
 let concrete_int value =
-  { code = paren (string_of_int value); number = Some value; draws = [] }
+  { code = paren (string_of_int value); number = Some value; draws = []; constants = [] }
 ;;
 
 let concrete_bool value =
-  { code = string_of_bool value; number = Some (Bool.to_int value); draws = [] }
+  { code = string_of_bool value
+  ; number = Some (Bool.to_int value)
+  ; draws = []
+  ; constants = []
+  }
 ;;
 
 let number_of_literal ty literal =
@@ -44,7 +48,7 @@ let number_of_literal ty literal =
 
 let draw_concrete ctx ty =
   let code, draws = Draw.with_draws (fun () -> literal ctx ty) in
-  { code; number = number_of_literal ty code; draws }
+  { code; number = number_of_literal ty code; draws; constants = [] }
 ;;
 
 let int_test ctx read =
@@ -125,6 +129,14 @@ let used_values calls param =
   List.map (fun arguments -> argument calls arguments param) (all_calls calls)
 ;;
 
+(* The calls in [reaching] with another argument for one parameter, which are added. *)
+let add_changed_calls { calls; reaching; _ } param value =
+  let change arguments = (param, value) :: List.remove_assoc param arguments in
+  let changed = List.map change reaching in
+  List.iter (add_call calls) changed;
+  changed
+;;
+
 let has_room { calls; reaching; _ } =
   List.length calls.later + List.length reaching <= max_calls
 ;;
@@ -132,7 +144,7 @@ let has_room { calls; reaching; _ } =
 (* New calls that differ from the ones that reach this point only in the argument for
    [param]. *)
 let changed_calls ctx path { called_name = name; called_ty = ty; _ } ~accepts =
-  let { calls; reaching; _ } = path in
+  let calls = path.calls in
   let accepts value =
     accepts value
     && satisfies_conditions path name value
@@ -152,16 +164,7 @@ let changed_calls ctx path { called_name = name; called_ty = ty; _ } ~accepts =
       | _ :: _ as accepted -> Some (pick ctx accepted)
       | [] -> List.init 2 (fun _ -> draw_concrete ctx ty) |> List.find_opt accepts
     in
-    Option.map
-      (fun value ->
-         let changed =
-           List.map
-             (fun arguments -> (name, value) :: List.remove_assoc name arguments)
-             reaching
-         in
-         List.iter (add_call calls) changed;
-         changed)
-      value)
+    Option.map (add_changed_calls path name) value)
 ;;
 
 (* A call that is already there and reaches this point with an argument for [param] that
@@ -282,14 +285,15 @@ let known ctx env =
       , [ (fun () -> on_new_param ctx env path) ] )
   in
   let existing = List.map (fun local () -> on_local ctx env local) locals @ params in
-  let start = int_in ctx 0 (max 0 (List.length existing - 1)) in
-  let before, from_start =
-    List.partition
-      (fun (index, _) -> index < start)
-      (List.mapi (fun i x -> i, x) existing)
+  let start =
+    if List.compare_length_with existing 1 > 0
+    then int_in ctx 0 (List.length existing - 1)
+    else 0
   in
-  let existing = List.map snd (from_start @ before) in
-  let adds_first = flip ~p:0.35 ctx in
+  let before = List.filteri (fun index _ -> index < start) existing in
+  let from_start = List.filteri (fun index _ -> index >= start) existing in
+  let existing = from_start @ before in
+  let adds_first = existing <> [] && adds_param <> [] && flip ~p:0.35 ctx in
   List.find_map
     (fun branch -> branch ())
     (if adds_first then adds_param @ existing else existing @ adds_param)
@@ -328,25 +332,30 @@ let on_unknown ctx env unknown =
   | _ -> None
 ;;
 
+(* A condition where some calls take each branch, if the generator can find such calls. *)
+let find ctx env ~unknown =
+  let compared = if flip ~p:0.3 ctx then on_unknown ctx env unknown else None in
+  match compared with
+  | Some _ -> compared
+  | None -> List.find_map (fun () -> known ctx env) [ (); (); () ]
+;;
+
 (* A condition for code with two branches. In a program without dead code, both branches
    run. If the generator cannot find calls for them, another form has to take the place of
    this one. *)
 let draw_with ctx env ~unknown =
   if without_dead_code ()
   then (
-    let compared = if flip ~p:0.3 ctx then on_unknown ctx env unknown else None in
-    match compared with
+    match find ctx env ~unknown with
     | Some branches -> branches
-    | None ->
-      (match List.find_map (fun () -> known ctx env) [ (); (); () ] with
-       | Some branches -> branches
-       | None -> raise Inapplicable))
+    | None -> raise Inapplicable)
   else { condition = unknown (); if_true = env; if_false = env }
 ;;
 
-(* Like [draw_with], for a condition that is already generated. It stays as it is if no
-   parameter can be added. *)
+(* Like [draw_with], for a condition that is already generated. In a function without room for
+   another parameter it stays as it is. *)
 let on_value ctx env condition =
+  if without_dead_code () && env.path = None then raise Inapplicable;
   let compared =
     if without_dead_code () then on_unknown ctx env (Fun.const condition) else None
   in
@@ -389,12 +398,7 @@ let in_separate_call ctx env =
          let name = param.called_name in
          mark_decides ctx name;
          calls.reserved <- (name, value) :: calls.reserved;
-         let changed =
-           List.map
-             (fun arguments -> (name, value) :: List.remove_assoc name arguments)
-             reaching
-         in
-         List.iter (add_call calls) changed;
+         let changed = add_changed_calls path name value in
          { condition = (equality Int name value).test
          ; if_true = with_path env path changed (name, same_value value)
          ; if_false =
@@ -422,39 +426,31 @@ let rec one_expression_of ctx env gen = function
     }
 ;;
 
-(* The same for values that can also be the arguments for a new parameter. *)
-let one_of ctx env gen ty values =
+(* The same for values that can also be the arguments for a new parameter. Each group of
+   values has one environment. Without a new parameter, only the first of a group is used. *)
+let one_of ctx env gen ty groups =
   let nested_conditions () =
-    one_expression_of
-      ctx
-      env
-      gen
-      (List.map (fun (value : concrete_value) _ -> value.code) values)
+    let first_of group _ = (List.hd group : concrete_value).code in
+    one_expression_of ctx env gen (List.map first_of groups)
   in
-  let as_param path first others =
+  let as_param path first =
     if first_order ty && (not (restricted ty)) && flip ~p:0.8 ctx
     then
       Option.map
-        (fun param ->
-           mark_decides ctx param.called_name;
-           let reached_with value =
-             let changed =
-               List.map
-                 (fun arguments -> (param.called_name, value) :: arguments)
-                 path.reaching
-             in
-             List.iter (add_call path.calls) changed;
-             with_path env path changed (param.called_name, same_value value)
+        (fun { called_name; _ } ->
+           mark_decides ctx called_name;
+           let reached_with group =
+             let changed = List.map (add_changed_calls path called_name) group in
+             let in_group value = List.exists (same_value value) group in
+             with_path env path (List.hd changed) (called_name, in_group)
            in
-           { selected = param.called_name
-           ; envs = List.map reached_with (first :: others)
-           })
+           { selected = called_name; envs = List.map reached_with groups })
         (new_param ~first path ty)
     else None
   in
-  match env.path, values with
-  | Some path, first :: (_ :: _ as others) ->
-    (match as_param path first others with
+  match env.path, groups with
+  | Some path, (first :: _) :: _ :: _ ->
+    (match as_param path first with
      | Some choice -> choice
      | None -> nested_conditions ())
   | _ -> nested_conditions ()
