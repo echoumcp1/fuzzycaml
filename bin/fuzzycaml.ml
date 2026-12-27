@@ -2,29 +2,42 @@ open Hegel
 open Backend
 open Check
 
+(* libhegel names a key's directory by the FNV-1a hash of "native:" and the key. *)
+let key_dir dir key =
+  let hash =
+    String.fold_left
+      (fun h c -> Int64.mul (Int64.logxor h (Int64.of_int (Char.code c))) 0x100000001b3L)
+      0xcbf29ce484222325L
+      ("native:" ^ key)
+  in
+  Filename.concat dir (Printf.sprintf "%016Lx" hash)
+;;
+
+let files dir =
+  if Sys.file_exists dir then List.sort compare (Array.to_list (Sys.readdir dir)) else []
+;;
+
 (* shortcut: libhegel replays a stored failure without shrinking it unless the
    failure is a secondary entry, so --shrink moves the run's failures there.
-   libhegel names a key's directory by the FNV-1a hash of "native:" and the key.
    Drop this once libhegel resumes shrinking stored failures. *)
 let demote_failures dir =
-  let key_dir key =
-    let hash =
-      String.fold_left
-        (fun h c ->
-           Int64.mul (Int64.logxor h (Int64.of_int (Char.code c))) 0x100000001b3L)
-        0xcbf29ce484222325L
-        ("native:" ^ key)
-    in
-    Filename.concat dir (Printf.sprintf "%016Lx" hash)
-  in
-  let primary = key_dir "fuzzycaml" in
-  let secondary = key_dir "fuzzycaml.secondary" in
-  if Sys.file_exists primary
-  then (
-    if not (Sys.file_exists secondary) then Sys.mkdir secondary 0o755;
-    Array.iter
-      (fun f -> Sys.rename (Filename.concat primary f) (Filename.concat secondary f))
-      (Sys.readdir primary))
+  let primary = key_dir dir "fuzzycaml" in
+  let secondary = key_dir dir "fuzzycaml.secondary" in
+  if Sys.file_exists primary && not (Sys.file_exists secondary)
+  then Sys.mkdir secondary 0o755;
+  List.iter
+    (fun f -> Sys.rename (Filename.concat primary f) (Filename.concat secondary f))
+    (files primary)
+;;
+
+(* Hegel stops shrinking after some minutes. This starts it again until a round changes
+   nothing: the stored files are named after what they hold. *)
+let rec shrink_fully dir round =
+  let before = files (key_dir dir "fuzzycaml") in
+  demote_failures dir;
+  try round () with
+  | exn when files (key_dir dir "fuzzycaml") = before -> raise exn
+  | _ -> shrink_fully dir round
 ;;
 
 let () =
@@ -46,11 +59,7 @@ let () =
     | _ -> if sample then 5 else 200
   in
   let database = Sys.getenv_opt "FUZZYCAML_DATABASE" in
-  if shrink
-  then (
-    match database with
-    | Some dir -> demote_failures dir
-    | None -> failwith "--shrink needs FUZZYCAML_DATABASE");
+  if shrink && database = None then failwith "--shrink needs FUZZYCAML_DATABASE";
   let defaults = Settings.create ~test_cases () in
   let settings =
     { defaults with
@@ -130,14 +139,19 @@ let () =
       | Some blob -> [ blob ]
       | None -> []
     in
-    try
-      run_hegel_test
-        ~settings
-        ~database_key:"fuzzycaml"
-        ~failure_blobs
-        (check ~ox ~effect_syntax backends)
-    with
-    | exn ->
-      save_script exn;
-      raise exn)
+    let run () =
+      try
+        run_hegel_test
+          ~settings
+          ~database_key:"fuzzycaml"
+          ~failure_blobs
+          (check ~ox ~effect_syntax backends)
+      with
+      | exn ->
+        save_script exn;
+        raise exn
+    in
+    match database with
+    | Some dir when shrink -> shrink_fully dir run
+    | _ -> run ())
 ;;
