@@ -1,0 +1,58 @@
+---
+name: review-change
+description: Adversarial review of a FuzzyCaml change - correctness first, then shrinking, then readability (descriptive names, no comments that describe the code). Use before any generator form, search change or fix goes into main, and when asked to review FuzzyCaml code.
+---
+
+# Review a FuzzyCaml change
+
+You did not write this change. Your task is to prove that it is wrong. Do not edit the code. Do not accept a claim of the author, a comment or a name without a check: read the code and run it.
+
+Set `REPO` to the repository under review and `BASE` to the commit before the change.
+
+## 1. Read the change three times
+
+Read before you run anything. Write down every suspicion that has a concrete failure, also one that you only half believe. Do not judge yet: a suspicion that you drop silently is the most common way to miss a bug.
+
+1. **Line by line.** Read every changed line, and then the whole function around it. A bug in an unchanged line of that function counts if the change makes it reachable. For each line, ask which input, feature, compiler or mode makes it wrong. Look for a wrong or inverted condition, an index that is off by one, a variable that was copied from another place, a match case that swallows a new constructor, an exception that is caught too widely, a list that can be empty, and quoting in generated code.
+2. **What was removed.** For each deleted or replaced line, name what it guaranteed: a guard, a feature switch, a `let` that fixed the order, a limit, a reset, an error message. Find where the new code guarantees the same. If you cannot find it, write it down.
+3. **Across files.** For each changed function, find all callers and check them against the new behaviour: another result, a new exception, more or fewer draws, another order. Check the functions that it calls too. Then check what the text of a generated program can meet elsewhere: names that are the same as names of other forms or of the split files, and checks on the source text in `lib/run` and `lib/props`.
+
+Then join the suspicions that are the same mistake at the same place, and test each one in the next part. Keep one that you cannot test, and mark it "not proved".
+
+## 2. Correctness
+
+Try to break each of these with a real program:
+
+- **Valid programs.** They type-check, end, and print the same with every backend.
+- **One correct output.** No use of unspecified evaluation order, NaN bits, addresses, hash order, timing, or an unsafe access out of bounds.
+- **Visible results.** A wrong value reaches the output. A form whose result nobody reads cannot find a miscompilation. Test it: write your own test that breaks one result on purpose in one version of each program, and count the programs that ran it and the programs that noticed. Do not read the author's test before you have your numbers.
+- **Other modes.** `--props`, erased variants, plain OCaml compilers, and features turned off.
+- **State.** Global references are reset for each program.
+
+Generate programs with the feature forced on (`FUZZYCAML_FEATURES=<feature>`) and require 0 rejected programs. Run a real fuzzer batch too, not only `--sample`.
+
+## 3. Shrinking
+
+- Every choice is its own Hegel draw, with the simple option on the false or minimum side.
+- No forced flags, fixed types or lower bounds that stop shrinking.
+- Record the shrinking test. Set `HEGEL_OBSERVABILITY=<folder>`, `HEGEL_OBSERVABILITY_PHASES=generate,target,shrink` and `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1`, then run `python3 .agents/skills/review-change/observe.py <folder>`. It shows which choices are left, with the function that made each one, and how many attempts were wasted. A choice of the new form that stays although the failure does not need it is a finding. The records are large: delete them after you have read them.
+- Test it: make a check fail on the feature, let Hegel shrink, and look at the program. Leftover parts of the form are a finding.
+
+## 4. Readability
+
+Run `python3 .agents/skills/review-change/style.py REPO BASE`. It lists one-letter names, vague names and all new comments. Judge each line, then read the whole change for what a script cannot see:
+
+- **Names say what the value is.** `loop_var`, `payload` and `index_ty` are good. `x`, `tmp`, `data` and `ret` are not. A one-letter name is acceptable only for a value that lives on one line and has no better name, such as a character in `String.map`.
+- **Names tell the truth.** For each new name, compare it with what the code does. A function called `is_...` returns a bool and changes nothing. A name that was right before the change can be wrong after it.
+- **Comments say why, never what.** A comment that explains a decision that can look odd at first is welcome. Delete a comment that repeats the code, the type or the name. If a comment explains a confusing name, change the name instead. Check that each remaining comment is true.
+- **Comments are easy to read.** A person who does not know the code must understand it in one read: whole sentences, plain words, what goes wrong without this code. A comment that needs a second read is a finding.
+- **Records over tuples** when a value has more than two parts or two parts of the same type.
+- **Reuse** the helpers in `lib/generator`, `lib/types` and `lib/text.ml`. Point to the helper by name.
+- **No dead or speculative code**, and no option that nobody asked for.
+- No mention of other fuzzers, papers, people or issue numbers, except in `FOUND_BUGS.md`.
+
+## 5. Report
+
+List findings with the most serious first. For each one give `file:line`, what is wrong, the program or command that shows it, and a fix. Mark a finding without a reproduction as "not proved". Say if the change caused it, made it worse, or only did not fix it. If one mistake is in several places, report it once and name all of them.
+
+End with one verdict: **accept**, **accept after fixes**, or **reject**. Say what you ran and what you did not check. If you found nothing, say which attempts to break the change failed.
