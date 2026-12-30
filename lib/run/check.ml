@@ -62,6 +62,7 @@ let script_path =
     save_dir
 ;;
 
+(* Programs can print any byte, but Hegel accepts only valid UTF-8. *)
 let () =
   let script_line =
     match script_path with
@@ -70,7 +71,7 @@ let () =
   in
   Printexc.register_printer (function
     | Not_compiled t | Backend_crashed t | Backends_disagree t | Property_failed t ->
-      Some [%string "%{t}\n%{script_line}"]
+      Some [%string "%{Text.escape_invalid_utf_8 t}\n%{script_line}"]
     | _ -> None)
 ;;
 
