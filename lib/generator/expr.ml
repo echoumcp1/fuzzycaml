@@ -103,7 +103,7 @@ let rec body ctx env ty depth =
       test
     | _ -> [%string "(%{condition_on var})"]
   in
-  let new_param = new_param env ty in
+  let can_add_param = Option.is_some (new_param env ty) in
   let variable_or_constant () =
     let choice = int_in ctx 0 (List.length vars) in
     let prefer_unused = flip ~p:(if unused = [] then 0. else 0.7) ctx in
@@ -122,7 +122,9 @@ let rec body ctx env ty depth =
       else lit)
   in
   let leaf () =
-    match new_param_for_constant env ty, new_param with
+    (* A form that raised [Inapplicable] before this leaf was chosen may have added a
+       parameter, so the limit is checked again. *)
+    match new_param_for_constant env ty, new_param env ty with
     | Some add_param, _ when flip ~p:0.7 ctx ->
       (* The shrinker can turn the second coin off, and the constant then takes the place of
          the parameter. *)
@@ -146,7 +148,7 @@ let rec body ctx env ty depth =
     then 0.375
     else if vars <> []
     then 0.75
-    else if Option.is_some new_param
+    else if can_add_param
     then 0.9
     else 0.999
   in
