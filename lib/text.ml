@@ -55,3 +55,22 @@ let mentions s word =
 
 (* The pieces of [s] between [sep]s, without the empty ones. *)
 let split_nonempty sep s = String.split_on_char sep s |> List.filter (( <> ) "")
+
+(* [s] with each byte that is not valid UTF-8 written as an OCaml escape, such
+   as \150. *)
+let escape_invalid_utf_8 s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i < String.length s
+    then (
+      let decoded = String.get_utf_8_uchar s i in
+      let length = Uchar.utf_decode_length decoded in
+      let bytes = String.sub s i length in
+      Buffer.add_string
+        b
+        (if Uchar.utf_decode_is_valid decoded then bytes else String.escaped bytes);
+      go (i + length))
+  in
+  go 0;
+  Buffer.contents b
+;;
