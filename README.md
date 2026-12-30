@@ -51,9 +51,15 @@ run.log        the fuzzycaml commit, arguments and compilers of the run
 saved/         programs that were rejected or compiled too slowly
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
+seen.txt       the failures and rejected programs that watch.sh has reported
 ```
 
-When `watch.sh` finds a failure or a new rejected program, it prints the log or program name and exits. It stops the run if more than 40 logs appear or free disk space drops below 10 GB.
+When `watch.sh` finds a failure or a rejected program, it prints the log or program name and exits. It adds the name to `<dir>/seen.txt`, so the next `./watch.sh <dir>` only reports new ones. It can watch several runs: `./watch.sh <dir1> <dir2>`.
+
+- `-m 30` collects failures for 30 minutes before it reports them. Rejected programs are still reported at once.
+- `-k known.txt` skips failures whose log contains a line of `known.txt`, for example the message of a known bug.
+
+`watch.sh` stops the runs if the fuzzers of one run restart more than 40 times in 10 minutes or free disk space drops below 10 GB.
 
 ## Props mode
 
