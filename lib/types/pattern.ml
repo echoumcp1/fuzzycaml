@@ -398,11 +398,18 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
 let rec irrefutable ctx = function
   | Anything -> true
   | Block (name, parts) ->
-    let only_constructor = function
-      | Variant [ (constructor, _) ] -> constructor = name
-      | _ -> false
+    (* A polymorphic variant type can include the tags of a smaller one, so a tag that is
+       the only one of its type can be one of several in another type. *)
+    let siblings =
+      Array.to_list ctx.decls
+      |> List.filter_map (function
+        | Variant constructors when List.mem_assoc name constructors -> Some constructors
+        | _ -> None)
     in
-    (name = "" || Array.exists only_constructor ctx.decls)
+    let is_only_constructor =
+      siblings <> [] && List.for_all (fun group -> List.length group = 1) siblings
+    in
+    (name = "" || is_only_constructor)
     && List.for_all (irrefutable ctx) parts
   | One_of shapes -> List.exists (irrefutable ctx) shapes
   | Characters _ -> false
