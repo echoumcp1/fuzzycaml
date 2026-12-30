@@ -565,37 +565,32 @@ let program ~ox ~effect_syntax tc =
         params
     in
     let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
-    let added = ref [] in
+    let requested = ref [] in
     let add_param param_ty =
       let param = draw_param param_ty in
-      added := param :: !added;
       { param = param.param
       ; param_ty
       ; varying_param =
           Some { known_value = Some param.first; seen = []; add_call = call_adder param }
+      ; data = param
       }
     in
     let param_requests =
       if body_adds_params
       then
         Some
-          { requested = ref []
-          ; limit = (if on "requested_calls" then 4 else 3) - List.length params
-          ; varied_calls = true
-          ; accepts = (fun ty -> first_order ty && not (restricted ty))
-          ; add_param
-          ; add_param_for = None
-          }
+          (Requests
+             { requested
+             ; limit = (if on "requested_calls" then 4 else 3) - List.length params
+             ; varied_calls = true
+             ; accepts = (fun ty -> first_order ty && not (restricted ty))
+             ; add_param
+             ; add_param_for = None
+             })
       else None
     in
     let ty, body = expression { body_env with param_requests } in
-    let added =
-      match param_requests with
-      | Some requests ->
-        List.filter (fun { param; _ } -> is_requested requests param) (List.rev !added)
-      | None -> []
-    in
-    let params = params @ added in
+    let params = params @ List.rev_map (fun { data; _ } -> data) !requested in
     List.iter
       (fun param ->
          match call_adder param with
@@ -686,6 +681,7 @@ let program ~ox ~effect_syntax tc =
       { param = called_name
       ; param_ty = called_ty
       ; varying_param = Some { known_value = Some first.code; seen = []; add_call = None }
+      ; data = ()
       }
     in
     let param_requests =
@@ -700,9 +696,8 @@ let program ~ox ~effect_syntax tc =
     in
     let path = { calls; reaching = [ [] ]; conditions = []; fixed = [] } in
     let attribute = pick ctx [ ""; "[@inline never]"; "[@inline]" ] in
-    let ty, body =
-      draw_body { !env with param_requests = Some param_requests; path = Some path }
-    in
+    let param_requests = Some (Requests param_requests) in
+    let ty, body = draw_body { !env with param_requests; path = Some path } in
     (* A form can add a parameter and then raise [Inapplicable], which leaves the
        parameter without a use. *)
     let params =
