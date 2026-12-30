@@ -53,7 +53,7 @@ python3 bench.py compare --old results/old.json --new results/new.json
 - Use the same number of runs, the same `--parallel` and the same load on the machine for both versions. Stop long fuzzing runs first.
 - Look at the number of different bugs per run and the time to a bug. A difference counts only if p < 0.05. Without one, write "no difference shown", not "no difference".
 - A significant loss is a finding. If the change promises to find more bugs and the benchmark does not show it, that is a finding too.
-- Other counts, such as how much of the generated code runs, can explain a result. They do not replace it.
+- Other counts, such as how much of the generated code runs, can explain a result but do not replace it.
 
 ## 5. Readability
 
