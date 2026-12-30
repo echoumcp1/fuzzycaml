@@ -150,7 +150,7 @@ let compile_timeout = 120.
 
 (* Several rounds of inlining can take minutes on a busy machine. *)
 let compile_timeout_of b = if List.mem "-rounds" b.argv then 600. else compile_timeout
-let run_timeout = 10.
+let run_timeout = 30.
 let exe dir = Filename.concat dir "prog.exe"
 let show_output status out err = [%string "%{show_exit status}\n%{out}%{err}"]
 
