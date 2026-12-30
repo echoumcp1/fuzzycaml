@@ -239,6 +239,14 @@ let probes =
     ; source = "let f x = Int.popcount x + Int.leading_zeros x + Int.trailing_zeros x"
     ; ox_syntax = false
     }
+  ; { feature = "address_sigil"
+    ; source = "let f p = match p with &^ (x : int) -> x"
+    ; ox_syntax = true
+    }
+  ; { feature = "address_keyword"
+    ; source = "let f p = match p with addr_ (x : int) -> x"
+    ; ox_syntax = true
+    }
   ; { feature = "unboxed_elements"
     ; source = "let r = ref [ Some #1. ]\nlet f ?(o = #1.) () = o, 0"
     ; ox_syntax = true

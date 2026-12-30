@@ -254,6 +254,8 @@ let indices ctx env ty gen =
    update it. Erased, it is a field or element access. *)
 let addresses ctx env ty gen =
   let expr = gen.expr in
+  (* Two OxCaml versions may share no spelling of the pattern for mutable addresses. *)
+  let mutable_pattern = has "address_sigil" || has "address_keyword" in
   let through ~is_mutable ~write ~address ~erased_write ~erased_read =
     let pointer = fresh ctx "p" in
     let x = fresh ctx "x" in
@@ -262,7 +264,13 @@ let addresses ctx env ty gen =
       pick ctx [ ""; "Gc.minor (); "; full_collection "Gc.compact" ^ "; " ]
     in
     let value_expr = if write then expr env ty else "" in
-    let pattern = if is_mutable then "addr_" else "addr_imm_" in
+    let pattern =
+      if not is_mutable
+      then "addr_imm_"
+      else if has "address_sigil"
+      then "&^"
+      else "addr_"
+    in
     let bind_value = [%string "let %{value} : %{ty#Ty} = %{value_expr} in "] in
     let ox_write =
       if write
@@ -281,7 +289,7 @@ let addresses ctx env ty gen =
   let fields =
     List.filter_map
       (fun path ->
-         if path.leaf_ty <> ty
+         if path.leaf_ty <> ty || (path.is_mutable && not mutable_pattern)
          then None
          else
            Some
@@ -307,7 +315,7 @@ let addresses ctx env ty gen =
       (paths ctx)
   in
   let elements =
-    if not (indexable_elem ctx ty)
+    if not (mutable_pattern && indexable_elem ctx ty)
     then []
     else
       [ (fun () ->
