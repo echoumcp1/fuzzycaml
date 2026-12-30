@@ -203,6 +203,23 @@ let new_param env ty =
   | _ -> None
 ;;
 
+(* If [form] raises [Inapplicable], its code is dropped, so the parameters that it added are
+   removed too. *)
+let undo_requests env form () =
+  match env.param_requests with
+  | None -> form ()
+  | Some { requested; _ } ->
+    let before = !requested in
+    (try form () with
+     | Inapplicable ->
+       requested := before;
+       raise Inapplicable)
+;;
+
+let is_requested { requested; _ } name =
+  List.exists (fun { param; _ } -> param = name) !requested
+;;
+
 (* Like [new_param], for a constant that becomes the first argument. The limit is checked only
    when the parameter is added, so that code draws the same choices with and without room. *)
 let new_param_for_constant env ty =

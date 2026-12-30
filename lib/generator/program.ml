@@ -589,7 +589,13 @@ let program ~ox ~effect_syntax tc =
       else None
     in
     let ty, body = expression { body_env with param_requests } in
-    let params = params @ List.rev !added in
+    let added =
+      match param_requests with
+      | Some requests ->
+        List.filter (fun { param; _ } -> is_requested requests param) (List.rev !added)
+      | None -> []
+    in
+    let params = params @ added in
     List.iter
       (fun param ->
          match call_adder param with
