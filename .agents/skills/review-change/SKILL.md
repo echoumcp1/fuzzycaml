@@ -1,6 +1,6 @@
 ---
 name: review-change
-description: Adversarial review of a FuzzyCaml change - correctness first, then shrinking, then readability (descriptive names, no comments that describe the code). Use before any generator form, search change or fix goes into main, and when asked to review FuzzyCaml code.
+description: Adversarial review of a FuzzyCaml change - correctness first, then shrinking, then the benchmark, then readability (descriptive names, no comments that describe the code). Use before any generator form, search change or fix goes into main, and when asked to review FuzzyCaml code.
 ---
 
 # Review a FuzzyCaml change
@@ -38,7 +38,24 @@ Generate programs with the feature forced on (`FUZZYCAML_FEATURES=<feature>`) an
 - Record the shrinking test. Set `HEGEL_OBSERVABILITY=<folder>`, `HEGEL_OBSERVABILITY_PHASES=generate,target,shrink` and `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1`, then run `python3 .agents/skills/review-change/observe.py <folder>`. It shows which choices are left, with the function that made each one, and how many attempts were wasted. A choice of the new form that stays although the failure does not need it is a finding. The records are large: delete them after you have read them.
 - Test it: make a check fail on the feature, let Hegel shrink, and look at the program. Leftover parts of the form are a finding.
 
-## 4. Readability
+## 4. Benchmark
+
+Do this if the change alters which programs FuzzyCaml generates or how it searches. Skip it for a change that leaves the programs the same, and say so in the report.
+
+Build the fuzzer at `BASE` and with the change, and compare both with [fuzzycaml-bench](https://github.com/echoumcp1/fuzzycaml-bench):
+
+```
+python3 bench.py run old.exe results/old.json --group newer --runs 16 --parallel <cores / 5>
+python3 bench.py run new.exe results/new.json --group newer --runs 16 --parallel <cores / 5>
+python3 bench.py compare --old results/old.json --new results/new.json
+```
+
+- Use the same number of runs, the same `--parallel` and the same load on the machine for both versions. Stop long fuzzing runs first.
+- Look at the number of different bugs per run and the time to a bug. A difference counts only if p < 0.05. Without one, write "no difference shown", not "no difference".
+- A significant loss is a finding. If the change promises to find more bugs and the benchmark does not show it, that is a finding too.
+- Other counts, such as how much of the generated code runs, can explain a result. They do not replace it.
+
+## 5. Readability
 
 Run `python3 .agents/skills/review-change/style.py REPO BASE`. It lists one-letter names, vague names and all new comments. Judge each line, then read the whole change for what a script cannot see:
 
@@ -51,7 +68,7 @@ Run `python3 .agents/skills/review-change/style.py REPO BASE`. It lists one-lett
 - **No dead or speculative code**, and no option that nobody asked for.
 - No mention of other fuzzers, papers, people or issue numbers, except in `FOUND_BUGS.md`.
 
-## 5. Report
+## 6. Report
 
 List findings with the most serious first. For each one give `file:line`, what is wrong, the program or command that shows it, and a fix. Mark a finding without a reproduction as "not proved". Say if the change caused it, made it worse, or only did not fix it. If one mistake is in several places, report it once and name all of them.
 
