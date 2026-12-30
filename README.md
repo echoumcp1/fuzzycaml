@@ -85,4 +85,4 @@ In some cases, if the generated program is still fairly large, I ask the LLM to 
 
 `ocamlc` and one native backend per switch use the debug runtime. Each program's `toggles` build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends with `-dflambda-invariants`. Use `FUZZYCAML_EXTRA` to include a release build of `ocamlc` in the comparison.
 
-fuzzycaml discards programs that hit the 120-second compilation timeout or the 10-second execution timeout.
+fuzzycaml discards programs that hit the 120-second compilation timeout (10 minutes for builds with `-rounds`) or the 10-second execution timeout.

@@ -54,7 +54,10 @@ external footprint : int -> int = "fuzzycaml_footprint" [@@noalloc]
 
 let memory_mb pid = footprint pid / 1_048_576
 
-let wait_all ?max_mb ~timeout pids =
+(* Waits for each process at most as long as its own timeout. *)
+let wait_all ?max_mb processes =
+  let pids = List.map fst processes in
+  let timeouts = Array.of_list (List.map snd processes) in
   let start = Unix.gettimeofday () in
   let finished = Array.make (List.length pids) None in
   let over_memory pid =
@@ -81,7 +84,7 @@ let wait_all ?max_mb ~timeout pids =
          if Option.is_none finished.(i)
          then (
            match Unix.waitpid [ WNOHANG ] pid with
-           | 0, _ when elapsed > timeout -> finished.(i) <- kill pid Timeout
+           | 0, _ when elapsed > timeouts.(i) -> finished.(i) <- kill pid Timeout
            | 0, _ when over_memory pid -> finished.(i) <- kill pid Out_of_memory
            | 0, _ -> ()
            | _, WEXITED c -> finished.(i) <- Some (Exited c, elapsed)
@@ -144,6 +147,9 @@ let modules ~index source =
 ;;
 
 let compile_timeout = 120.
+
+(* Several rounds of inlining can take minutes on a busy machine. *)
+let compile_timeout_of b = if List.mem "-rounds" b.argv then 600. else compile_timeout
 let run_timeout = 10.
 let exe dir = Filename.concat dir "prog.exe"
 let show_output status out err = [%string "%{show_exit status}\n%{out}%{err}"]
@@ -214,14 +220,13 @@ let reused_compiles backends sources =
 ;;
 
 (* Starts a process for each of [indices] and waits for them all, at most
-   [compile_timeout] and 2GB each. *)
-let spawn_all indices start =
+   [timeout i] and 2GB each. *)
+let spawn_all ~timeout indices start =
   let spawned = List.map (fun i -> i, start i) indices in
   let finished =
     wait_all
       ~max_mb:2048
-      ~timeout:compile_timeout
-      (List.map (fun (_, (pid, _)) -> pid) spawned)
+      (List.map (fun (i, (pid, _)) -> pid, timeout i) spawned)
   in
   List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
 ;;
@@ -239,8 +244,10 @@ let compile_all backends prepared reused =
     spawn ~dir (compile_command backend.(i) ~dir ~inputs ~include_dir)
   in
   let all = List.init (Array.length backend) Fun.id in
+  let timeout i = compile_timeout_of backend.(i) in
   let compiled =
     spawn_all
+      ~timeout
       (List.filter (fun i -> reused.(i) = None) all)
       (fun i ->
          let dir, files = prepared.(i) in
@@ -251,6 +258,7 @@ let compile_all backends prepared reused =
   let compiled_ok j = fst (snd (List.assoc j compiled)) = Exited 0 in
   let linked =
     spawn_all
+      ~timeout
       (List.filter (fun i -> Option.fold reused.(i) ~none:false ~some:compiled_ok) all)
       (fun i ->
          let j = Option.get reused.(i) in
@@ -393,7 +401,9 @@ let run_all ?(source_for = Fun.const Fun.id) backends source =
         (List.combine backends runs)
     in
     let ran =
-      wait_all ~max_mb:512 ~timeout:run_timeout (List.filter_map (Option.map fst) runs)
+      wait_all
+        ~max_mb:512
+        (List.filter_map (Option.map (fun (pid, _) -> pid, run_timeout)) runs)
       |> classify_runs ran_backends
     in
     combine compiles compiled runs ran
@@ -471,7 +481,7 @@ let script_section index b source result =
     then ""
     else
       shell_command
-        ~timeout:compile_timeout
+        ~timeout:(compile_timeout_of b)
         (compile_command
            { b with argv }
            ~dir
