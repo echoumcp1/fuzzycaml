@@ -34,26 +34,29 @@ type varying_var =
        it. *)
   }
 
-type requested_param =
+type 'data requested_param =
   { param : string
   ; param_ty : ty
   ; varying_param : varying_var option
+  ; data : 'data (* what else is needed to print the function and its calls *)
   }
 
 (* A function can get its parameters while its body is generated. Code that needs a value
    adds a parameter for it. Closures and inner functions in the body can do this too, because
    they can capture the parameter. *)
-type param_requests =
-  { requested : requested_param list ref
+type 'data param_requests =
+  { requested : 'data requested_param list ref
   ; limit : int
   ; accepts : ty -> bool
   ; varied_calls : bool (* whether more calls with other arguments can be added *)
-  ; add_param : ty -> requested_param
+  ; add_param : ty -> 'data requested_param
     (* Also draws the argument. The shrinker can then remove the use of the parameter
        and the argument in one step. *)
-  ; add_param_for : (ty -> concrete_value -> requested_param) option
+  ; add_param_for : (ty -> concrete_value -> 'data requested_param) option
     (* The same for a constant that is already drawn and becomes the first argument. *)
   }
+
+type any_param_requests = Requests : 'data param_requests -> any_param_requests
 
 type arguments = (string * concrete_value) list
 
@@ -99,7 +102,7 @@ type env =
   ; in_fun : bool (* inside a function that may run later or more than once *)
   ; observable : bool (* whether [track] may run here *)
   ; varying : (string * varying_var) list
-  ; param_requests : param_requests option
+  ; param_requests : any_param_requests option
   ; path : path option (* [None] outside a function that is generated with its calls *)
   }
 
@@ -156,8 +159,9 @@ let restrict_vars env keep =
     vars = List.filter (fun (_, var_ty) -> keep var_ty) env.vars
   ; param_requests =
       Option.map
-        (fun requests ->
-           { requests with accepts = (fun ty -> keep ty && requests.accepts ty) })
+        (fun (Requests requests) ->
+           let accepts ty = keep ty && requests.accepts ty in
+           Requests { requests with accepts })
         env.param_requests
   }
 ;;
@@ -170,7 +174,7 @@ let bind_varying ?known_value ?(seen = []) ?add_call env var ty =
   }
 ;;
 
-let bind_requested env { param; param_ty; varying_param } =
+let bind_requested env { param; param_ty; varying_param; _ } =
   let env = bind env param param_ty in
   match varying_param with
   | Some varying_var -> { env with varying = (param, varying_var) :: env.varying }
@@ -181,7 +185,7 @@ let bind_requested env { param; param_ty; varying_param } =
 let bind_earlier_requests env =
   match env.param_requests with
   | None -> env
-  | Some { requested; accepts; _ } ->
+  | Some (Requests { requested; accepts; _ }) ->
     List.filter
       (fun { param; param_ty; _ } ->
          accepts param_ty && not (List.mem_assoc param env.vars))
@@ -193,7 +197,7 @@ let bind_earlier_requests env =
    cannot have it. *)
 let new_param env ty =
   match env.param_requests with
-  | Some { requested; limit; accepts; add_param; _ }
+  | Some (Requests { requested; limit; accepts; add_param; _ })
     when accepts ty && List.length !requested < limit ->
     Some
       (fun () ->
@@ -203,12 +207,12 @@ let new_param env ty =
   | _ -> None
 ;;
 
-(* If [form] raises [Inapplicable], its code is dropped, so the parameters that it added are
-   removed too. *)
+(* If [form] raises [Inapplicable], its code is dropped, so the parameters that it added
+   are removed too. *)
 let undo_requests env form () =
   match env.param_requests with
   | None -> form ()
-  | Some { requested; _ } ->
+  | Some (Requests { requested; _ }) ->
     let before = !requested in
     (try form () with
      | Inapplicable ->
@@ -216,15 +220,11 @@ let undo_requests env form () =
        raise Inapplicable)
 ;;
 
-let is_requested { requested; _ } name =
-  List.exists (fun { param; _ } -> param = name) !requested
-;;
-
 (* Like [new_param], for a constant that becomes the first argument. The limit is checked only
    when the parameter is added, so that code draws the same choices with and without room. *)
 let new_param_for_constant env ty =
   match env.param_requests with
-  | Some { requested; limit; accepts; add_param_for = Some add_param_for; _ }
+  | Some (Requests { requested; limit; accepts; add_param_for = Some add_param_for; _ })
     when accepts ty ->
     Some
       (fun constant ->
@@ -260,7 +260,7 @@ let request_examples ctx env scrutinee examples =
    pass other values for it. *)
 let accepts_varied_param env =
   match env.param_requests with
-  | Some { varied_calls; requested; limit; _ } ->
+  | Some (Requests { varied_calls; requested; limit; _ }) ->
     varied_calls && on "requested_calls" && List.length !requested < limit
   | None -> false
 ;;

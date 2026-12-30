@@ -101,14 +101,13 @@ let partial ctx env ty gen =
     List.map snd typed_params, Used_params.all ctx ty named (gen.expr body_env ty)
   in
   let params_from_body () =
-    let params = ref [] in
+    let requested = ref [] in
     let add_param ty =
       let _, param = draw_param ~ty (if restricted ty then Positional else any_kind ()) in
-      params := param :: !params;
-      { param = param.name; param_ty = ty; varying_param = None }
+      { param = param.name; param_ty = ty; varying_param = None; data = param }
     in
     let requests =
-      { requested = ref []
+      { requested
       ; limit = 4
       ; accepts = Fun.const true
       ; varied_calls = false
@@ -116,13 +115,13 @@ let partial ctx env ty gen =
       ; add_param_for = None
       }
     in
-    let body = gen.expr { outer_body_env with param_requests = Some requests } ty in
+    let body_env = { outer_body_env with param_requests = Some (Requests requests) } in
+    let body = gen.expr body_env ty in
     let most_unused = if on "no_unused_params" then 0 else 2 in
     let unused =
       repeat ~p:0.3 ctx 0 most_unused (fun _ -> snd (draw_param (any_kind ())))
     in
-    let requested = List.filter (fun { name; _ } -> is_requested requests name) !params in
-    let params = unused @ requested in
+    let params = unused @ List.map (fun { data; _ } -> data) !requested in
     let last =
       List.find_opt (fun param -> param.kind = Positional) params
       |> Option.value ~default:unit_param

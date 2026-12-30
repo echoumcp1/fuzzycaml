@@ -56,20 +56,19 @@ let with_param
   let name = fresh ctx prefix in
   if on "requested_params" && flip ~p:0.8 ctx
   then (
-    let drawn = ref None in
     let add_param param_ty =
       let argument = draw (Is param_ty) in
-      drawn := Some argument;
       let varying_param =
         if varies
         then Some { known_value = None; seen = (snd argument).elements; add_call = None }
         else None
       in
-      { param = name; param_ty; varying_param }
+      { param = name; param_ty; varying_param; data = argument }
     in
     let accepts ty = types.unboxed || not (restricted ty) in
+    let requested = ref [] in
     let requests =
-      { requested = ref []
+      { requested
       ; limit = 1
       ; accepts
       ; varied_calls = false
@@ -77,11 +76,11 @@ let with_param
       ; add_param_for = None
       }
     in
-    let code = body { env with param_requests = Some requests } in
+    let code = body { env with param_requests = Some (Requests requests) } in
     let param_ty, { collection; _ } =
-      match !drawn with
-      | Some typed_argument when is_requested requests name -> typed_argument
-      | _ -> draw (Any types)
+      match !requested with
+      | { data = typed_argument; _ } :: _ -> typed_argument
+      | [] -> draw (Any types)
     in
     { name; param_ty; argument = collection }, code)
   else (
