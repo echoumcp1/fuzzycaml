@@ -53,7 +53,6 @@ let ox_toggles =
   ; "-X flambda2-meet-strategy=hybrid"
   ; "-cfg-eliminate-dead-code-validate"
   ; "-no-ssa-validate -gdwarf-pedantic -g -gno-upstream-dwarf"
-  ; "-flambda2-kind-checks"
   ; "-dflambda-heavy-invariants"
   ; "-test-optimizations"
   ; "-regalloc-param SPLIT_REMATERIALIZE:on"
