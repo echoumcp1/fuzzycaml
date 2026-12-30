@@ -121,7 +121,8 @@ let partial ctx env ty gen =
     let unused =
       repeat ~p:0.3 ctx 0 most_unused (fun _ -> snd (draw_param (any_kind ())))
     in
-    let params = unused @ !params in
+    let requested = List.filter (fun { name; _ } -> is_requested requests name) !params in
+    let params = unused @ requested in
     let last =
       List.find_opt (fun param -> param.kind = Positional) params
       |> Option.value ~default:unit_param

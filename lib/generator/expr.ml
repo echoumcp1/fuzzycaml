@@ -103,7 +103,7 @@ let rec body ctx env ty depth =
       test
     | _ -> [%string "(%{condition_on var})"]
   in
-  let can_add_param = Option.is_some (new_param env ty) in
+  let new_param = new_param env ty in
   let variable_or_constant () =
     let choice = int_in ctx 0 (List.length vars) in
     let prefer_unused = flip ~p:(if unused = [] then 0. else 0.7) ctx in
@@ -122,9 +122,7 @@ let rec body ctx env ty depth =
       else lit)
   in
   let leaf () =
-    (* A form that raised [Inapplicable] before this leaf was chosen may have added a
-       parameter, so the limit is checked again. *)
-    match new_param_for_constant env ty, new_param env ty with
+    match new_param_for_constant env ty, new_param with
     | Some add_param, _ when flip ~p:0.7 ctx ->
       (* The shrinker can turn the second coin off, and the constant then takes the place of
          the parameter. *)
@@ -148,7 +146,7 @@ let rec body ctx env ty depth =
     then 0.375
     else if vars <> []
     then 0.75
-    else if can_add_param
+    else if Option.is_some new_param
     then 0.9
     else 0.999
   in
@@ -231,11 +229,13 @@ let rec body ctx env ty depth =
       if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
       then computing (Locals.local_binding ctx env ty gen)
       else if flip ~p:p_specific ctx
-      then computing (choose ctx (specific ctx env ty gen))
+      then computing (choose ctx (List.map (undo_requests env) (specific ctx env ty gen)))
       else (
         let leaf_form () = { code = leaf (); computes = false } in
         let forms =
-          List.map (fun form () -> computing (form ())) (generic ctx env ty gen)
+          List.map
+            (fun form -> undo_requests env (fun () -> computing (form ())))
+            (generic ctx env ty gen)
         in
         choose ctx (leaf_form :: forms)))
 

@@ -80,8 +80,8 @@ let with_param
     let code = body { env with param_requests = Some requests } in
     let param_ty, { collection; _ } =
       match !drawn with
-      | Some typed_argument -> typed_argument
-      | None -> draw (Any types)
+      | Some typed_argument when is_requested requests name -> typed_argument
+      | _ -> draw (Any types)
     in
     { name; param_ty; argument = collection }, code)
   else (
