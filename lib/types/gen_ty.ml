@@ -389,7 +389,7 @@ let gen_decl ctx =
     in
     (* A big mixed record is scanned in the major heap without passing through
        the minor heap. A [unit#] field takes no space. *)
-    if !ox_mode && flip ~p:0.05 ctx
+    if !ox_mode && flip ~p:0.02 ctx
     then (
       let stored = List.filter (( <> ) UUnit) (unboxed_scalars ()) in
       Record
