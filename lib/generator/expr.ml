@@ -211,21 +211,7 @@ let rec body ctx env ty depth =
       | Arr _ -> 0.7
       | Option _ | Pair _ | Arrow _ | Named _ | UTuple _ | Or_null _ -> 0.4
     in
-    match other_vars with
-    | _ :: _ when use_other && without_dead_code () && Branches.possible env ->
-      computing (if_then_else ctx env ty gen)
-    | (var, var_ty) :: _ when use_other && not (without_dead_code ()) ->
-      (* A comparison with a literal is almost always false. *)
-      let condition =
-        if !checks_on && (is_num var_ty || not (restricted var_ty)) && flip ~p:0.75 ctx
-        then condition_on (var, var_ty)
-        else (
-          let compared = literal ctx var_ty in
-          maybe_add_call ctx env var (fun () -> compared);
-          [%string "%{use (var, var_ty)} = %{compared}"])
-      in
-      computing [%string "(if %{condition} then %{expr env ty} else %{expr env ty})"]
-    | _ ->
+    let other_form () =
       if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
       then computing (Locals.local_binding ctx env ty gen)
       else if flip ~p:p_specific ctx
@@ -237,7 +223,27 @@ let rec body ctx env ty depth =
             (fun form -> undo_requests env (fun () -> computing (form ())))
             (generic ctx env ty gen)
         in
-        choose ctx (leaf_form :: forms)))
+        choose ctx (leaf_form :: forms))
+    in
+    match other_vars with
+    | _ :: _ when use_other && without_dead_code () && Branches.possible env ->
+      (* This is not under [choose], so it needs another form if no calls take both
+         branches. *)
+      (match undo_requests env (fun () -> if_then_else ctx env ty gen) () with
+       | code -> computing code
+       | exception Inapplicable -> other_form ())
+    | (var, var_ty) :: _ when use_other && not (without_dead_code ()) ->
+      (* A comparison with a literal is almost always false. *)
+      let condition =
+        if !checks_on && (is_num var_ty || not (restricted var_ty)) && flip ~p:0.75 ctx
+        then condition_on (var, var_ty)
+        else (
+          let compared = literal ctx var_ty in
+          maybe_add_call ctx env var (fun () -> compared);
+          [%string "%{use (var, var_ty)} = %{compared}"])
+      in
+      computing [%string "(if %{condition} then %{expr env ty} else %{expr env ty})"]
+    | _ -> other_form ())
 
 (* An expression of a type drawn from [shape]: a local of that type when [local]
    allows it, else [alt]'s expression when it has one, else a new one. The
