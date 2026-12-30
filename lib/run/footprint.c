@@ -14,10 +14,27 @@ value fuzzycaml_footprint(value pid)
 }
 #else
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
-/* The resident and swapped out memory of a process, or -1 once it is gone. */
+/* A child shares the memory of the fuzzer until it has started its own program,
+   and /proc then reports the fuzzer's memory for it. Its executable is still the
+   fuzzer's at that point. */
+static int not_started(int pid)
+{
+  char path[64], own[4096], other[4096];
+  snprintf(path, sizeof path, "/proc/%d/exe", pid);
+  ssize_t own_length = readlink("/proc/self/exe", own, sizeof own);
+  ssize_t length = readlink(path, other, sizeof other);
+  return length > 0 && length == own_length && memcmp(own, other, length) == 0;
+}
+
+/* The resident and swapped out memory of a process, or -1 once it is gone. A
+   child that has not started its program yet counts as 0. */
 value fuzzycaml_footprint(value pid)
 {
+  if (not_started(Int_val(pid)))
+    return Val_long(0);
   char path[64], line[256];
   long kilobytes, total = -1;
   snprintf(path, sizeof path, "/proc/%d/status", Int_val(pid));
