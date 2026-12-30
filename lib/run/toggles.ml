@@ -80,11 +80,8 @@ let ox_toggles =
 ;;
 
 (* The heavy flambda invariants can take ten times as long as the compile they
-   check, and several rounds of inlining can take minutes on a busy machine, so a
-   timeout under them does not count as a hang. *)
-let slow_to_compile b =
-  List.exists (fun flag -> List.mem flag b.argv) [ "-dflambda-heavy-invariants"; "-rounds" ]
-;;
+   check, so a timeout under them does not count as a hang. *)
+let slow_to_compile b = List.mem "-dflambda-heavy-invariants" b.argv
 
 (* Only drawn when the reaper runs, which they configure. *)
 let reaper_toggles =
