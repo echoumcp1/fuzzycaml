@@ -25,6 +25,7 @@ dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 
 - `FUZZYCAML_SWITCHES=a,b` limits testing to the listed opam switches in that order.
 - `FUZZYCAML_EXTRA="name=compiler flags;..."` adds backends.
+- `FUZZYCAML_BACKENDS=a,b` uses only these backends. The names are the ones in the `backend` lines that fuzzycaml prints at the start.
 - `FUZZYCAML_DATABASE=dir` saves failures in Hegel's database at `dir`. Later runs replay saved failures first.
 - `FUZZYCAML_REPLAY=blob` replays the blob from the failure report's `rerun with` line and reports the failure without shrinking. The replay fails if it can't reproduce the failure.
 - `FUZZYCAML_FEATURES=a,b` enables these features in every program.
@@ -85,10 +86,12 @@ In some cases, if the generated program is still fairly large, I ask the LLM to 
 
 ## Backends
 
-- Without `--ox`, fuzzycaml skips OxCaml switches. It uses `ocamlc`, `ocamlopt`, and `ocamlopt -linscan`. Non-flambda switches add `ocamlopt -unsafe -inline 1000`, `-compact -no-float-const-prop -no-insn-sched` and `-inline 200 -g`. Flambda switches add `-O3`, `-Oclassic`, `-O3 -linscan`, and `-O3 -unbox-closures -inline 1000 -rounds 4 -inline-max-depth 3 -remove-unused-arguments -unsafe -runtime-variant d`.
+- Without `--ox`, fuzzycaml skips OxCaml switches. It uses `ocamlc`, `ocamlopt` and the `toggles` backend. Flambda switches add `-O3` and `-Oclassic`. The `toggles` backend draws flags such as `-linscan`, `-unsafe` and `-inline 1000` for each program, and on flambda switches also an optimization level and flags such as `-unbox-closures` and `-rounds 4`.
 - With `--ox`, fuzzycaml uses flambda2 switches only. It runs `ocamlc`, three `ocamlopt` builds at `-Oclassic`, the default optimization level, and `-O3`, and a build with the `toggles` backend.
 - Each switch also adds the `ocaml` toplevel, which runs the program as a script.
 
-`ocamlc` and one native backend per switch use the debug runtime. Each program's `toggles` build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends with `-dflambda-invariants`. Use `FUZZYCAML_EXTRA` to include a release build of `ocamlc` in the comparison.
+Each program is compiled with the first backend and at least one of the others, which Hegel picks for each program. When Hegel shrinks a failure, it keeps the backends that show it. With `--props`, every program uses all backends.
+
+`ocamlc` uses the debug runtime. Each program's `toggles` build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends with `-dflambda-invariants`. Use `FUZZYCAML_EXTRA` to include a release build of `ocamlc` in the comparison.
 
 fuzzycaml discards programs that hit the 120-second compilation timeout (10 minutes for builds with `-rounds`) or the 30-second execution timeout.

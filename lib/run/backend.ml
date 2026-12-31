@@ -150,35 +150,11 @@ let discover ~ox =
       else if flambda2
       then []
       else
-        [ byte; opt "" []; opt "-linscan" [ "-linscan" ]; toplevel ]
-        @
-        if flambda
-        then
-          [ opt "-O3" [ "-O3" ]
-          ; opt "-Oclassic" [ "-Oclassic" ]
-          ; opt "-O3-linscan" [ "-O3"; "-linscan" ]
-          ; opt
-              "-O3-aggressive"
-              [ "-O3"
-              ; "-unbox-closures"
-              ; "-inline"
-              ; "1000"
-              ; "-rounds"
-              ; "4"
-              ; "-inline-max-depth"
-              ; "3"
-              ; "-remove-unused-arguments"
-              ; "-unsafe"
-              ; "-runtime-variant"
-              ; "d"
-              ]
-          ]
-        else
-          (* Programs do not rely on bounds checks. *)
-          [ opt "-unsafe-inline" [ "-unsafe"; "-inline"; "1000"; "-runtime-variant"; "d" ]
-          ; opt "-compact" [ "-compact"; "-no-float-const-prop"; "-no-insn-sched" ]
-          ; opt "-inline-g" [ "-inline"; "200"; "-g" ]
-          ]))
+        [ byte; opt "" [] ]
+        @ (if flambda
+           then [ opt "-O3" [ "-O3" ]; opt "-Oclassic" [ "-Oclassic" ] ]
+           else [])
+        @ [ opt "-toggles" []; toplevel ]))
 ;;
 
 let extra () =

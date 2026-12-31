@@ -80,8 +80,46 @@ let ox_toggles =
 ;;
 
 (* The heavy flambda invariants can take ten times as long as the compile they
-   check, so a timeout under them does not count as a hang. *)
-let slow_to_compile b = List.mem "-dflambda-heavy-invariants" b.argv
+   check, and several rounds of inlining can take minutes, so a timeout under
+   them does not count as a hang. *)
+let slow_to_compile b =
+  List.exists
+    (fun flag -> List.mem flag b.argv)
+    [ "-dflambda-heavy-invariants"; "-rounds" ]
+;;
+
+(* The flags that the toggles backend of an upstream compiler draws. Programs do not
+   rely on bounds checks, so -unsafe must not change them. *)
+let upstream_toggles =
+  [ "-linscan"
+  ; "-unsafe"
+  ; "-g"
+  ; "-compact"
+  ; "-no-float-const-prop"
+  ; "-no-insn-sched"
+  ; "-nodynlink"
+  ; "-opaque"
+  ; "-safer-matching"
+  ; "-match-context-rows 1"
+  ; "-runtime-variant d"
+  ]
+;;
+
+(* Compilers without flambda accept these flags and ignore them. *)
+let flambda_toggles =
+  [ "-unbox-closures"
+  ; "-unbox-closures-factor 1"
+  ; "-remove-unused-arguments"
+  ; "-no-unbox-free-vars-of-closures"
+  ; "-no-unbox-specialised-args"
+  ; "-inline-max-depth 3"
+  ; "-inline-max-unroll 2"
+  ; "-inline-toplevel 1000"
+  ; "-inline-branch-factor 0"
+  ; "-inline-call-cost 100"
+  ; "-inline-lifting-benefit 0"
+  ]
+;;
 
 (* Only drawn when the reaper runs, which they configure. *)
 let reaper_toggles =
@@ -138,7 +176,30 @@ let unsupported compiler =
     (ox_toggles @ reaper_toggles @ List.map fst match_in_match_toggles)
 ;;
 
-let with_toggles tc backends =
+let with_flags b flags =
+  { b with
+    name = [%string {|%{b.name} %{String.concat " " flags}|}]
+  ; argv = b.argv @ flags
+  }
+;;
+
+let with_upstream_toggles tc b =
+  let flambda = List.mem "-dflambda-invariants" b.argv in
+  let level = if flambda then Draw.pick tc [ "-O3"; ""; "-O2"; "-Oclassic" ] else "" in
+  let inline = Draw.pick tc [ ""; "-inline 0"; "-inline 200"; "-inline 1000" ] in
+  let picked =
+    List.filter
+      (fun toggle -> supports (compiler b) toggle && Draw.bool ~p:0.25 tc)
+      (upstream_toggles @ if flambda then flambda_toggles else [])
+  in
+  (* Several rounds can take minutes to compile, so they are rare. *)
+  let rounds = if flambda && Draw.bool ~p:0.08 tc then "-rounds 4" else "" in
+  level :: inline :: rounds :: picked
+  |> List.concat_map (Text.split_nonempty ' ')
+  |> with_flags b
+;;
+
+let with_ox_toggles tc backends =
   let levels = [ "-O3"; ""; "-O2"; "-Oclassic"; "-O4" ] in
   let level = Draw.pick tc levels in
   let picked = List.filter (fun _ -> Draw.bool ~p:0.08 tc) ox_toggles in
@@ -193,10 +254,13 @@ let with_toggles tc backends =
          in
          let flags = List.filter (fun flag -> not (List.mem flag rejected)) flags in
          let b = List.fold_left (fun b flag -> without_flag flag b) b rejected in
-         { b with
-           name = [%string {|%{b.name} %{String.concat " " flags}|}]
-         ; argv = b.argv @ flags
-         })
+         with_flags b flags)
        else b)
     backends
+;;
+
+let with_toggles ~ox tc backends =
+  if ox
+  then with_ox_toggles tc backends
+  else List.map (fun b -> if toggles b then with_upstream_toggles tc b else b) backends
 ;;
