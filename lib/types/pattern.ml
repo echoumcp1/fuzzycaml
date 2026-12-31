@@ -409,8 +409,7 @@ let rec irrefutable ctx = function
     let is_only_constructor =
       siblings <> [] && List.for_all (fun group -> List.length group = 1) siblings
     in
-    (name = "" || is_only_constructor)
-    && List.for_all (irrefutable ctx) parts
+    (name = "" || is_only_constructor) && List.for_all (irrefutable ctx) parts
   | One_of shapes -> List.exists (irrefutable ctx) shapes
   | Characters _ -> false
 ;;

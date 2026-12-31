@@ -37,6 +37,6 @@ let tmc ctx env elem_ty expr =
   let base = expr (bind (closure env) count Int) (List elem_ty) in
   [%string
     "(let[@tail_mod_cons] rec %{fn} (%{count} : int) : %{(List elem_ty)#Ty} = if \
-     %{count} <= 0 then %{base} else %{step} in (%{fn}[@tailcall \
-     false]) %{steps.count (expr env Int)})"]
+     %{count} <= 0 then %{base} else %{step} in (%{fn}[@tailcall false]) %{steps.count \
+     (expr env Int)})"]
 ;;
