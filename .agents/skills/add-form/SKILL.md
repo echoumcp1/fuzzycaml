@@ -41,9 +41,10 @@ Write the plan before the code, and let someone else read it:
 
 ## 4. Test it
 
-1. Force the feature on with `FUZZYCAML_FEATURES` and run at least 200 programs on OxCaml, on OCaml, and with `--props`. Require 0 rejected programs, and explain each timeout.
+1. Force the feature on with `FUZZYCAML_FEATURES` and run at least 200 programs on OxCaml, on OCaml, and with `--props`. Require 0 rejected programs, and explain each timeout. `FUZZYCAML_SAVE=<folder>` saves the rejected programs and those that timed out.
 2. Trace each failure. It is either a compiler bug or a mistake in the form. Use the `triage-bug` skill.
 3. Make a check fail on the form, let Hegel shrink, and read the program. Parts of the form that are not needed for the failure should be gone.
 4. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and a shape that comes up too rarely.
+5. Run `dune build @fmt --auto-promote` with the `ocamlformat` version in `.ocamlformat`. CI rejects code with another format.
 
 Then someone who did not write the form reviews it with the `review-change` skill.
