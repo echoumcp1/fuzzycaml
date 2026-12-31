@@ -9,8 +9,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ocaml/setup-ocaml@v3
+      # setup-ocaml saves its own cache before ocamlformat is installed, so this caches the whole switch instead.
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: _opam
+          key: opam-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ocamlformat', '.github/workflows/format.yml') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 5.4.0
-      - run: opam install dune ocamlformat.$(sed -n 's/^version *= *//p' .ocamlformat)
-      - run: opam exec -- dune build @fmt
+          cache: false
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: opam install dune ocamlformat.$(sed -n 's/^version *= *//p' .ocamlformat)
+      # Save before the check, so that a PR with a wrong format does not build the switch again.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: _opam
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: PATH="$PWD/_opam/bin:$PATH" dune build @fmt
