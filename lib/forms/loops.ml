@@ -3,8 +3,25 @@ open Ty
 open Ctx
 open Env
 
-let loop_bounds ctx ~low ~high =
-  if flip ctx then [%string "%{high} downto %{low}"] else [%string "%{low} to %{high}"]
+(* The body of a loop often ignores the steps before it, so a loop that runs in the wrong
+   order would hardly show. [step] adds a step to a checksum that depends on the order, and
+   [result] makes the result of the loop depend on it. *)
+type order_check =
+  { init : string
+  ; step : string
+  ; result : string -> string
+  }
+
+let order_check ctx ty loop_var =
+  if flip ~p:0.7 ctx
+  then (
+    let order = fresh ctx "order" in
+    let number = [%string "(Hashtbl.hash !%{order})"] in
+    { init = [%string "let %{order} = ref 0 in "]
+    ; step = [%string "%{order} := (!%{order} * 31) + %{loop_var}; "]
+    ; result = Dependency.depend_on ctx number ty
+    })
+  else { init = ""; step = ""; result = Fun.id }
 ;;
 
 let forms ctx env ty gen =
@@ -28,10 +45,12 @@ let forms ctx env ty gen =
             ty
         in
         let high = [%string "%{low} + %{steps.count (expr env Int)}"] in
-        let bounds = loop_bounds ctx ~low ~high in
+        let range = for_range ~down:(flip ctx) ~low ~high in
+        let order = order_check ctx ty loop_var in
+        let result = order.result [%string "!%{ref_var}"] in
         [%string
-          "(let %{ref_var} = ref (%{expr env ty} : %{ty#Ty}) in for %{loop_var} = \
-           %{bounds} do %{ref_var} := %{body} done; !%{ref_var})"])
+          "(let %{ref_var} = ref (%{expr env ty} : %{ty#Ty}) in %{order.init}for \
+           %{loop_var} = %{range} do %{order.step}%{ref_var} := %{body} done; %{result})"])
     ; form "while_loop" (fun () ->
         let ref_var = fresh ctx "r" in
         let counter = fresh ctx "k" in
@@ -59,13 +78,19 @@ let forms ctx env ty gen =
         let size = expr env Int in
         let init = expr env ty in
         let high = [%string "(%{expr env Int} land 7)"] in
-        let bounds = loop_bounds ctx ~low:"0" ~high in
+        let range = for_range ~down:(flip ctx) ~low:"0" ~high in
+        let order = order_check ctx ty loop_var in
         let position = expr (bind_varying env loop_var Int) Int in
         let value = expr (bind_varying (bind env get ty) loop_var Int) ty in
+        let result =
+          order.result
+            [%string
+              "(Array.fold_left (fun (_ : %{ty#Ty}) (x : %{ty#Ty}) -> x) %{array}.(0) \
+               %{array})"]
+        in
         [%string
-          "(let %{array} = Array.make (1 + (%{size} land 7)) %{init} in for %{loop_var} \
-           = %{bounds} do %{array}.((%{position} land max_int) mod Array.length \
-           %{array}) <- %{value} done; Array.fold_left (fun (_ : %{ty#Ty}) (x : \
-           %{ty#Ty}) -> x) %{array}.(0) %{array})"])
+          "(let %{array} = Array.make (1 + (%{size} land 7)) %{init} in %{order.init}for \
+           %{loop_var} = %{range} do %{order.step}%{array}.((%{position} land max_int) \
+           mod Array.length %{array}) <- %{value} done; %{result})"])
     ]
 ;;

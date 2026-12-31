@@ -259,13 +259,14 @@ let types_with_constructors ctx env =
 ;;
 
 (* The inner scrutinee is opaque, so the compiler cannot remove the inner match. Each arm
-   returns a known constructor, so the compiler can choose the outer arm without building
-   the value. *)
+   returns a known constructor or, after a condition, one of two. So the compiler can choose
+   the outer arm without building the value. *)
 let match_in_match ctx env gen outer_constructors =
   let expr = gen.expr in
   let inner_ty = choose ctx (types_with_constructors ctx env) in
   let outer_count = List.length outer_constructors in
-  let first_shift = int_in ctx 0 (outer_count - 1) in
+  let shift = int_in ctx 0 (outer_count - 1) in
+  let scrutinee = expr env inner_ty in
   let arm index (constructor, args) =
     let bound = List.map (fun arg_ty -> fresh ctx "x", arg_ty) args in
     let arm_env = bind_all env bound in
@@ -275,19 +276,18 @@ let match_in_match ctx env gen outer_constructors =
       in
       construct outer_constructor (List.map (expr arm_env) outer_args)
     in
-    let built = build_constructor first_shift in
     let arm_result =
       if flip ~p:(if outer_count > 1 then 0.3 else 0.) ctx
       then (
         let condition = expr arm_env Bool in
-        let other_built = build_constructor (first_shift + 1) in
-        [%string "(if %{condition} then %{other_built} else %{built})"])
-      else built
+        let other_built = build_constructor (shift + 1) in
+        [%string "(if %{condition} then %{other_built} else %{build_constructor shift})"])
+      else build_constructor shift
     in
     [%string "| %{construct constructor (List.map fst bound)} -> %{arm_result}"]
   in
   let arms = String.concat " " (List.mapi arm (constructors_of ctx inner_ty)) in
-  [%string "(match Sys.opaque_identity %{expr env inner_ty} with %{arms})"]
+  [%string "(match Sys.opaque_identity %{scrutinee} with %{arms})"]
 ;;
 
 let match_arms ?p ctx env scrutinee_ty ~max_arms ~constants ~bind ~guard ~result =
@@ -572,30 +572,33 @@ let pattern_match ctx env ty gen ~restore =
   in
   let named = if named <> [] then named else candidates ctx env some_ty in
   let outer_types = types_with_constructors ctx env in
-  let on_inner_match = flip ~p:(if outer_types = [] then 0. else 0.4) ctx in
-  let tuple = flip ~p:0.4 ctx in
-  let alternative_scrutinee = function
-    | Pair (first_ty, second_ty) when tuple ->
-      Some (fun () -> [%string "%{expr env first_ty}, %{expr env second_ty}"])
-    | _ -> None
-  in
+  let inner_match = flip ~p:(if outer_types = [] then 0. else 0.2) ctx in
   (* An exception arm catches what the scrutinee raises. *)
   let exn_arm = on "exits" && flip ~p:0.2 ctx in
   let scrutinee_env = if exn_arm then { env with in_try = true } else env in
   let scrutinee_ty, scrutinee, local =
-    if on_inner_match
+    if inner_match
     then (
       let outer_ty = choose ctx outer_types in
       let constructors = constructors_of ctx outer_ty in
       outer_ty, match_in_match ctx scrutinee_env gen constructors, false)
     else (
+      let tuple = flip ~p:0.4 ctx in
+      let alternative_scrutinee = function
+        | Pair (first_ty, second_ty) when tuple ->
+          Some (fun () -> [%string "%{expr env first_ty}, %{expr env second_ty}"])
+        | _ -> None
+      in
       let candidates, shape = matched_candidates_and_shape ctx env ~candidates:named in
-      gen.scrutinee ~candidates ~alt:alternative_scrutinee scrutinee_env shape)
-  in
-  let scrutinee =
-    match scrutinee_ty with
-    | Pair _ when tuple -> scrutinee
-    | _ -> ordered_scrutinee ctx scrutinee_ty scrutinee
+      let scrutinee_ty, scrutinee, local =
+        gen.scrutinee ~candidates ~alt:alternative_scrutinee scrutinee_env shape
+      in
+      let scrutinee =
+        match scrutinee_ty with
+        | Pair _ when tuple -> scrutinee
+        | _ -> ordered_scrutinee ctx scrutinee_ty scrutinee
+      in
+      scrutinee_ty, scrutinee, local)
   in
   let arms, examples =
     match_arms
@@ -609,6 +612,19 @@ let pattern_match ctx env ty gen ~restore =
       ~result:(fun arm_env -> expr arm_env ty)
   in
   request_examples ctx env scrutinee examples;
+  (* An arm for each constructor, so that a wrong one from the inner match shows. *)
+  let arms =
+    if inner_match
+    then
+      arms
+      @ List.map
+          (fun (constructor, args) ->
+             let bound = List.map (fun arg_ty -> fresh ctx "x", arg_ty) args in
+             let pattern = construct constructor (List.map fst bound) in
+             [%string "| %{pattern} -> %{expr (bind_all env bound) ty}"])
+          (constructors_of ctx scrutinee_ty)
+    else arms
+  in
   let in_arm = exn_arm && (not local) && not (restricted scrutinee_ty) in
   let arms =
     String.concat
