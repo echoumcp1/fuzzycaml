@@ -99,7 +99,15 @@ let save_script exn =
 ;;
 
 let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean (Prelude.prune emi))
-let timed_out msg = String.starts_with ~prefix:(show_exit Timeout ^ "\n") msg
+
+let over_limit ~is_bug limit msg =
+  String.starts_with ~prefix:(show_exit (Over_limit { limit; is_bug }) ^ "\n") msg
+;;
+
+(* The compiler was stopped at a limit, but this is not a bug. *)
+let too_slow msg =
+  List.exists (fun limit -> over_limit ~is_bug:false limit msg) [ Time; Memory ]
+;;
 
 (* A backend without the flags and the heap drawn for the program. *)
 let identity b =
@@ -107,15 +115,14 @@ let identity b =
   name, b.version, String.ends_with ~suffix:debug_suffix b.name
 ;;
 
-let ran_out_of_time = function
-  | Ran (Timeout, _, _) -> true
-  | Compile_error msg -> timed_out msg
-  | Ran _ -> false
+(* A backend that was stopped at a limit gives no result to compare, unless this is a bug. *)
+let finished = function
+  | Ran (Over_limit { is_bug; _ }, _, _) -> is_bug
+  | Compile_error msg -> not (too_slow msg)
+  | Ran _ -> true
 ;;
 
-let finished result = not (ran_out_of_time result)
-
-(* Whether [result] differs from the first backend that did not run out of time. *)
+(* Whether [result] differs from the first backend that finished. *)
 let differs results =
   let reference = Option.map observable (List.find_opt finished results) in
   fun result -> finished result && Some (observable result) <> reference
@@ -346,8 +353,8 @@ let crashed msg =
     [ "Fatal error"
     ; "Assembler error"
     ; "linking"
-    ; show_exit Hung
-    ; show_exit Out_of_memory
+    ; show_exit (Over_limit { limit = Time; is_bug = true })
+    ; show_exit (Over_limit { limit = Memory; is_bug = true })
     ]
 ;;
 
@@ -387,9 +394,7 @@ let classify tc backends source results =
   then (
     if not (List.exists (compile_error crashed) results)
     then
-      if List.for_all (compile_error timed_out) results
-      then skip_timeout ()
-      else reject ();
+      if List.for_all (compile_error too_slow) results then skip_timeout () else reject ();
     raise
       (Not_compiled
          ("compiler crash: no backend compiled the program\n" ^ report backends results)));
@@ -398,7 +403,7 @@ let classify tc backends source results =
      out of time. *)
   if
     !Config.props
-    && List.exists (compile_error (fun msg -> not (crashed msg || timed_out msg))) results
+    && List.exists (compile_error (fun msg -> not (crashed msg || too_slow msg))) results
   then reject ();
   (* A crash is a failure even if all backends agree or another backend timed out. *)
   if List.exists crashed_running results
@@ -425,8 +430,7 @@ let classify tc backends source results =
       ~failed:(compile_error compiler_failed)
       (fun t -> Backends_disagree t)
       "backends disagree\n";
-  (* Backends that finished must agree even if another one ran out of time. A hang counts
-     as finished. *)
+  (* Backends that finished must agree even if another one did not. *)
   let differs = differs results in
   if List.exists differs results
   then
@@ -436,7 +440,7 @@ let classify tc backends source results =
       ~failed:differs
       (fun t -> Backends_disagree t)
       "backends disagree\n";
-  if List.exists ran_out_of_time results then skip_timeout ()
+  if not (List.for_all finished results) then skip_timeout ()
 ;;
 
 (* The script shows the failing backend and, unless its compiler failed, one
@@ -447,12 +451,12 @@ let failure_script versions backends source results =
       (fun (_, failed) -> List.exists failed results)
       [ "crash of the program", crashed_running
       ; "property failure", printed_failure
-      ; "compiler hang", compile_error (String.starts_with ~prefix:(show_exit Hung))
+      ; "compiler hang", compile_error (over_limit ~is_bug:true Time)
       ; "compiler crash", compile_error crashed
-      ; "compile error", compile_error (fun msg -> not (timed_out msg))
+      ; "compile error", compile_error (fun msg -> not (too_slow msg))
       ; ( "hang"
         , function
-          | Ran (Hung, _, _) -> true
+          | Ran (Over_limit { is_bug; _ }, _, _) -> is_bug
           | _ -> false )
       ; "different outputs", differs results
       ]

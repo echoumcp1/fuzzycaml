@@ -20,12 +20,20 @@ let runtime_params b =
 let run_env b = Array.append clean_env [| runtime_params b |]
 let display b = if b.heap = "" then b.name else [%string "%{b.name} [%{b.heap}]"]
 
+type limit =
+  | Time
+  | Memory
+
 type exit =
   | Exited of int
   | Signaled of int
-  | Timeout
-  | Hung (* timed out where a backend of the same kind finished quickly *)
-  | Out_of_memory
+  | Over_limit of
+      { limit : limit
+      ; is_bug : bool (* a similar backend finished quickly, so this is a compiler bug *)
+      }
+
+(* [mark_bugs] sets [is_bug] once all backends have ended. *)
+let over limit = Over_limit { limit; is_bug = false }
 
 let spawn ?(env = clean_env) ~dir argv =
   let out = Filename.concat dir [%string "out%{Random.bits ()#Int}"] in
@@ -54,7 +62,9 @@ external footprint : int -> int = "fuzzycaml_footprint" [@@noalloc]
 
 let memory_mb pid = footprint pid / 1_048_576
 
-(* Waits for each process at most as long as its own timeout. *)
+(* Waits for each process at most as long as its own timeout, and until it uses more than
+   [max_mb]. Without that limit, a program that allocates without bound fills swap and so
+   the disk. *)
 let wait_all ?max_mb processes =
   let pids = List.map fst processes in
   let timeouts = Array.of_list (List.map snd processes) in
@@ -84,8 +94,8 @@ let wait_all ?max_mb processes =
          if Option.is_none finished.(i)
          then (
            match Unix.waitpid [ WNOHANG ] pid with
-           | 0, _ when elapsed > timeouts.(i) -> finished.(i) <- kill pid Timeout
-           | 0, _ when over_memory pid -> finished.(i) <- kill pid Out_of_memory
+           | 0, _ when elapsed > timeouts.(i) -> finished.(i) <- kill pid (over Time)
+           | 0, _ when over_memory pid -> finished.(i) <- kill pid (over Memory)
            | 0, _ -> ()
            | _, WEXITED c -> finished.(i) <- Some (Exited c, elapsed)
            | _, (WSIGNALED s | WSTOPPED s) -> finished.(i) <- Some (Signaled s, elapsed)))
@@ -102,9 +112,13 @@ let wait_all ?max_mb processes =
 let show_exit = function
   | Exited c -> [%string "exit %{c#Int}"]
   | Signaled s -> [%string "signal %{s#Int}"]
-  | Timeout -> "timeout"
-  | Hung -> "hung while a similar backend finished quickly"
-  | Out_of_memory -> "used over 2GB while another backend compiled quickly"
+  | Over_limit { limit; is_bug } ->
+    let limit =
+      match limit with
+      | Time -> "timeout"
+      | Memory -> "out of memory"
+    in
+    if is_bug then limit ^ " while a similar backend finished quickly" else limit
 ;;
 
 (* What makes a backend's runs slow. *)
@@ -240,7 +254,7 @@ let spawn_all ~timeout indices start =
   in
   List.map2
     (fun (i, (_, output)) (status, seconds) ->
-       let status = if status = Signaled Sys.sigxcpu then Timeout else status in
+       let status = if status = Signaled Sys.sigxcpu then over Time else status in
        i, (output, (status, seconds)))
     spawned
     finished
@@ -307,6 +321,16 @@ let another_finished_quickly ~timeout ~comparable backends finished =
     finished
 ;;
 
+let mark_bugs ~is_bug backends finished =
+  List.map2
+    (fun b (status, _) ->
+       match status with
+       | Over_limit { limit; _ } -> Over_limit { limit; is_bug = is_bug b }
+       | status -> status)
+    backends
+    finished
+;;
+
 (* A compile that times out or runs out of memory is a compiler bug when the
    same compiler compiled another backend's program quickly, and a program too
    big to compile otherwise. The erased program is simplified and compiled with
@@ -324,12 +348,8 @@ let classify_compiles backends compiled =
       backends
       compiled
   in
-  List.map2
-    (fun b (status, _) ->
-       match status with
-       | Timeout when compiled_quickly b && not (Toggles.slow_to_compile b) -> Hung
-       | Out_of_memory when not (compiled_quickly b) -> Timeout
-       | status -> status)
+  mark_bugs
+    ~is_bug:(fun b -> compiled_quickly b && not (Toggles.slow_to_compile b))
     backends
     compiled
 ;;
@@ -350,27 +370,21 @@ let kind b =
       }
 ;;
 
-(* A program that allocates without bound is one that does not stop, and left
-   running it fills swap and so the disk. *)
 let classify_runs backends ran =
-  let ran =
-    List.map
-      (fun (status, seconds) ->
-         (if status = Out_of_memory then Timeout else status), seconds)
-      ran
-  in
   let finished_quickly b =
     kind b <> None
     && another_finished_quickly
          ~timeout:run_timeout
-         ~comparable:(fun other status -> kind other = kind b && status <> Timeout)
+         ~comparable:(fun other status ->
+           kind other = kind b
+           &&
+           match status with
+           | Over_limit _ -> false
+           | Exited _ | Signaled _ -> true)
          backends
          ran
   in
-  List.map2
-    (fun b (status, _) -> if status = Timeout && finished_quickly b then Hung else status)
-    backends
-    ran
+  mark_bugs ~is_bug:finished_quickly backends ran
 ;;
 
 let rec combine compiles compiled runs ran =

@@ -80,8 +80,8 @@ let ox_toggles =
 ;;
 
 (* The heavy flambda invariants can take ten times as long as the compile they
-   check, and several rounds of inlining can take minutes, so a timeout under
-   them does not count as a hang. *)
+   check, and several rounds of inlining can take minutes and more than 2GB, so
+   a timeout or running out of memory under them does not count as a bug. *)
 let slow_to_compile b =
   List.exists
     (fun flag -> List.mem flag b.argv)
