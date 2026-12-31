@@ -43,9 +43,15 @@ let effectful ctx env ty gen =
               %{fn} %{paren (expr env Int)} in %{fn} %{paren (expr env Int)})"])
        ; (fun () ->
            let param = fresh ctx "x" in
+           (* The function gets only one argument, so its body never runs. *)
+           let body =
+             if without_dead_code ()
+             then param
+             else expr (bind (closure env) param Int) Int
+           in
            [%string
              "(ignore ((ticks := !ticks + %{int_in ctx 1 99#Int}; fun (%{param} : int) \
-              (_ : int) -> %{expr (bind (closure env) param Int) Int}) 0); %{expr env \
+              (_ : int) -> %{body}) 0); %{expr env \
               ty})"])
        ]
      else [])

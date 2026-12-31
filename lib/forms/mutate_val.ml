@@ -41,10 +41,13 @@ let rec value ctx ~step ~fresh_value ty old =
   match ty with
   | Int -> [%string "((%{old} * 31) + %{step ()})"]
   | ty when is_float ty ->
-    let sum = [%string "%{num_module ty}.add %{old} %{of_int ty (step ())}"] in
-    (* Adding a small number to a large one can give the same number. *)
+    let added = fresh ctx "c" in
+    let sum = [%string "%{num_module ty}.add %{old} %{of_int ty added}"] in
+    (* Adding a small number to a large one can give the same number. The code of
+       [step] is outside the [if], so that it always runs. *)
     [%string
-      "(if Float.abs %{convert ty Float old} < 1e6 then %{sum} else %{of_int ty \"1\"})"]
+      "(let %{added} = %{step ()} in if Float.abs %{convert ty Float old} < 1e6 then \
+       %{sum} else %{of_int ty \"1\"})"]
   | ty when is_num ty -> [%string "(%{num_module ty}.add %{old} %{of_int ty (step ())})"]
   | Bool -> [%string "(not %{old})"]
   | UBool ->
