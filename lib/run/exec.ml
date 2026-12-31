@@ -224,9 +224,7 @@ let reused_compiles backends sources =
 let spawn_all ~timeout indices start =
   let spawned = List.map (fun i -> i, start i) indices in
   let finished =
-    wait_all
-      ~max_mb:2048
-      (List.map (fun (i, (pid, _)) -> pid, timeout i) spawned)
+    wait_all ~max_mb:2048 (List.map (fun (i, (pid, _)) -> pid, timeout i) spawned)
   in
   List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
 ;;
