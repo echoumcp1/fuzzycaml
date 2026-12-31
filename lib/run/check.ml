@@ -334,12 +334,12 @@ let classify tc backends source results =
     save_report "rejected" !rejected;
     assume tc false
   in
-  (* A compile that runs out of time or memory, when no other backend compiled
-     quickly, is usually a big program on a loaded machine, but it can be a
-     compiler blowup, so the program is saved. *)
+  (* A program that runs out of time in the compiler or when it runs, when no other
+     backend was quick, is usually a big program on a loaded machine. It can also be
+     a compiler blowup or an endless loop, so the program is saved. *)
   let skip_timeout () =
     incr timeouts;
-    if List.exists (compile_error timed_out) results then save_report "slow" !timeouts;
+    save_report "slow" !timeouts;
     assume tc false
   in
   if List.for_all (compile_error (Fun.const true)) results

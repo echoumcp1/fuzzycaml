@@ -30,7 +30,7 @@ dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 - `FUZZYCAML_FEATURES=a,b` enables these features in every program.
 - `FUZZYCAML_SWARM=a,b` limits each program's random feature selection to this list.
 - `FUZZYCAML_SWARM_P=0.2` sets the probability of enabling each feature. The default is 0.5.
-- `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out during compilation to `dir/slow<pid>-<n>.ml`. It also writes a bash script that repeats the reported failure to `dir/failure<pid>.sh`.
+- `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out, in a compiler or when they ran, to `dir/slow<pid>-<n>.ml`. It also writes a bash script that repeats the reported failure to `dir/failure<pid>.sh`.
 
 ## Long runs
 
@@ -48,7 +48,7 @@ The run writes these files to `<dir>`.
 w<w>-<i>.log   log of worker w's i-th fuzzer. A failure ends with the unshrunk program
 db/w<w>-<i>/   its Hegel database, which keeps the failure even if the log is cut short
 run.log        the fuzzycaml commit, arguments and compilers of the run
-saved/         programs that were rejected or compiled too slowly
+saved/         programs that were rejected or timed out
 fuzz.exe       the binary the workers run
 stop           create this file to stop the run
 seen.txt       the failures and rejected programs that watch.sh has reported
