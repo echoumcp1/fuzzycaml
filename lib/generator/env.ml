@@ -431,6 +431,14 @@ type gen =
       -> ty * string * bool
   }
 
+(* For a form that contains many expressions: most of them are only a variable or a
+   literal, which keeps the code small. *)
+let mostly_leaves ctx gen =
+  { gen with
+    expr = (fun env ty -> (if flip ~p:0.3 ctx then gen.expr else gen.leaf) env ty)
+  }
+;;
+
 (* Since generated code only mutates values it creates, a record that a form
    writes to is a new one. *)
 let fresh_record ctx env gen decl =

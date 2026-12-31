@@ -77,6 +77,11 @@ let subset ctx n l =
   List.filteri (fun i _ -> List.nth coins i) l
 ;;
 
+let split_at ~count elements =
+  ( List.filteri (fun index _ -> index < count) elements
+  , List.filteri (fun index _ -> index >= count) elements )
+;;
+
 let unused ctx vars = List.filter (fun (x, _) -> not (Hashtbl.mem ctx.used x)) vars
 let paren s = if String.length s > 0 && s.[0] = '-' then [%string "(%{s})"] else s
 

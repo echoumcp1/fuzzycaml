@@ -145,8 +145,7 @@ let partial_application ctx env ty gen =
     | [] -> []
     | params ->
       let count = int_in ctx 1 (List.length params) in
-      let first = List.filteri (fun i _ -> i < count) params in
-      let rest = List.filteri (fun i _ -> i >= count) params in
+      let first, rest = split_at ~count params in
       shuffle (List.filter_map (fun param -> param.arg) first) :: chunks rest
   in
   let attr = pick ctx [ ""; "[@inline never]"; "[@inline]"; "[@specialise]" ] in
