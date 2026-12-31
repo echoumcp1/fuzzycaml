@@ -9,7 +9,7 @@ A form is a function that generates one shape of code, such as a loop or a parti
 
 ## 1. Plan first
 
-Before you write any code, write a plan and ask someone else to read it. It should contain:
+Before you write any code, write a plan and ask a subagent with no context to review it. It should contain:
 
 - Two or three programs that the form should generate. Write them by hand, then compile and run them with every backend.
 - The compiler code that these programs should reach, and why the existing forms do not reach it. Search `lib/forms` first, because you can often add a choice to an existing form instead.
@@ -49,4 +49,4 @@ Before you write any code, write a plan and ask someone else to read it. It shou
 5. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.
 6. Run `dune build @fmt --auto-promote` with the `ocamlformat` version from `.ocamlformat`. CI fails if the code is not formatted.
 
-When you are done, ask someone who did not write the form to review it with the `review-change` skill.
+When you are done, ask a subagent with no context to perform an adversarial review with the `review-change` skill.
