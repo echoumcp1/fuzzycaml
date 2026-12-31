@@ -609,7 +609,7 @@ let program ~ox ~effect_syntax tc =
       else (
         let condition =
           if restricted param_ty || ((not (on "requested_calls")) && flip ~p:0.3 ctx)
-          then [%string "Hashtbl.hash (%{short_printer param_ty} %{param}) land 1 = 0"]
+          then [%string "%{hash param_ty param} land 1 = 0"]
           else equals param_ty param first
         in
         let other = gen.leaf body_env ty in

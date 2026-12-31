@@ -71,6 +71,18 @@ let rec short_printer = function
   | ty -> name_for printers ty
 ;;
 
+(* An int that depends on [value]. Its lowest bit often decides a branch. [Hashtbl.hash] is
+   even for both "true" and "false", so a bool gives 1 or 0. *)
+let hash ty value =
+  match ty with
+  | Bool -> [%string "Bool.to_int %{value}"]
+  | Unboxed_bool ->
+    [%string
+      "(match %{value} with %{Config.unboxed_bool true} -> 1 | %{Config.unboxed_bool \
+       false} -> 0)"]
+  | _ -> [%string "Hashtbl.hash (%{short_printer ty} %{value})"]
+;;
+
 (* Code that shows its value to [track]. A polymorphic function such as [seen] cannot take
    an unboxed value, so each unboxed type has its own function. *)
 let observed ty code =

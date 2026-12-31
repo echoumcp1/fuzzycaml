@@ -77,8 +77,7 @@ let rec hash_of ctx ty value =
   match ty with
   | Arrow (arg_ty, result_ty) ->
     hash_of ctx result_ty [%string "(%{value} %{paren (literal ctx arg_ty)})"]
-  | _ when Printer.shows ty ->
-    Some [%string "Hashtbl.hash (%{Printer.short_printer ty} %{value})"]
+  | _ when Printer.shows ty -> Some (Printer.hash ty value)
   | _ -> None
 ;;
 
