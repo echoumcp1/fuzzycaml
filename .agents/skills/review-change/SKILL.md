@@ -29,7 +29,7 @@ Try to break each of these with a real program:
 - **Other modes.** `--props`, erased variants, plain OCaml compilers, and features turned off.
 - **State.** Global references are reset for each program.
 
-Generate programs with the feature forced on (`FUZZYCAML_FEATURES=<feature>`) and require 0 rejected programs. Count how many of them contain the new form and how many run it: a forced feature only offers its forms, so without these numbers 0 rejected programs does not show that the form is valid. Run a real fuzzer batch too, not only `--sample`.
+Generate programs with the feature forced on (`FUZZYCAML_FEATURES=<feature>`) and require 0 rejected programs. Count how many of them contain the new form and how many run it. A program may not use the form even if its feature is forced on, so 0 rejected programs can also mean that the form was never tested. Run a real fuzzer batch too, not only `--sample`.
 
 ## 3. Shrinking
 

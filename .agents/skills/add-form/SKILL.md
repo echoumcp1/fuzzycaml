@@ -5,47 +5,47 @@ description: Add a new form (a shape of generated code) to FuzzyCaml, or change 
 
 # Add a form to FuzzyCaml
 
-A form is a function that generates one shape of code, such as a loop or a partial application. It is useful if a compiler bug in that shape changes the output of the program.
+A form is a function that generates one shape of code, such as a loop or a partial application. A good form turns a compiler bug in that shape into a different output, so that FuzzyCaml notices the bug.
 
 ## 1. Plan first
 
-Write the plan before the code, and let someone else read it:
+Before you write any code, write a plan and ask someone else to read it. It should contain:
 
-- Two or three programs that the form should generate, written by hand. Compile and run them with every backend.
-- The compiler code that they should reach, and why the forms that exist do not reach it. Search `lib/forms` first: often a new choice in an old form is enough.
-- Each decision with its reason, and each doubt as a question.
+- Two or three programs that the form should generate. Write them by hand, then compile and run them with every backend.
+- The compiler code that these programs should reach, and why the existing forms do not reach it. Search `lib/forms` first, because you can often add a choice to an existing form instead.
+- Your design decisions with a reason for each, and a question for everything you are unsure about.
 
-## 2. Write it
+## 2. Write the form
 
-- Put the form in the file of `lib/forms` that fits. Add it to the list in `lib/generator/generic.ml` if it works for any result type, or in `lib/generator/specific.ml` if it needs a certain type.
-- A new feature needs a name in `all_features` in `lib/generator/config.ml`. Use one if the form should be on in some programs and off in others.
-- Raise `Inapplicable` if the form does not fit the type or the environment, so that `choose` picks another form. Outside `choose`, wrap the form in `undo_requests` and catch the exception.
-- Reuse the helpers in `lib/generator`, `lib/types` and `lib/forms/dependency.ml`.
+- Put the form in the file in `lib/forms` where it fits best. If it works for any result type, add it to the list in `lib/generator/generic.ml`. If it needs a certain type, add it to `lib/generator/specific.ml`.
+- If the form should be on in some programs and off in others, give it a feature. Add the name of the feature to `all_features` in `lib/generator/config.ml`.
+- If the form cannot be used with the current type or environment, raise `Inapplicable`. `choose` then picks another form. If you call the form outside `choose`, wrap it in `undo_requests` and catch the exception yourself.
+- Before you write a helper, look for one in `lib/generator`, `lib/types` and `lib/forms/dependency.ml`.
 
-## 3. Avoid these mistakes
+## 3. Common mistakes
 
-**The result hides a wrong value.** A wrong value must change what the program prints. `Hashtbl.hash x land 1` is the same for many different values of `x`, and `ignore` drops the value. Use `Dependency.depend_on` or return the value itself. To test it, generate programs, change one value of the form on purpose, and count the programs that ran the change and the programs whose output changed.
+**A wrong value does not change the output.** If a compiler bug changes a value in the form, the program has to print something else. `ignore` throws the value away, and `Hashtbl.hash x land 1` is the same for many different values of `x`. Return the value itself or use `Dependency.depend_on`. To test this, generate some programs and change one value of the form in each. Count how many programs run the changed code, and how many of those print something else.
 
-**A branch never runs.** If the form chooses between two pieces of code, draw the condition first with `Branches.draw`. Then generate each piece with the environment of its branch, `if_true` or `if_false`. If a piece also needs variables that were bound after the condition was drawn, pass its environment through `Branches.only_in`. With one environment for both pieces, the conditions inside them can be the same in every call.
+**A branch never runs.** If the form generates an `if`, draw the condition first with `Branches.draw`. Then generate each branch with its own environment, `if_true` or `if_false`. If a branch also needs variables that were bound after you drew the condition, pass its environment through `Branches.only_in`. If both branches share one environment, a condition inside a branch can have the same value in every call.
 
-**A parameter only looks used.** A parameter that only the base case of a recursion reads has no effect on the other calls. Check this by hand, because `no_unused_params` only looks for the name in the body.
+**A parameter has no effect.** If only the base case of a recursion reads a parameter, the parameter does nothing in the other calls. You have to check this by hand, because `no_unused_params` only checks that the name appears in the body.
 
-**The program is not valid.** Every program must type-check, end, and print the same with all backends. Common causes:
+**The program is not valid.** Every program has to type-check, terminate, and print the same output with all backends. These are the usual causes when it does not:
 
-- Code that starts with `let`, `match`, `fun` or `if` and has no parentheses. It works until another form puts it in an argument.
-- The order of evaluation of operands and arguments. Bind them with `let` if the order is visible.
-- `--props` erases modes and other OxCaml syntax. Check that the erased program still compiles with OxCaml.
-- Recursion or allocation that takes too much time or memory in one of up to 80 calls.
+- Code that starts with `let`, `match`, `fun` or `if` needs parentheses. Without them it works until another form uses it as an argument.
+- Backends can evaluate operands and arguments in a different order. If the order affects the output, bind them with `let` first.
+- `--props` erases modes and other OxCaml syntax. Check that OxCaml still compiles the erased program.
+- A function can be called up to 80 times, so recursion or allocation that is fine in one call can take too much time or memory.
 
-**The program does not shrink.** Each choice is a Hegel draw of its own, and `false` or the minimum is the simple option. Do not draw a value that has no effect. Generate a part that can go away under its own `flip`.
+**The program does not shrink well.** Use a separate Hegel draw for each choice, and make `false` or the minimum the simplest option. If a part of the code can be left out, put it behind its own `flip`. Do not draw values that have no effect.
 
-## 4. Test it
+## 4. Test the form
 
-1. Force the feature on with `FUZZYCAML_FEATURES` and run at least 200 programs on OxCaml, on OCaml, and with `--props`. Require 0 rejected programs, and explain each timeout. `FUZZYCAML_SAVE=<folder>` saves the rejected programs and those that timed out.
-2. Count the programs that contain the form, and those that run it. A feature that is forced on only offers its forms, so a batch with 0 rejected programs may not contain the new one. To count, let the form print a tag to stderr in a copy of the code, then generate programs with `--sample` and run them. Report both numbers next to the rejected programs. If fewer than 50 programs contain the form, run more or offer the form more often for the test.
-3. Trace each failure. It is either a compiler bug or a mistake in the form. Use the `triage-bug` skill.
-4. Make a check fail on the form, let Hegel shrink, and read the program. Parts of the form that are not needed for the failure should be gone.
-5. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and a shape that comes up too rarely.
-6. Run `dune build @fmt --auto-promote` with the `ocamlformat` version in `.ocamlformat`. CI rejects code with another format.
+1. Force the feature on with `FUZZYCAML_FEATURES` and run at least 200 programs each on OxCaml, on OCaml, and with `--props`. No program may be rejected, and you should be able to explain every timeout. With `FUZZYCAML_SAVE=<folder>`, FuzzyCaml saves the programs that were rejected or timed out.
+2. Count how many programs contain the form and how many run it. A program may not use the form even if its feature is forced on, so 0 rejected programs can also mean that the form was never tested. To count, make a copy of the code in which the form prints a tag to stderr, generate programs with `--sample`, and run them. Report both counts together with the number of rejected programs. If fewer than 50 programs contain the form, run more programs or make the form more likely for the test.
+3. Find the cause of every failure with the `triage-bug` skill. It is either a compiler bug or a mistake in the form.
+4. Make a check fail on the form, let Hegel shrink the program, and read the result. Anything in the form that the failure does not need should be gone.
+5. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.
+6. Run `dune build @fmt --auto-promote` with the `ocamlformat` version from `.ocamlformat`. CI fails if the code is not formatted.
 
-Then someone who did not write the form reviews it with the `review-change` skill.
+When you are done, ask someone who did not write the form to review it with the `review-change` skill.
