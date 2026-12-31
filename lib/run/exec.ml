@@ -418,6 +418,19 @@ let observable = function
   | Ran (status, out, _) -> `Ran (status, out)
 ;;
 
+(* A compiler can print more than 100 MB when it crashes, and Hegel needs minutes to
+   report a failure with such a message. *)
+let shorten text =
+  let kept = 50_000 in
+  let omitted = String.length text - (2 * kept) in
+  if omitted <= 0
+  then text
+  else (
+    let first = String.sub text 0 kept in
+    let last = String.sub text (kept + omitted) kept in
+    [%string "%{first}\n[%{omitted#Int} bytes omitted]\n%{last}"])
+;;
+
 let report backends results =
   let body = function
     | Compile_error msg -> [%string "compile error\n%{msg}"]
@@ -436,7 +449,7 @@ let report backends results =
     backends
     results
   |> List.map (fun (text, names) ->
-    [%string {|--- %{String.concat ", " names}: %{text}|}])
+    [%string {|--- %{String.concat ", " names}: %{shorten text}|}])
   |> String.concat "\n"
 ;;
 
