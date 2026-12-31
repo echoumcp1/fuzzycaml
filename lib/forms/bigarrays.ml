@@ -458,6 +458,6 @@ let forms ctx env ty gen =
   in
   boost
     (if on "bigarrays" && has_elements
-     then [ (fun () -> bigarray ctx env ty gen) ]
+     then [ form "bigarray" (fun () -> bigarray ctx env ty gen) ]
      else [])
 ;;

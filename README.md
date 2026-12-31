@@ -29,6 +29,7 @@ dune exec bin/fuzzycaml.exe -- [--sample] [--ox] [TEST_CASES]
 - `FUZZYCAML_DATABASE=dir` saves failures in Hegel's database at `dir`. Later runs replay saved failures first.
 - `FUZZYCAML_REPLAY=blob` replays the blob from the failure report's `rerun with` line and reports the failure without shrinking. The replay fails if it can't reproduce the failure.
 - `FUZZYCAML_FEATURES=a,b` enables these features in every program.
+- `FUZZYCAML_FORMS=a,b` tests only programs that contain all of these forms. FuzzyCaml skips other programs before compiling them. It stops at startup if a form is unknown, or if the mode or the compilers do not support it. With `FUZZYCAML_FEATURES` alone, a program may not use the forms of the feature.
 - `FUZZYCAML_SWARM=a,b` limits each program's random feature selection to this list.
 - `FUZZYCAML_SWARM_P=0.2` sets the probability of enabling each feature. The default is 0.5.
 - `FUZZYCAML_SAVE=dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out, in a compiler or when they ran, to `dir/slow<pid>-<n>.ml`. It also writes a bash script that repeats the reported failure to `dir/failure<pid>.sh`.

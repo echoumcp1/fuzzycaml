@@ -70,6 +70,6 @@ let simd ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if !props && !neon && on "simd" && List.mem ty [ Int; Int64; Float ]
-     then [ (fun () -> simd ctx env ty gen) ]
+     then [ form "simd" (fun () -> simd ctx env ty gen) ]
      else [])
 ;;

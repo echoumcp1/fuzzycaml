@@ -213,14 +213,16 @@ let raise_declared ctx env ty gen =
 let forms ctx env ty gen =
   let value = not (restricted ty) in
   boost
-    (if value && on "exceptions" then [ (fun () -> letexception ctx env ty gen) ] else [])
+    (if value && on "exceptions"
+     then [ form "letexception" (fun () -> letexception ctx env ty gen) ]
+     else [])
   @ gate
       (value && on "exceptions" && savable ctx <> [])
-      [ (fun () ->
+      [ form "saved_exception" (fun () ->
           with_rollback ctx env (fun restore -> saved_read ctx env ty gen ~restore))
       ]
   @ boost
       (gate
          (value && on "exceptions" && exception_types ctx <> [])
-         [ (fun () -> raise_declared ctx env ty gen) ])
+         [ form "raise_declared" (fun () -> raise_declared ctx env ty gen) ])
 ;;

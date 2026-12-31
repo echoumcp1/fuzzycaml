@@ -294,6 +294,6 @@ let letops ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "letops"
-     then [ (fun () -> letops ctx env ty gen) ]
+     then [ form "letop" (fun () -> letops ctx env ty gen) ]
      else [])
 ;;

@@ -42,7 +42,7 @@ let recursive_value ctx env ty gen =
   (* The count's parity picks the result, so it reaches the output. *)
   gate
     (allowed_in_let_rec ty)
-    [ (fun () ->
+    [ form "recursive_lazy" (fun () ->
         let lazy_var = fresh ctx "lz" in
         let { steps; if_even; if_odd } = draw_steps ctx env gen in
         [%string
@@ -51,7 +51,7 @@ let recursive_value ctx env ty gen =
            Lazy.force %{lazy_var} else if %{count} = 1 then %{body if_odd} else %{fn} \
            (%{count} - 2) in %{fn} %{steps})"])
     ]
-  @ [ (fun () ->
+  @ [ form "recursive_pair" (fun () ->
         let value = fresh ctx "v" in
         let pair = fresh ctx "pr" in
         let { steps; if_odd; _ } = draw_steps ctx env gen in
@@ -60,7 +60,7 @@ let recursive_value ctx env ty gen =
            %{value}) and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
            snd %{pair} else if %{count} = 1 then %{body if_odd} else (fst %{pair}) \
            (%{count} - 2) in (fst %{pair}) %{steps})"])
-    ; (fun () ->
+    ; form "mutual_recursion" (fun () ->
         let other = fresh ctx "g" in
         let { steps; if_even; if_odd } = draw_steps ~mask:15 ctx env gen in
         [%string
@@ -72,7 +72,7 @@ let recursive_value ctx env ty gen =
   @
   match ty with
   | List elem_ty ->
-    [ (fun () ->
+    [ form "recursive_list" (fun () ->
         let first = fresh ctx "a" in
         let second = fresh ctx "b" in
         let cycle = fresh ctx "c" in
@@ -136,7 +136,10 @@ let constructor_forms ctx env ty gen =
          (fun (constructor, args) ->
             if args = []
             then None
-            else Some (fun () -> rec_constructor ctx env ty gen (constructor, args)))
+            else
+              Some
+                (form "recursive_constructor" (fun () ->
+                   rec_constructor ctx env ty gen (constructor, args))))
          constructors
      | Record _ | Record_unboxed_product _ -> [])
   | _ -> []

@@ -84,8 +84,8 @@ let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "functors"
      then
-       [ (fun () -> functor_application ctx env ty gen)
-       ; (fun () -> first_class_module ctx env ty gen)
+       [ form "functor_application" (fun () -> functor_application ctx env ty gen)
+       ; form "first_class_module" (fun () -> first_class_module ctx env ty gen)
        ]
      else [])
 ;;

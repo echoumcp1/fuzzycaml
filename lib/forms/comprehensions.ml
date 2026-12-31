@@ -122,7 +122,7 @@ let comprehensions ctx env ty gen =
   let iarray_module = Config.ox_syntax "Iarray" "Array" in
   (match ty with
    | List elem_ty when value elem_ty ->
-     [ (fun () ->
+     [ form "list_comprehension" (fun () ->
          let { lets; ox; erased } =
            build (Some ((fun elem_ty -> List elem_ty), Fun.id)) elem_ty
          in
@@ -131,7 +131,7 @@ let comprehensions ctx env ty gen =
          else [%string "(%{lets}[ %{ox} ])"])
      ]
    | Array elem_ty when value elem_ty ->
-     [ (fun () ->
+     [ form "array_comprehension" (fun () ->
          let { lets; ox; erased } =
            build
              (Some
@@ -150,7 +150,7 @@ let comprehensions ctx env ty gen =
    | _ -> [])
   @ (if value ty
      then
-       [ (fun () ->
+       [ form "iarray_comprehension" (fun () ->
            let { lets; ox; erased } = build None ty in
            let default = fresh ctx "d" in
            let array = fresh ctx "ia" in
@@ -163,7 +163,7 @@ let comprehensions ctx env ty gen =
              "(%{lets}let %{default} = %{expr env ty} in let %{array} = %{elems} in \
               %{iarray_module}.fold_left (fun (_ : %{ty#Ty}) (y : %{ty#Ty}) -> y) \
               %{default} %{array})"])
-       ; (fun () ->
+       ; form "iarray" (fun () ->
            let array = fresh ctx "ia" in
            let elems =
              String.concat "; " (List.init (int_in ctx 1 3) (fun _ -> expr env ty))
@@ -178,7 +178,7 @@ let comprehensions ctx env ty gen =
   @
   if ty = Int
   then
-    [ (fun () ->
+    [ form "iarray_comprehension" (fun () ->
         let { lets; ox; erased } = build None Int in
         if erasing
         then [%string "(%{lets}List.length %{erased})"]

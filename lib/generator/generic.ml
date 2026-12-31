@@ -623,16 +623,16 @@ let field_reads env ty gen decls =
               if field.ty = ty
               then
                 Some
-                  (fun () ->
-                    (* A local record's field is local unless it is immediate. *)
-                    let record =
-                      if immediate field.ty
-                      then (
-                        let _, record, _ = gen.scrutinee env (Is (Named decl)) in
-                        record)
-                      else gen.expr env (Named decl)
-                    in
-                    [%string "(%{record}).%{field.name}"])
+                  (form "record_field" (fun () ->
+                     (* A local record's field is local unless it is immediate. *)
+                     let record =
+                       if immediate field.ty
+                       then (
+                         let _, record, _ = gen.scrutinee env (Is (Named decl)) in
+                         record)
+                       else gen.expr env (Named decl)
+                     in
+                     [%string "(%{record}).%{field.name}"]))
               else None)
            fields
        | Record_unboxed_product fields ->
@@ -641,7 +641,9 @@ let field_reads env ty gen decls =
               if field_ty = ty
               then (
                 let dot = ox_syntax ".#" "." in
-                Some (fun () -> [%string "(%{gen.expr env (Named decl)})%{dot}%{field}"]))
+                Some
+                  (form "record_field" (fun () ->
+                     [%string "(%{gen.expr env (Named decl)})%{dot}%{field}"])))
               else None)
            fields
        | Variant _ -> [])
@@ -667,7 +669,7 @@ let array_reads ctx env ty gen =
   if not readable
   then []
   else
-    [ (fun () ->
+    [ form "array_get" (fun () ->
         let array = fresh ctx "a" in
         [%string
           "(let %{array} = %{expr env (Array ty)} in array_get %{array} ((%{expr env \
@@ -681,9 +683,9 @@ let variant_coercions env ty gen =
        if Named child = ty
        then
          Some
-           (fun () ->
-             [%string
-               "(%{gen.expr env (Named parent)} : t%{parent#Int} :> t%{child#Int})"])
+           (form "variant_coercion" (fun () ->
+              [%string
+                "(%{gen.expr env (Named parent)} : t%{parent#Int} :> t%{child#Int})"]))
        else None)
     !Declared.extended_variants
 ;;
@@ -692,7 +694,7 @@ let variant_coercions env ty gen =
 let identical_branches ctx env ty gen =
   if on "identical_branches"
   then
-    [ (fun () ->
+    [ form "identical_branches" (fun () ->
         let { Branches.condition; _ } = Branches.draw ctx env gen in
         let branch = gen.expr env ty in
         [%string "(if %{condition} then %{branch} else %{branch})"])
@@ -736,28 +738,29 @@ let more_often forms =
 ;;
 
 let branching ctx env ty gen =
-  let with_handler pattern_match () =
-    with_rollback ctx env (fun restore -> pattern_match ctx env ty gen ~restore)
+  let with_handler pattern_match =
+    form "pattern_match" (fun () ->
+      with_rollback ctx env (fun restore -> pattern_match ctx env ty gen ~restore))
   in
   if without_dead_code ()
   then
     gate
       (Branches.possible env)
-      ((fun () -> ifthenelse ctx env ty gen)
+      (form "ifthenelse" (fun () -> ifthenelse ctx env ty gen)
        :: more_often
-            [ (fun () -> list_match_both_arms ctx env ty gen)
-            ; (fun () -> option_match_both_arms ctx env ty gen)
-            ; (fun () -> try_with_exit ctx env ty gen)
+            [ form "list_match" (fun () -> list_match_both_arms ctx env ty gen)
+            ; form "option_match" (fun () -> option_match_both_arms ctx env ty gen)
+            ; form "try_with_exit" (fun () -> try_with_exit ctx env ty gen)
             ; with_handler pattern_match_in_calls
-            ; (fun () -> constant_match_in_calls ctx env ty gen)
+            ; form "constant_match" (fun () -> constant_match_in_calls ctx env ty gen)
             ])
   else
-    [ (fun () -> ifthenelse ctx env ty gen)
-    ; (fun () -> list_match ctx env ty gen)
-    ; (fun () -> option_match ctx env ty gen)
-    ; (fun () -> try_with_exit ctx env ty gen)
+    [ form "ifthenelse" (fun () -> ifthenelse ctx env ty gen)
+    ; form "list_match" (fun () -> list_match ctx env ty gen)
+    ; form "option_match" (fun () -> option_match ctx env ty gen)
+    ; form "try_with_exit" (fun () -> try_with_exit ctx env ty gen)
     ; with_handler pattern_match
-    ; (fun () -> constant_match ctx env ty gen)
+    ; form "constant_match" (fun () -> constant_match ctx env ty gen)
     ]
 ;;
 
@@ -768,34 +771,34 @@ let maybe_raise ctx env ty gen =
 ;;
 
 let generic ctx env ty gen =
-  [ (fun () -> let_binding ctx env ty gen)
-  ; (fun () -> application ctx env ty gen)
-  ; (fun () -> pair_destructure ctx env ty gen)
+  [ form "let_binding" (fun () -> let_binding ctx env ty gen)
+  ; form "application" (fun () -> application ctx env ty gen)
+  ; form "pair_destructure" (fun () -> pair_destructure ctx env ty gen)
   ]
   @ more_often
-      [ (fun () -> applied_lambda ctx env ty gen)
-      ; (fun () -> accumulating_recursion ctx env ty gen)
-      ; (fun () -> non_tail_recursion ctx env ty gen)
+      [ form "applied_lambda" (fun () -> applied_lambda ctx env ty gen)
+      ; form "accumulating_recursion" (fun () -> accumulating_recursion ctx env ty gen)
+      ; form "non_tail_recursion" (fun () -> non_tail_recursion ctx env ty gen)
       ]
   @ branching ctx env ty gen
   @ (if restricted ty
      then []
      else
-       [ (fun () -> opaque env ty gen)
-       ; (fun () -> first_of_pair ctx env ty gen)
-       ; (fun () -> second_of_pair ctx env ty gen)
-       ; (fun () -> list_fold ctx env ty gen)
+       [ form "opaque" (fun () -> opaque env ty gen)
+       ; form "first_of_pair" (fun () -> first_of_pair ctx env ty gen)
+       ; form "second_of_pair" (fun () -> second_of_pair ctx env ty gen)
+       ; form "list_fold" (fun () -> list_fold ctx env ty gen)
        ])
   @ gate
       (on "mutables" && mutable_records ctx <> [] && not (without_dead_code ()))
-      [ (fun () -> guard_writes ctx env ty gen) ]
+      [ form "guard_writes" (fun () -> guard_writes ctx env ty gen) ]
   @ field_reads env ty gen (indexed_decls ctx)
   @ array_reads ctx env ty gen
   @ Ox.forms ctx env ty gen
   @ Layouts.forms ctx env ty gen
   @ gate
       env.in_try
-      [ (fun () ->
+      [ form "raise" (fun () ->
           Assigns.maybe_assign_before ctx env ty gen (maybe_raise ctx env ty gen))
       ]
   @ Locals.forms ctx env ty gen

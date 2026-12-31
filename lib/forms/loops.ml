@@ -8,7 +8,7 @@ let forms ctx env ty gen =
   if (not (first_order ty)) || not (on "loops")
   then []
   else
-    [ (fun () ->
+    [ form "for_loop" (fun () ->
         let ref_var = fresh ctx "r" in
         let loop_var = fresh ctx "i" in
         let start = range_start ctx ~usual:"0" ~width:7 in
@@ -27,7 +27,7 @@ let forms ctx env ty gen =
           "(let %{ref_var} = ref (%{expr env ty} : %{ty#Ty}) in for %{loop_var} = \
            %{start} to %{start} + %{steps.count (expr env Int)} do %{ref_var} := %{body} \
            done; !%{ref_var})"])
-    ; (fun () ->
+    ; form "while_loop" (fun () ->
         let ref_var = fresh ctx "r" in
         let counter = fresh ctx "k" in
         let limit = fresh ctx "lim" in
@@ -47,7 +47,7 @@ let forms ctx env ty gen =
            in let %{limit} = %{steps.count (expr env Int)} in while !%{counter} < \
            %{limit} && %{continue} do %{ref_var} := %{step}; incr %{counter} done; \
            !%{ref_var})"])
-    ; (fun () ->
+    ; form "array_loop" (fun () ->
         let array = fresh ctx "a" in
         let loop_var = fresh ctx "i" in
         let get = [%string "%{array}.(%{loop_var} mod Array.length %{array})"] in

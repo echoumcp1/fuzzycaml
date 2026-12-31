@@ -374,38 +374,53 @@ let interrupted env ty gen = [%string "(attempt (fun () -> %{gen.expr (pure env)
 
 let forms ctx env ty gen =
   let value = not (restricted ty) in
-  (if first_order ty then [ (fun () -> register_pressure ctx env ty gen) ] else [])
-  @ (if value && on "many_args" then [ (fun () -> many_args ctx env ty gen) ] else [])
+  (if first_order ty
+   then [ form "register_pressure" (fun () -> register_pressure ctx env ty gen) ]
+   else [])
+  @ (if value && on "many_args"
+     then [ form "many_args" (fun () -> many_args ctx env ty gen) ]
+     else [])
   (* Inside a function, the loop could run once per call. *)
   @ (if value && on "tail_calls" && not env.in_fun
-     then [ (fun () -> tail_loop ctx env ty gen) ]
+     then [ form "tail_call_loop" (fun () -> tail_loop ctx env ty gen) ]
      else [])
   @ boost
       (if value && on "gc"
        then
-         [ (fun () -> gc ctx env ty gen)
+         [ form "collection" (fun () -> gc ctx env ty gen)
          ; (* Lets a shrunk program keep a collection inside a call without
               the construct that first caused it. *)
-           (fun () -> [%string "(collect %{gen.expr env ty})"])
+           form "collection" (fun () -> [%string "(collect %{gen.expr env ty})"])
          ]
        else [])
-  @ (if on "gc" then write_barrier ctx env ty gen else [])
+  @ (if on "gc"
+     then List.map (form "write_barrier") (write_barrier ctx env ty gen)
+     else [])
   @ (let decls = mixed_records ctx in
      (if on "gc" && decls <> []
-      then [ (fun () -> walked_mixed ctx env ty gen decls ~walk) ]
+      then
+        [ form "mixed_record_walk" (fun () -> walked_mixed ctx env ty gen decls ~walk) ]
       else [])
      @
      let decls = List.filter (fun decl -> marshalable (Named decl)) decls in
      if on "marshal" && decls <> []
-     then [ (fun () -> walked_mixed ctx env ty gen decls ~walk:marshal) ]
+     then
+       [ form "mixed_record_walk" (fun () ->
+           walked_mixed ctx env ty gen decls ~walk:marshal)
+       ]
      else [])
   @ (if value && on "marshal" && marshalable ty
-     then [ (fun () -> marshaled ctx env ty gen) ]
+     then [ form "marshal" (fun () -> marshaled ctx env ty gen) ]
      else [])
   @ boost
-      (if value && on "interrupts" then [ (fun () -> interrupted env ty gen) ] else [])
+      (if value && on "interrupts"
+       then [ form "interrupt" (fun () -> interrupted env ty gen) ]
+       else [])
   @
   match ty with
   | Arrow _ -> []
-  | _ -> if value && on "gc" then [ (fun () -> walked ctx env ty gen) ] else []
+  | _ ->
+    if value && on "gc"
+    then [ form "heap_walk" (fun () -> walked ctx env ty gen) ]
+    else []
 ;;

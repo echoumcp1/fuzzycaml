@@ -347,11 +347,13 @@ let forms ctx env ty gen =
     if not (on "atomics" && storable)
     then []
     else
-      [ (fun () -> atomic_reference ctx env ty expr) ]
-      @ (if has "atomic_loc" then [ (fun () -> atomic_field ctx env ty expr) ] else [])
+      [ form "atomic_reference" (fun () -> atomic_reference ctx env ty expr) ]
+      @ (if has "atomic_loc"
+         then [ form "atomic_field" (fun () -> atomic_field ctx env ty expr) ]
+         else [])
       @
       if has "atomic_array" && ty = Int
-      then [ (fun () -> atomic_array ctx env expr) ]
+      then [ form "atomic_array" (fun () -> atomic_array ctx env expr) ]
       else []
   in
   if immediate ty then boost forms else forms

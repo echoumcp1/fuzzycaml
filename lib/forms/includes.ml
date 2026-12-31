@@ -852,4 +852,6 @@ let toplevel ctx env gen =
   , List.filter (fun (_, ty) -> first_order ty || is_num ty) results )
 ;;
 
-let forms ctx env ty gen = gate (on "includes") [ (fun () -> letmodule ctx env ty gen) ]
+let forms ctx env ty gen =
+  gate (on "includes") [ form "letmodule" (fun () -> letmodule ctx env ty gen) ]
+;;

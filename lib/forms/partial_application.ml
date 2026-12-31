@@ -194,6 +194,6 @@ let partial_application ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "partial_application"
-     then [ (fun () -> partial_application ctx env ty gen) ]
+     then [ form "partial_application" (fun () -> partial_application ctx env ty gen) ]
      else [])
 ;;

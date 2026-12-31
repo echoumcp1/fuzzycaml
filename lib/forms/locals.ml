@@ -105,7 +105,12 @@ let local_binding ctx env ty gen =
 let forms ctx env ty gen =
   if !ox_mode && on "locals"
   then
-    (if immediate ty then [ (fun () -> local_binding ctx env ty gen) ] else [])
-    @ if env.locals <> [] then [ (fun () -> local_call ctx env ty gen) ] else []
+    (if immediate ty
+     then [ form "local_binding" (fun () -> local_binding ctx env ty gen) ]
+     else [])
+    @
+    if env.locals <> []
+    then [ form "local_call" (fun () -> local_call ctx env ty gen) ]
+    else []
   else []
 ;;

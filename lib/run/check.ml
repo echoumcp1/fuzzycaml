@@ -459,8 +459,8 @@ let check_source ~ox tc backends source versions =
 ;;
 
 let check ~ox ~effect_syntax backends tc =
-  incr cases;
   let backends, source, versions = generate ~ox ~effect_syntax backends tc in
+  incr cases;
   if !Config.props
   then (
     note tc (Markers.clean (Prelude.prune (Markers.without_wrappers source)));

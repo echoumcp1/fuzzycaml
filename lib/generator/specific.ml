@@ -58,7 +58,7 @@ let int_forms ctx env gen =
     ; call env gen "String.length" [ String ]
     ; call env gen "Hashtbl.hash" [ String ]
     ; (fun () -> [%string "(sgn (String.compare %{expr env String} %{expr env String}))"])
-    ; (fun () -> Strings.string_load ctx env Int expr)
+    ; form "string_load" (fun () -> Strings.string_load ctx env Int expr)
     ; call env gen "Char.code" [ Char ]
     ; call env gen "Int64.to_int" [ Int64 ]
     ; (fun () -> [%string "(sgn (Int64.compare %{expr env Int64} %{expr env Int64}))"])
@@ -71,7 +71,9 @@ let int_forms ctx env gen =
          (fun f -> call env gen f [ Int ])
          [ "Int.popcount"; "Int.leading_zeros"; "Int.trailing_zeros" ]
      else [])
-  @ (if !ox_mode && on "numbers" then [ Numbers.converted env Int gen ] else [])
+  @ (if !ox_mode && on "numbers"
+     then [ form "number_conversion" (Numbers.converted env Int gen) ]
+     else [])
   @
   if on "arrays"
   then
@@ -103,7 +105,7 @@ let bool_forms ctx env gen =
       [%string "(String.starts_with ~prefix:%{expr env String} %{expr env String})"])
   ]
   @ (if !ox_mode && on "numbers"
-     then [ (fun () -> Numbers.num_compare ctx env gen) ]
+     then [ form "number_comparison" (fun () -> Numbers.num_compare ctx env gen) ]
      else [])
   @ (if !ox_mode && on "unboxed_bools"
      then [ mapped_bool env gen ~from_ty:Unboxed_bool ~if_true:"true" ~if_false:"false" ]
@@ -151,7 +153,10 @@ let float_forms env gen =
     ; call env gen "Float.fma" [ Float; Float; Float ]
     ]
   @ (if !ox_mode then [ call env gen "box_float" [ unboxed_float ] ] else [])
-  @ if !ox_mode && on "numbers" then [ Numbers.converted env Float gen ] else []
+  @
+  if !ox_mode && on "numbers"
+  then [ form "number_conversion" (Numbers.converted env Float gen) ]
+  else []
 ;;
 
 let char_forms ctx env gen =
@@ -160,7 +165,7 @@ let char_forms ctx env gen =
   ; call env gen "Char.lowercase_ascii" [ Char ]
   ; call env gen "Char.uppercase_ascii" [ Char ]
   ; (fun () -> [%string "(Char.unsafe_chr (Char.code %{expr env Char}))"])
-  ; (fun () -> Strings.string_load ctx env Char expr)
+  ; form "string_load" (fun () -> Strings.string_load ctx env Char expr)
   ]
 ;;
 
@@ -183,7 +188,7 @@ let int64_forms ctx env gen =
       (fun f -> call env gen f [ Int64 ])
       [ "Int64.neg"; "Int64.abs"; "Int64.succ"; "Int64.pred"; "Int64.lognot" ]
   @ [ call env gen "Int64.of_int" [ Int ]
-    ; (fun () -> Strings.string_load ctx env Int64 expr)
+    ; form "string_load" (fun () -> Strings.string_load ctx env Int64 expr)
     ; (fun () -> [%string "(Int64.div %{expr env Int64} %{show_int64 (nonzero64 ctx)})"])
     ; (fun () -> [%string "(Int64.rem %{expr env Int64} %{show_int64 (nonzero64 ctx)})"])
     ; (fun () ->
@@ -197,7 +202,10 @@ let int64_forms ctx env gen =
         in
         [%string "(%{op} %{expr env Int64} (%{expr env Int} land 63))"])
     ]
-  @ if !ox_mode && on "numbers" then [ Numbers.converted env Int64 gen ] else []
+  @
+  if !ox_mode && on "numbers"
+  then [ form "number_conversion" (Numbers.converted env Int64 gen) ]
+  else []
 ;;
 
 let string_forms ctx env gen =
@@ -382,7 +390,7 @@ let array_forms ctx env ty gen elem_ty =
   if restricted elem_ty
   then []
   else
-    [ (fun () -> Gadt.witness_match ctx env ty gen)
+    [ form "witness_match" (fun () -> Gadt.witness_match ctx env ty gen)
     ; (fun () -> [%string "(arr_poly %{length ()} %{expr env elem_ty})"])
     ; (fun () -> [%string "(arr_copy %{expr env ty})"])
     ; (fun () ->
@@ -431,7 +439,8 @@ let list_forms ctx env ty gen elem_ty =
   @ (if first_order elem_ty
      then [ (fun () -> [%string "(List.sort compare %{expr env ty})"]) ]
      else [])
-  @ boost (if on "tmc" then [ (fun () -> Tmc.tmc ctx env elem_ty expr) ] else [])
+  @ boost
+      (if on "tmc" then [ form "tmc" (fun () -> Tmc.tmc ctx env elem_ty expr) ] else [])
 ;;
 
 let option_forms ctx env gen content_ty =

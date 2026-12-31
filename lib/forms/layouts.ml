@@ -295,7 +295,7 @@ let forms ctx env ty gen =
   if !ox_mode && on "layouts"
   then (
     let in_containers = has "unboxed_elements" in
-    let unboxed = List.map (fun (name, form) -> name, at_unboxed form) in
+    let unboxed = List.map (fun (name, build) -> name, at_unboxed build) in
     let containers =
       if in_containers
       then [ "list", in_list; "option", in_option; "ref", in_ref; "tuple", in_tuple ]
@@ -316,7 +316,8 @@ let forms ctx env ty gen =
     |> List.filter (fun (name, _) ->
       assert (List.mem name layout_forms);
       on ("layouts." ^ name))
-    |> List.map (fun (_, form) () -> form ctx env ty gen)
+    |> List.map (fun (name, build) ->
+      form ("layouts." ^ name) (fun () -> build ctx env ty gen))
     |> boost)
   else []
 ;;

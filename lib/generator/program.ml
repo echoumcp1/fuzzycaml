@@ -427,7 +427,7 @@ let program ~ox ~effect_syntax tc =
   let add_recursive_modules () =
     let ty = first_order_type ctx in
     let group = Recursive_modules.group ctx !env ty group_gen in
-    add_item items ~names:group.names group.items;
+    add_item items ~names:group.names (Form.mark "recursive_module" group.items);
     add_value ty group.entry_call;
     List.iter
       (fun (call_ty, call) ->
@@ -450,9 +450,11 @@ let program ~ox ~effect_syntax tc =
     add_item
       items
       ~names:[ show_case ]
-      [%string
-        "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{code \
-         subject} : %{ty#Ty})\n"];
+      (Form.mark
+         "constant_match"
+         [%string
+           "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{code \
+            subject} : %{ty#Ty})\n"]);
     (* The order must not depend on the text, which differs in the erased version. *)
     let shown = ref [] in
     let show value =
@@ -491,7 +493,10 @@ let program ~ox ~effect_syntax tc =
         in
         let ty = if Live_across.can_show env ty then ty else Int in
         let handlers = Effects.forms ctx env ty gen in
-        let across () = Live_across.across ctx { env with toplevel_exits } ty gen in
+        let across =
+          form "live_across" (fun () ->
+            Live_across.across ctx { env with toplevel_exits } ty gen)
+        in
         ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
       else ordinary ()
     in
@@ -777,7 +782,11 @@ let program ~ox ~effect_syntax tc =
   let constant_match env =
     let ty = if flip ctx then first_order_type ctx else Int in
     let gen = Expr.gen ctx 1 in
-    ty, choose ctx [ (fun () -> Generic.constant_match_in_calls ctx env ty gen) ]
+    ( ty
+    , choose
+        ctx
+        [ form "constant_match" (fun () -> Generic.constant_match_in_calls ctx env ty gen)
+        ] )
   in
   let updated_global (global, ty) env =
     let expr = (Expr.gen ctx (depth - 1)).expr in
@@ -811,7 +820,7 @@ let program ~ox ~effect_syntax tc =
     if flip ~p:(if on "includes" then 0.2 else 0.) ctx
     then (
       let text, vars = Includes.toplevel ctx !env gen in
-      add_item items text;
+      add_item items (Form.mark "toplevel_include" text);
       env := bind_all !env vars);
     (* Some matches take the place of a value, so that programs stay the same size. *)
     if (not matches) || flip ~p:0.4 ctx
@@ -830,17 +839,30 @@ let program ~ox ~effect_syntax tc =
     ignore
     @@ repeat ctx 0 2 (fun _ ->
       maybe_split ctx items;
-      add_item items (Zero_alloc.test ctx !env gen));
+      add_item items (Form.mark "zero_alloc" (Zero_alloc.test ctx !env gen)));
   if on "side_effects"
   then add_item items "let () = print_endline (string_of_int !ticks)\n";
   if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";
   if on "observe" || on "assigns"
   then add_item items "let () = print_endline (string_of_int !obs)\n";
-  head
-  ^ conversion_definitions ()
-  ^ Memory.declarations ()
-  ^ assemble
-      (List.rev_append type_declarations (Printer.definitions () @ List.rev items.items))
+  let source =
+    head
+    ^ conversion_definitions ()
+    ^ Memory.declarations ()
+    ^ assemble
+        (List.rev_append
+           type_declarations
+           (Printer.definitions () @ List.rev items.items))
+  in
+  if not !erase
+  then (
+    Form.require_in tc source;
+    Emi.regions
+    := List.map
+         (fun (region : Emi.region) ->
+            { region with replacement = Form.without_markers region.replacement })
+         !Emi.regions);
+  Form.without_markers source
 ;;
 
 (* The erased version is also compiled without optimization hints, as a

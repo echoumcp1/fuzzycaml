@@ -93,5 +93,7 @@ let string_match ctx env ty gen =
 ;;
 
 let forms ctx env ty gen =
-  if on "strings" then [ (fun () -> string_match ctx env ty gen) ] else []
+  if on "strings"
+  then [ form "string_match" (fun () -> string_match ctx env ty gen) ]
+  else []
 ;;
