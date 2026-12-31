@@ -87,10 +87,8 @@ let witness_match ctx env ty gen =
       (fun _ -> decode ctx value_types)
   in
   let index = int_in ctx 0 (List.length others) in
-  let witness_tys =
-    List.filteri (fun i _ -> i < index) others
-    @ (elem_ty :: List.filteri (fun i _ -> i >= index) others)
-  in
+  let before, after = split_at ~count:index others in
+  let witness_tys = before @ (elem_ty :: after) in
   let polymorphic = flip ctx in
   let x = fresh ctx "x" in
   let n = fresh ctx "n" in

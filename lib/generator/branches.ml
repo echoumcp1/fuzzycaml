@@ -298,8 +298,7 @@ let known ctx env =
     then int_in ctx 0 (List.length existing - 1)
     else 0
   in
-  let before = List.filteri (fun index _ -> index < start) existing in
-  let from_start = List.filteri (fun index _ -> index >= start) existing in
+  let before, from_start = split_at ~count:start existing in
   let existing = from_start @ before in
   let adds_first = existing <> [] && adds_param <> [] && flip ~p:0.35 ctx in
   List.find_map

@@ -419,13 +419,7 @@ let exported ~has_lazy { path; target_kind; _ } =
 ;;
 
 let group ctx env ty gen =
-  (* A group contains many expressions, so most of them are only a variable or a literal.
-     *)
-  let gen =
-    { gen with
-      expr = (fun env ty -> (if flip ~p:0.3 ctx then gen.expr else gen.leaf) env ty)
-    }
-  in
+  let gen = mostly_leaves ctx gen in
   let entry = draw_function ctx ty in
   let beside_entry = draw_members ctx ty in
   let other_modules =

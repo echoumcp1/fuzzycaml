@@ -80,8 +80,8 @@ let shuffle ctx members =
   List.fold_right
     (fun member rest ->
        let position = int_in ctx 0 (List.length rest) in
-       List.filteri (fun index _ -> index < position) rest
-       @ (member :: List.filteri (fun index _ -> index >= position) rest))
+       let before, after = split_at ~count:position rest in
+       before @ (member :: after))
     members
     []
 ;;
