@@ -68,7 +68,7 @@ let rec body ctx env ty depth =
     then
       request_other_result name (fun value ->
         Hashtbl.hash (string_of_int value) land 1 = 0);
-    [%string "Hashtbl.hash (%{Printer.short_printer var_ty} %{decide var}) land 1 = 0"]
+    [%string "%{Printer.hash var_ty (decide var)} land 1 = 0"]
   in
   (* Which values have another parity is known here only for integers. So where calls can
      be added, a condition on another type compares with the argument of the first call.
