@@ -50,23 +50,22 @@ let first_class ctx env ty gen =
   let expr = gen.expr in
   let signature = fresh ctx "S" in
   let unpacked = fresh ctx "Y" in
+  let { Branches.condition = which; if_true; if_false } = Branches.draw ctx env gen in
   (* Both functions have the type that the first use of the parameter decides. *)
   let { Params.name = param; param_ty; argument }, (second_body, first_body) =
     value_param ctx env gen (fun body_env ->
-      let second_body = expr body_env ty in
-      second_body, expr body_env ty)
+      let second_body = expr (Branches.only_in if_false body_env) ty in
+      second_body, expr (Branches.only_in if_true body_env) ty)
   in
-  let env = closure env in
-  let instance body =
-    let k_expr = expr env ty in
+  let instance branch body =
+    let k_expr = expr (closure branch) ty in
     let body = Used_params.all ctx ty [ param, param_ty ] body in
     [%string
       "(module struct let k = %{k_expr} let f (%{param} : %{param_ty#Ty}) : %{ty#Ty} = \
        %{body} end : %{signature}.S)"]
   in
-  let second = instance second_body in
-  let first = instance first_body in
-  let { Branches.condition = which; _ } = Branches.draw ctx env gen in
+  let second = instance if_false second_body in
+  let first = instance if_true first_body in
   let selected = [%string "%{unpacked}.f %{argument}"] in
   let selected =
     if without_dead_code ()

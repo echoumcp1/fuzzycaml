@@ -99,10 +99,18 @@ let witness_match ctx env ty gen =
     List.mapi (fun i t -> [%string "| %{constructor i} : %{t#Ty} w"]) witness_tys
     @ if polymorphic then [ "| Wany : 'a w" ] else []
   in
+  (* In a program without dead code, some calls use [Wany] and others the known
+     witness. *)
+  let use_any =
+    if polymorphic && without_dead_code () then Some (Branches.draw ctx env gen) else None
+  in
+  let known_env =
+    Option.fold use_any ~none:env ~some:(fun { Branches.if_false; _ } -> if_false)
+  in
   let branches =
     List.mapi
       (fun i t ->
-         let body = gen.expr (bind (bind (closure env) x t) n Int) (wrap t) in
+         let body = gen.expr (bind (bind (closure known_env) x t) n Int) (wrap t) in
          [%string "| %{constructor i} -> %{body}"])
       witness_tys
     @ if polymorphic then [ [%string "| Wany -> %{generic x n}"] ] else []
@@ -117,13 +125,9 @@ let witness_match ctx env ty gen =
   let witness =
     let known = [%string "%{m}.%{constructor index}"] in
     let any = [%string "%{m}.Wany"] in
-    if polymorphic && without_dead_code ()
-    then (
-      let { Branches.condition; _ } = Branches.draw ctx env gen in
-      [%string "(if %{condition} then %{any} else %{known})"])
-    else if polymorphic && flip ctx
-    then any
-    else known
+    match use_any with
+    | Some { condition; _ } -> [%string "(if %{condition} then %{any} else %{known})"]
+    | None -> if polymorphic && flip ctx then any else known
   in
   let constructors = String.concat " " constructors in
   let branches = String.concat " " branches in

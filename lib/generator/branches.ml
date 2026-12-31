@@ -197,6 +197,14 @@ let with_path env path reaching condition =
   }
 ;;
 
+(* [env] for code that only the calls of [branch] reach. *)
+let only_in branch env =
+  let varying (name, var) =
+    name, Option.value (List.assoc_opt name branch.varying) ~default:var
+  in
+  { env with path = branch.path; varying = List.map varying env.varying }
+;;
+
 let mark_decides ctx name =
   Hashtbl.replace ctx.used name ();
   Hashtbl.replace ctx.decides name ()

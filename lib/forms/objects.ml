@@ -15,13 +15,15 @@ let objects ctx env ty gen =
   let step_arg = fresh ctx "n" in
   let parent_result = fresh ctx "s" in
   let env = capturable env in
+  let { Branches.condition = use_subclass; if_true = subclass_env; _ } =
+    Branches.draw ctx env gen
+  in
   let get = expr (bind env field ty) ty in
   let step = expr (bind (bind env field ty) step_arg ty) ty in
-  let get2 = expr (bind (bind env field ty) parent_result ty) ty in
+  let get2 = expr (bind (bind subclass_env field ty) parent_result ty) ty in
   let init = expr env ty in
   let arg = expr env ty in
   let arg2 = expr env ty in
-  let { Branches.condition = use_subclass; _ } = Branches.draw ctx env gen in
   let t = show_ty ty in
   [%string
     "(let module %{module_} = struct class c (i : %{t}) = object (self) val mutable \
