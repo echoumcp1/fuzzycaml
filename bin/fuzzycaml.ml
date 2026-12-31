@@ -40,6 +40,37 @@ let rec shrink_fully dir round =
   | _ -> shrink_fully dir round
 ;;
 
+(* Runs [test] on [settings.test_cases] programs that contain the forms of FUZZYCAML_FORMS.
+   Hegel ends a run when it has rejected some hundred programs, so a rare form needs more
+   than one run. *)
+let run_with_forms ~(settings : Settings.t) run =
+  let max_empty_runs = 20 in
+  let rec go round ~left ~empty =
+    let before = !Form.programs_kept in
+    let seed = Option.map (fun seed -> Hashtbl.hash (seed, round)) settings.seed in
+    (try
+       run
+         { settings with
+           test_cases = left
+         ; seed = (if round = 0 then settings.seed else seed)
+         }
+     with
+     | Failure message when String.starts_with ~prefix:"Unsatisfiable" message -> ());
+    let kept = !Form.programs_kept - before in
+    let empty = if kept = 0 then empty + 1 else 0 in
+    if empty = max_empty_runs
+    then
+      failwith
+        (Printf.sprintf
+           "FUZZYCAML_FORMS: %d runs in a row generated no program with these forms"
+           max_empty_runs);
+    if kept < left then go (round + 1) ~left:(left - kept) ~empty
+  in
+  if Lazy.force Form.required = [] || not (List.mem Settings.Generate settings.phases)
+  then run settings
+  else go 0 ~left:settings.test_cases ~empty:0
+;;
+
 let () =
   let args = List.tl (Array.to_list Sys.argv) in
   let sample = List.mem "--sample" args in
@@ -63,7 +94,8 @@ let () =
   let defaults = Settings.create ~test_cases () in
   let settings =
     { defaults with
-      suppress_health_check = [ Too_slow; Test_cases_too_large; Large_initial_test_case ]
+      suppress_health_check =
+        [ Too_slow; Test_cases_too_large; Large_initial_test_case; Filter_too_much ]
     ; database =
         (match database with
          | Some dir -> Path dir
@@ -81,15 +113,17 @@ let () =
     let backends = discover ~ox in
     Config.available := probe backends;
     let effect_syntax = effect_syntax backends in
-    run_hegel_test ~settings (fun tc ->
-      print_endline
-        (Prelude.prune
-           (Draw.naming_choices tc (fun () -> Program.program ~ox ~effect_syntax tc)));
-      if !Config.props
-      then (
-        print_endline "(* ==== erased *)";
-        print_endline (Prelude.prune (Program.erased ~ox ~effect_syntax tc)));
-      print_endline "(* ---- *)"))
+    Form.check_available ~ox ~effect_syntax;
+    run_with_forms ~settings (fun settings ->
+      run_hegel_test ~settings (fun tc ->
+        print_endline
+          (Prelude.prune
+             (Draw.naming_choices tc (fun () -> Program.program ~ox ~effect_syntax tc)));
+        if !Config.props
+        then (
+          print_endline "(* ==== erased *)";
+          print_endline (Prelude.prune (Program.erased ~ox ~effect_syntax tc)));
+        print_endline "(* ---- *)")))
   else (
     let backends =
       if !Config.props
@@ -144,6 +178,7 @@ let () =
         !timeouts
         !rejected);
     let effect_syntax = effect_syntax backends in
+    Form.check_available ~ox ~effect_syntax;
     Printf.printf "effect syntax: %b\n%!" effect_syntax;
     let failure_blobs =
       match Sys.getenv_opt "FUZZYCAML_REPLAY" with
@@ -152,11 +187,12 @@ let () =
     in
     let run () =
       try
-        run_hegel_test
-          ~settings
-          ~database_key:"fuzzycaml"
-          ~failure_blobs
-          (check ~ox ~effect_syntax backends)
+        run_with_forms ~settings (fun settings ->
+          run_hegel_test
+            ~settings
+            ~database_key:"fuzzycaml"
+            ~failure_blobs
+            (check ~ox ~effect_syntax backends))
       with
       | exn ->
         save_script exn;

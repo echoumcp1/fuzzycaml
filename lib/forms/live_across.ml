@@ -263,5 +263,7 @@ let across ctx env ty gen =
 ;;
 
 let forms ctx env ty gen =
-  gate (ctx.live_across_chance > 0.) (boost [ (fun () -> across ctx env ty gen) ])
+  gate
+    (ctx.live_across_chance > 0.)
+    (boost [ form "live_across" (fun () -> across ctx env ty gen) ])
 ;;

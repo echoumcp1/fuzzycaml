@@ -54,6 +54,9 @@ let gate applicable forms =
   if applicable then forms else List.map (fun _ () -> raise Inapplicable) forms
 ;;
 
+(* The form called [name], whose code [build] generates. *)
+let form name build () = Form.mark name (build ())
+
 let choose ctx options =
   let rec go n =
     if n = 0 then invalid_arg "choose: no applicable form";

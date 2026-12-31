@@ -314,6 +314,6 @@ let polymorphic_variant ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if on "polymorphic_variants"
-     then [ (fun () -> polymorphic_variant ctx env ty gen) ]
+     then [ form "polymorphic_variant" (fun () -> polymorphic_variant ctx env ty gen) ]
      else [])
 ;;

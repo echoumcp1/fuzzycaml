@@ -344,15 +344,19 @@ let forms ctx env ty gen =
   then []
   else (
     let declares =
-      gate (can_show_mutable_vars env ty) [ (fun () -> declare ctx env ty gen) ]
+      gate
+        (can_show_mutable_vars env ty)
+        [ form "mutable_variable" (fun () -> declare ctx env ty gen) ]
     in
     (* The program often drops the result of a function, and then a wrong mutable variable
        in it does not show. *)
     (if env.in_fun then declares else declares @ declares @ declares)
     @ gate
         (assignable_mutable_vars env <> [])
-        [ (fun () -> catch_raising_operation ctx env ty gen) ]
+        [ form "catch_raising_operation" (fun () ->
+            catch_raising_operation ctx env ty gen)
+        ]
     @ gate
         (on "exceptions" && assignable_mutable_vars env <> [] && not (restricted ty))
-        [ (fun () -> raise_with_payload ctx env ty gen) ])
+        [ form "raise_with_payload" (fun () -> raise_with_payload ctx env ty gen) ])
 ;;

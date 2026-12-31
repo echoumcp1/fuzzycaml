@@ -193,7 +193,12 @@ let rec body ctx env ty depth =
     computing
       [%string "(Effect.perform (%{constructor} %{expr (raising_operand_env env) arg}))"])
   else if performs_let
-  then computing (Effects.perform_let ctx env expr (pick ctx env.handled_effects) ty)
+  then
+    computing
+      (form
+         "perform"
+         (fun () -> Effects.perform_let ctx env expr (pick ctx env.handled_effects) ty)
+         ())
   else (
     let p_specific =
       match ty with
@@ -213,7 +218,9 @@ let rec body ctx env ty depth =
     in
     let other_form () =
       if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
-      then computing (Locals.local_binding ctx env ty gen)
+      then
+        computing
+          (form "local_binding" (fun () -> Locals.local_binding ctx env ty gen) ())
       else if flip ~p:p_specific ctx
       then computing (choose ctx (List.map (undo_requests env) (specific ctx env ty gen)))
       else (
@@ -229,7 +236,9 @@ let rec body ctx env ty depth =
     | _ :: _ when use_other && without_dead_code () && Branches.possible env ->
       (* This is not under [choose], so it needs another form if no calls take both
          branches. *)
-      (match undo_requests env (fun () -> ifthenelse ctx env ty gen) () with
+      (match
+         undo_requests env (form "ifthenelse" (fun () -> ifthenelse ctx env ty gen)) ()
+       with
        | code -> computing code
        | exception Inapplicable -> other_form ())
     | (var, var_ty) :: _ when use_other && not (without_dead_code ()) ->

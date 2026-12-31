@@ -140,13 +140,14 @@ let witness_match ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if first_order ty && on "gadt"
-     then [ (fun () -> [%string "(geval %{snd (gadt ctx env (Is ty) gen 3)})"]) ]
+     then
+       [ form "gadt" (fun () -> [%string "(geval %{snd (gadt ctx env (Is ty) gen 3)})"]) ]
      else [])
   @
   if on "gadt" && not (restricted ty)
   then (
     match ty with
     | (Array elem_ty | Option elem_ty) when restricted elem_ty -> []
-    | _ -> [ (fun () -> witness_match ctx env ty gen) ])
+    | _ -> [ form "witness_match" (fun () -> witness_match ctx env ty gen) ])
   else []
 ;;

@@ -34,6 +34,6 @@ let lazy_value ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "lazy"
-     then [ (fun () -> lazy_value ctx env ty gen) ]
+     then [ form "lazy" (fun () -> lazy_value ctx env ty gen) ]
      else [])
 ;;

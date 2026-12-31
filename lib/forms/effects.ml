@@ -297,21 +297,21 @@ let forms ctx env ty gen =
   boost
     (if available && on "deep"
      then
-       [ (fun () ->
+       [ form "deep_handler" (fun () ->
            with_rollback ctx env (fun restore -> handler ctx env ty gen ~restore))
        ]
      else [])
   @ boost
       (if available && on "shallow"
        then
-         [ (fun () ->
+         [ form "shallow_handler" (fun () ->
              with_rollback ctx env (fun restore -> shallow ctx env ty gen ~restore))
          ]
        else [])
   @ boost
       (if available && !effect_syntax_on && on "effect_syntax"
        then
-         [ (fun () ->
+         [ form "effect_pattern" (fun () ->
              with_rollback ctx env (fun restore -> effect_match ctx env ty gen ~restore))
          ]
        else [])

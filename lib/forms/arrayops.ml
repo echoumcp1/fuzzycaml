@@ -870,8 +870,12 @@ let forms ctx env ty gen =
   if on "arrayops" && not (restricted ty)
   then
     boost
-      ([ (fun () -> pipeline ctx env ty gen); (fun () -> polymorphic ctx env ty gen) ]
-       @ if ty = Float && !ox_mode then [ (fun () -> unboxed_floats ctx env gen) ] else []
-      )
+      ([ form "array_operations" (fun () -> pipeline ctx env ty gen)
+       ; form "polymorphic_array_operations" (fun () -> polymorphic ctx env ty gen)
+       ]
+       @
+       if ty = Float && !ox_mode
+       then [ form "unboxed_float_array" (fun () -> unboxed_floats ctx env gen) ]
+       else [])
   else []
 ;;

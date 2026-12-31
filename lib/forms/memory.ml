@@ -294,16 +294,23 @@ let swappable = function
 ;;
 
 let forms ctx env ty gen =
-  let form container = [ (fun () -> accesses ctx env ty gen (container ctx env gen)) ] in
+  let access name container =
+    [ form name (fun () -> accesses ctx env ty gen (container ctx env gen)) ]
+  in
   let loaded = is_accessed ty in
   if not !ox_mode
   then []
   else
     (if on "memory" && swappable ty
-     then [ (fun () -> byte_swap ty (gen.expr env ty)) ]
+     then [ form "byte_swap" (fun () -> byte_swap ty (gen.expr env ty)) ]
      else [])
     @ boost
-        ((if on "memory" && (loaded || ty = String) then form bytes else [])
-         @ (if on "memory" && loaded then form string else [])
-         @ if on "bigstrings" && (loaded || ty = String) then form bigstring else [])
+        ((if on "memory" && (loaded || ty = String)
+          then access "bytes_access" bytes
+          else [])
+         @ (if on "memory" && loaded then access "string_access" string else [])
+         @
+         if on "bigstrings" && (loaded || ty = String)
+         then access "bigstring_access" bigstring
+         else [])
 ;;

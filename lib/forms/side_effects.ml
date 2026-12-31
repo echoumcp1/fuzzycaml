@@ -104,6 +104,6 @@ let forms ctx env ty gen =
      then
        gate
          ((not (handles_exit env)) && (not env.in_fun) && env.handled_effects = [])
-         (effectful ctx env ty gen)
+         (List.map (form "side_effect") (effectful ctx env ty gen))
      else [])
 ;;

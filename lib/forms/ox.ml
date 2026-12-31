@@ -8,7 +8,7 @@ let unboxed_and_mutable ctx env ty gen =
   let expr = gen.expr in
   (if on "unboxed_tuples"
    then
-     [ (fun () ->
+     [ form "unboxed_tuple" (fun () ->
          let unboxed_tuples =
            candidates ctx env (function
              | Unboxed_tuple component_tys as t when List.mem ty component_tys -> Some t
@@ -39,7 +39,7 @@ let unboxed_and_mutable ctx env ty gen =
    else [])
   @ (if on "or_null"
      then
-       [ (fun () ->
+       [ form "or_null_match" (fun () ->
            let nulls =
              candidates ctx env (function
                | Or_null _ as t -> Some t
@@ -82,7 +82,7 @@ let unboxed_and_mutable ctx env ty gen =
     | Named decl -> on "layouts" || not !Declared.unboxed_records.(decl)
     | _ -> true
   then
-    [ (fun () ->
+    [ form "let_mutable" (fun () ->
         let mutable_var = new_mutable_var ctx ty ~let_mutable:true in
         let loop_var = fresh ctx "i" in
         (* The loop overwrites the mutable variable after each step, so an assignment to
@@ -192,15 +192,15 @@ let block_indices ctx env ty gen =
          then None
          else
            Some
-             (fun () ->
-               let record = fresh ctx "r" in
-               let record_expr = expr env (Named path.decl) in
-               let module_ = if path.is_mutable then "Idx_mut" else "Idx_imm" in
-               ox_syntax
-                 [%string
-                   "(let %{record} = %{record_expr} in Stdlib_stable.%{module_}.get \
-                    %{record} %{index path})"]
-                 [%string "(%{record_expr})%{access path}"]))
+             (form "block_index_get" (fun () ->
+                let record = fresh ctx "r" in
+                let record_expr = expr env (Named path.decl) in
+                let module_ = if path.is_mutable then "Idx_mut" else "Idx_imm" in
+                ox_syntax
+                  [%string
+                    "(let %{record} = %{record_expr} in Stdlib_stable.%{module_}.get \
+                     %{record} %{index path})"]
+                  [%string "(%{record_expr})%{access path}"])))
       (paths ctx)
   in
   let writes =
@@ -210,31 +210,31 @@ let block_indices ctx env ty gen =
          then None
          else
            Some
-             (fun () ->
-               let record = fresh ctx "r" in
-               let value = fresh ctx "v" in
-               let record_expr = fresh_record ctx env gen path.decl in
-               let value_expr = expr env ty in
-               let write =
-                 ox_syntax
-                   [%string "Stdlib_stable.Idx_mut.set %{record} %{index path} %{value}"]
-                   (erased_write record path value)
-               in
-               let read =
-                 ox_syntax
-                   [%string "Stdlib_stable.Idx_mut.get %{record} %{index path}"]
-                   [%string "%{record}%{access path}"]
-               in
-               [%string
-                 "(let %{record} = %{record_expr} in let %{value} : %{ty#Ty} = \
-                  %{value_expr} in %{write}; %{read})"]))
+             (form "block_index_set" (fun () ->
+                let record = fresh ctx "r" in
+                let value = fresh ctx "v" in
+                let record_expr = fresh_record ctx env gen path.decl in
+                let value_expr = expr env ty in
+                let write =
+                  ox_syntax
+                    [%string "Stdlib_stable.Idx_mut.set %{record} %{index path} %{value}"]
+                    (erased_write record path value)
+                in
+                let read =
+                  ox_syntax
+                    [%string "Stdlib_stable.Idx_mut.get %{record} %{index path}"]
+                    [%string "%{record}%{access path}"]
+                in
+                [%string
+                  "(let %{record} = %{record_expr} in let %{value} : %{ty#Ty} = \
+                   %{value_expr} in %{write}; %{read})"])))
       (paths ctx)
   in
   let elements =
     if not (indexable_elem ctx ty)
     then []
     else
-      [ (fun () ->
+      [ form "array_index_get" (fun () ->
           let array = fresh ctx "a" in
           let array_expr = expr env (Array ty) in
           let position =
@@ -296,32 +296,32 @@ let addresses ctx env ty gen =
          then None
          else
            Some
-             (fun () ->
-               let record = fresh ctx "r" in
-               let write = path.is_mutable && flip ctx in
-               let record_expr =
-                 if write
-                 then fresh_record ctx env gen path.decl
-                 else expr env (Named path.decl)
-               in
-               let module_ = if path.is_mutable then "Addr" else "Addr_imm" in
-               let body =
-                 through
-                   ~is_mutable:path.is_mutable
-                   ~write
-                   ~address:
-                     [%string "Stdlib_stable.%{module_}.of_idx %{record} %{index path}"]
-                   ~erased_write:(erased_write record path)
-                   ~erased_read:[%string "%{record}%{access path}"]
-               in
-               [%string "(let %{record} = %{record_expr} in %{body})"]))
+             (form "field_address" (fun () ->
+                let record = fresh ctx "r" in
+                let write = path.is_mutable && flip ctx in
+                let record_expr =
+                  if write
+                  then fresh_record ctx env gen path.decl
+                  else expr env (Named path.decl)
+                in
+                let module_ = if path.is_mutable then "Addr" else "Addr_imm" in
+                let body =
+                  through
+                    ~is_mutable:path.is_mutable
+                    ~write
+                    ~address:
+                      [%string "Stdlib_stable.%{module_}.of_idx %{record} %{index path}"]
+                    ~erased_write:(erased_write record path)
+                    ~erased_read:[%string "%{record}%{access path}"]
+                in
+                [%string "(let %{record} = %{record_expr} in %{body})"])))
       (paths ctx)
   in
   let elements =
     if not (mutable_pattern && indexable_elem ctx ty)
     then []
     else
-      [ (fun () ->
+      [ form "element_address" (fun () ->
           let array = fresh ctx "a" in
           let position = fresh ctx "i" in
           let write = flip ctx in

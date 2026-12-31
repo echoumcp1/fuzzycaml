@@ -37,6 +37,6 @@ let objects ctx env ty gen =
 let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "objects"
-     then [ (fun () -> objects ctx env ty gen) ]
+     then [ form "object" (fun () -> objects ctx env ty gen) ]
      else [])
 ;;

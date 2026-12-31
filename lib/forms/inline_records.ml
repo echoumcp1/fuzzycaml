@@ -115,8 +115,15 @@ let forms ctx env ty gen =
       List.filter (fun constructor -> Named constructor.decl = ty) copyable
     in
     boost
-      (gate (writable <> []) [ (fun () -> write ctx env ty gen writable) ]
-       @ gate (copyable <> []) [ (fun () -> bound_copy ctx env ty gen copyable) ]
-       @ List.map (fun constructor () -> copy ctx env gen constructor) copyable_here))
+      (gate
+         (writable <> [])
+         [ form "inline_record_write" (fun () -> write ctx env ty gen writable) ]
+       @ gate
+           (copyable <> [])
+           [ form "inline_record_copy" (fun () -> bound_copy ctx env ty gen copyable) ]
+       @ List.map
+           (fun constructor ->
+              form "inline_record_copy" (fun () -> copy ctx env gen constructor))
+           copyable_here))
   else []
 ;;
