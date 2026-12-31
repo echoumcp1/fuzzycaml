@@ -122,12 +122,12 @@ let int_value ctx num_ty =
 ;;
 
 let literal_suffix = function
-  | Num I8 | Unboxed UInt8 -> "s"
-  | Num I16 | Unboxed UInt16 -> "S"
-  | Num I32 | Unboxed UInt32 -> "l"
-  | Num Nat | Unboxed UNativeint -> "n"
-  | Int64 | Unboxed UInt64 -> "L"
-  | Unboxed UInt -> ox_syntax "m" ""
+  | Num Int8 | Unboxed Int8_u -> "s"
+  | Num Int16 | Unboxed Int16_u -> "S"
+  | Num Int32 | Unboxed Int32_u -> "l"
+  | Num Nativeint | Unboxed Nativeint_u -> "n"
+  | Int64 | Unboxed Int64_u -> "L"
+  | Unboxed Int_u -> ox_syntax "m" ""
   | _ -> ""
 ;;
 
@@ -137,7 +137,7 @@ let num_literal ctx num_ty =
      conversion. *)
   let boxed num_ty value =
     match num_ty with
-    | Num ((I8 | I16) as small) when !erase ->
+    | Num ((Int8 | Int16) as small) when !erase ->
       [%string "(%{num_module (Num small)}.of_int %{paren (Int64.to_string value)})"]
     | _ -> paren (Int64.to_string value ^ literal_suffix num_ty)
   in
@@ -149,10 +149,10 @@ let num_literal ctx num_ty =
       ]
   in
   match num_ty with
-  | Num F32 -> float32_literal ()
-  | Unboxed UFloat32 -> convert (Num F32) num_ty (float32_literal ())
-  | Unboxed UFloat -> convert Float num_ty (float_literal ctx)
-  | Unboxed UInt -> convert Int num_ty (paren (Int64.to_string (int_value ())))
+  | Num Float32 -> float32_literal ()
+  | Unboxed Float32_u -> convert (Num Float32) num_ty (float32_literal ())
+  | Unboxed Float_u -> convert Float num_ty (float_literal ctx)
+  | Unboxed Int_u -> convert Int num_ty (paren (Int64.to_string (int_value ())))
   | Num _ ->
     let value = int_value () in
     boxed num_ty value
@@ -199,7 +199,7 @@ let string_value ctx =
 ;;
 
 let this x = "(" ^ this_constructor () ^ " " ^ x ^ ")"
-let urecord fields = unboxed_hash () ^ "{ " ^ fields ^ " }"
+let unboxed_record fields = unboxed_hash () ^ "{ " ^ fields ^ " }"
 
 let nonzero64 ctx =
   choose
@@ -243,7 +243,7 @@ let rec literal ctx ty =
   | Float -> float_literal ctx
   | Char -> Printf.sprintf "%C" (char_value ctx)
   | Int64 -> int64_literal ctx
-  | Str -> Printf.sprintf "%S" (string_value ctx)
+  | String -> Printf.sprintf "%S" (string_value ctx)
   | List elem_ty ->
     choose
       ctx
@@ -262,7 +262,7 @@ let rec literal ctx ty =
       "(fun (x : %{first#Ty}) -> if Hashtbl.hash x land 1 = 0 then %{literal ctx second} \
        else %{literal ctx second})"]
   | Arrow (first, second) -> [%string "(fun (_ : %{first#Ty}) -> %{literal ctx second})"]
-  | Unboxed UFloat ->
+  | Unboxed Float_u ->
     choose
       ctx
       [ (fun () -> ox_syntax "#0." "0.")
@@ -271,12 +271,12 @@ let rec literal ctx ty =
       ; (fun () -> [%string "(unbox_float %{float_literal ctx})"])
       ]
   | Num _ | Unboxed _ -> num_literal ctx ty
-  | UBool -> ubool (flip ctx)
-  | UUnit -> uunit ()
-  | UTuple ts -> utuple (List.map (literal ctx) ts)
+  | Unboxed_bool -> unboxed_bool (flip ctx)
+  | Unboxed_unit -> unboxed_unit ()
+  | Unboxed_tuple ts -> unboxed_tuple (List.map (literal ctx) ts)
   | Or_null elem_ty ->
     if flip ctx then this (literal ctx elem_ty) else null_constructor ()
-  | Arr elem_ty ->
+  | Array elem_ty ->
     let elems =
       String.concat "; " (List.init (int_in ctx 1 3) (fun _ -> literal ctx elem_ty))
     in
@@ -287,7 +287,7 @@ let rec literal ctx ty =
      | Variant constrs ->
        let constructor, args = pick ctx constrs in
        construct constructor (List.map (literal ctx) args)
-     | URecord fields -> urecord (field_values (literal ctx) fields))
+     | Record_unboxed_product fields -> unboxed_record (field_values (literal ctx) fields))
 
 and construct constructor = function
   | [] -> constructor
@@ -312,15 +312,17 @@ let record_values ctx value fields =
    built around it. *)
 let rec raise_at ctx ty =
   match ty with
-  | Unboxed UFloat -> "(unbox_float (raise Exit))"
+  | Unboxed Float_u -> "(unbox_float (raise Exit))"
   | Unboxed _ -> convert (boxed_of ty) ty "(raise Exit)"
-  | UBool -> [%string "(if raise Exit then %{ubool true} else %{ubool false})"]
-  | UUnit -> [%string "(match raise Exit with () -> %{uunit ()})"]
-  | UTuple ts -> utuple (List.map (raise_at ctx) ts)
+  | Unboxed_bool ->
+    [%string "(if raise Exit then %{unboxed_bool true} else %{unboxed_bool false})"]
+  | Unboxed_unit -> [%string "(match raise Exit with () -> %{unboxed_unit ()})"]
+  | Unboxed_tuple ts -> unboxed_tuple (List.map (raise_at ctx) ts)
   | Or_null _ -> this "(raise Exit)"
   | Named i ->
     (match ctx.decls.(i) with
-     | URecord fields -> urecord (field_values (raise_at ctx) fields)
+     | Record_unboxed_product fields ->
+       unboxed_record (field_values (raise_at ctx) fields)
      | _ -> "(raise Exit)")
   | _ -> "(raise Exit)"
 ;;

@@ -4,7 +4,7 @@ open Ctx
 open Gen_ty
 open Env
 
-let local_exn ctx env ty gen =
+let letexception ctx env ty gen =
   let expr = gen.expr in
   let exn = fresh ctx "X" in
   let thrower = fresh ctx "th" in
@@ -212,14 +212,15 @@ let raise_declared ctx env ty gen =
 
 let forms ctx env ty gen =
   let value = not (restricted ty) in
-  boost (if value && on "exns" then [ (fun () -> local_exn ctx env ty gen) ] else [])
+  boost
+    (if value && on "exceptions" then [ (fun () -> letexception ctx env ty gen) ] else [])
   @ gate
-      (value && on "exns" && savable ctx <> [])
+      (value && on "exceptions" && savable ctx <> [])
       [ (fun () ->
           with_rollback ctx env (fun restore -> saved_read ctx env ty gen ~restore))
       ]
   @ boost
       (gate
-         (value && on "exns" && exception_types ctx <> [])
+         (value && on "exceptions" && exception_types ctx <> [])
          [ (fun () -> raise_declared ctx env ty gen) ])
 ;;

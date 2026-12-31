@@ -16,7 +16,7 @@ let value_param ctx env gen body =
 ;;
 
 (* A local functor applied to two arguments. *)
-let functor_app ctx env ty gen =
+let functor_application ctx env ty gen =
   let expr = gen.expr in
   (* Fresh names from "F" would include F32, a module the prelude defines. *)
   let functor_ = fresh ctx "Fn" in
@@ -46,7 +46,7 @@ let functor_app ctx env ty gen =
 ;;
 
 (* A first-class module chosen at run time and unpacked. *)
-let first_class ctx env ty gen =
+let first_class_module ctx env ty gen =
   let expr = gen.expr in
   let signature = fresh ctx "S" in
   let unpacked = fresh ctx "Y" in
@@ -84,6 +84,8 @@ let forms ctx env ty gen =
   boost
     (if (not (restricted ty)) && on "functors"
      then
-       [ (fun () -> functor_app ctx env ty gen); (fun () -> first_class ctx env ty gen) ]
+       [ (fun () -> functor_application ctx env ty gen)
+       ; (fun () -> first_class_module ctx env ty gen)
+       ]
      else [])
 ;;

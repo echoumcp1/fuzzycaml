@@ -437,7 +437,7 @@ let fresh_record ctx env gen decl =
   match ctx.decls.(decl) with
   | Record fields ->
     [%string "({ %{Literal.record_values ctx (gen.expr env) fields} } : t%{decl#Int})"]
-  | URecord _ | Variant _ -> invalid_arg "fresh_record"
+  | Record_unboxed_product _ | Variant _ -> invalid_arg "fresh_record"
 ;;
 
 let mutable_records ctx =
@@ -448,7 +448,7 @@ let mutable_records ctx =
          (match List.filter (fun (field : record_field) -> field.is_mutable) fields with
           | [] -> None
           | mutable_fields -> Some (decl, mutable_fields))
-       | URecord _ | Variant _ -> None)
+       | Record_unboxed_product _ | Variant _ -> None)
     (indexed_decls ctx)
 ;;
 

@@ -55,9 +55,9 @@ let int_forms ctx env gen =
         let first, second = same_first_order ctx env gen in
         [%string "(sgn (compare %{first} %{second}))"])
     ; call env gen "Bool.to_int" [ Bool ]
-    ; call env gen "String.length" [ Str ]
-    ; call env gen "Hashtbl.hash" [ Str ]
-    ; (fun () -> [%string "(sgn (String.compare %{expr env Str} %{expr env Str}))"])
+    ; call env gen "String.length" [ String ]
+    ; call env gen "Hashtbl.hash" [ String ]
+    ; (fun () -> [%string "(sgn (String.compare %{expr env String} %{expr env String}))"])
     ; (fun () -> Strings.string_load ctx env Int expr)
     ; call env gen "Char.code" [ Char ]
     ; call env gen "Int64.to_int" [ Int64 ]
@@ -83,7 +83,9 @@ let int_forms ctx env gen =
 ;;
 
 let mapped_bool env gen ~from_ty ~if_true ~if_false () =
-  let pattern value = if from_ty = UBool then ubool value else string_of_bool value in
+  let pattern value =
+    if from_ty = Unboxed_bool then unboxed_bool value else string_of_bool value
+  in
   [%string
     "(match %{gen.expr env from_ty} with %{pattern true} -> %{if_true} | %{pattern \
      false} -> %{if_false})"]
@@ -95,15 +97,16 @@ let bool_forms ctx env gen =
   ; binary env gen "&&" Bool
   ; binary env gen "||" Bool
   ; call env gen "Float.is_integer" [ Float ]
-  ; call env gen "String.equal" [ Str; Str ]
-  ; call env gen "String.contains" [ Str; Char ]
-  ; (fun () -> [%string "(String.starts_with ~prefix:%{expr env Str} %{expr env Str})"])
+  ; call env gen "String.equal" [ String; String ]
+  ; call env gen "String.contains" [ String; Char ]
+  ; (fun () ->
+      [%string "(String.starts_with ~prefix:%{expr env String} %{expr env String})"])
   ]
   @ (if !ox_mode && on "numbers"
      then [ (fun () -> Numbers.num_compare ctx env gen) ]
      else [])
-  @ (if !ox_mode && on "ubools"
-     then [ mapped_bool env gen ~from_ty:UBool ~if_true:"true" ~if_false:"false" ]
+  @ (if !ox_mode && on "unboxed_bools"
+     then [ mapped_bool env gen ~from_ty:Unboxed_bool ~if_true:"true" ~if_false:"false" ]
      else [])
   @ List.map
       (fun op () ->
@@ -199,16 +202,16 @@ let int64_forms ctx env gen =
 
 let string_forms ctx env gen =
   let expr = gen.expr in
-  [ binary env gen "^" Str
-  ; call env gen "ssub" [ Str; Int; Int ]
+  [ binary env gen "^" String
+  ; call env gen "ssub" [ String; Int; Int ]
   ; call env gen "string_of_int" [ Int ]
   ; call env gen "Int64.to_string" [ Int64 ]
-  ; call env gen "String.uppercase_ascii" [ Str ]
-  ; call env gen "String.escaped" [ Str ]
-  ; call env gen "String.trim" [ Str ]
+  ; call env gen "String.uppercase_ascii" [ String ]
+  ; call env gen "String.escaped" [ String ]
+  ; call env gen "String.trim" [ String ]
   ; call env gen "(String.make 1)" [ Char ]
   ; (fun () -> [%string "(String.make (%{expr env Int} land 7) %{expr env Char})"])
-  ; (fun () -> [%string "(String.concat %{expr env Str} %{expr env (List Str)})"])
+  ; (fun () -> [%string "(String.concat %{expr env String} %{expr env (List String)})"])
   ; (fun () ->
       let loop_var = fresh ctx "i" in
       let length = Counts.draw ~mask:7 ~from:0 in
@@ -221,7 +224,7 @@ let string_forms ctx env gen =
          %{char_expr}))"])
   ; (fun () ->
       let char_var = fresh ctx "c" in
-      let string_var = expr env Str in
+      let string_var = expr env String in
       let string_var =
         if without_dead_code ()
         then [%string "(String.make 1 %{literal ctx Char} ^ %{string_var})"]
@@ -240,7 +243,7 @@ let string_forms ctx env gen =
       let char_expr = expr loop_env Char in
       let position = expr loop_env Int in
       [%string
-        "(let %{buffer} = Bytes.of_string %{expr env Str} in for %{loop_var} = 0 to \
+        "(let %{buffer} = Bytes.of_string %{expr env String} in for %{loop_var} = 0 to \
          %{last.count (expr env Int)} do if Bytes.length %{buffer} > 0 then \
          Bytes.unsafe_set %{buffer} ((%{position} land max_int) mod Bytes.length \
          %{buffer}) %{char_expr} done; Bytes.to_string %{buffer})"])
@@ -249,7 +252,7 @@ let string_forms ctx env gen =
       let loop_var = fresh ctx "i" in
       let loop_env = bind_varying env loop_var Int in
       let char_expr = expr loop_env Char in
-      let str_expr = expr loop_env Str in
+      let str_expr = expr loop_env String in
       let count_expr = expr env Int in
       (* At most two copies of the string: inside a recursion of up to 15 steps that
          feeds it back, more copies grow it past any memory. *)
@@ -296,7 +299,7 @@ let string_forms ctx env gen =
         else store
       in
       [%string
-        "(let %{string_var} = %{expr env Str} in let %{buffer} = Bytes.of_string \
+        "(let %{string_var} = %{expr env String} in let %{buffer} = Bytes.of_string \
          (%{string_var} ^ \"\\001\\002\\003\\004\\005\\006\\007\\008\") in %{store}; \
          Bytes.to_string %{buffer})"])
   ]
@@ -343,7 +346,7 @@ let array_forms ctx env ty gen elem_ty =
          Invalid_argument _ -> ()); %{array_var})"])
   ]
   @ (match elem_ty with
-     | Arr inner_ty ->
+     | Array inner_ty ->
        [ (fun () ->
            let loop_var = fresh ctx "i" in
            let elem_expr =
@@ -478,12 +481,12 @@ let option_forms ctx env gen content_ty =
 let named_forms ctx env ty gen decl =
   let expr = gen.expr in
   match ctx.decls.(decl) with
-  | URecord fields ->
+  | Record_unboxed_product fields ->
     let field_values_expr () = field_values (expr env) fields in
-    [ (fun () -> urecord (field_values_expr ()))
+    [ (fun () -> unboxed_record (field_values_expr ()))
     ; (fun () ->
         let field, field_ty = pick ctx fields in
-        urecord [%string "%{expr env ty} with %{field} = %{expr env field_ty}"])
+        unboxed_record [%string "%{expr env ty} with %{field} = %{expr env field_ty}"])
     ]
     @ List.filter_map
         (fun (boxed, unboxed) ->
@@ -500,7 +503,7 @@ let named_forms ctx env ty gen decl =
                  in
                  let fields = String.concat "; " (List.map copy_field fields) in
                  let boxed = expr env (Named boxed) in
-                 [%string "(let %{source} = %{boxed} in %{urecord fields})"]))
+                 [%string "(let %{source} = %{boxed} in %{unboxed_record fields})"]))
         !Declared.unboxed_versions
   | Variant constrs ->
     List.map (fun (c, args) () -> construct c (List.map (expr env) args)) constrs
@@ -569,19 +572,19 @@ let specific ctx env ty gen =
   | Float -> float_forms env gen
   | Char -> char_forms ctx env gen
   | Int64 -> int64_forms ctx env gen
-  | Str -> string_forms ctx env gen
-  | Unboxed UFloat -> unboxed_float_forms ctx env ty gen
+  | String -> string_forms ctx env gen
+  | Unboxed Float_u -> unboxed_float_forms ctx env ty gen
   | Num _ | Unboxed _ -> Numbers.num_ops ctx env ty gen
-  | UBool ->
-    let if_true = ubool true
-    and if_false = ubool false in
+  | Unboxed_bool ->
+    let if_true = unboxed_bool true
+    and if_false = unboxed_bool false in
     [ mapped_bool env gen ~from_ty:Bool ~if_true ~if_false
-    ; mapped_bool env gen ~from_ty:UBool ~if_true:if_false ~if_false:if_true
+    ; mapped_bool env gen ~from_ty:Unboxed_bool ~if_true:if_false ~if_false:if_true
     ]
-  | UUnit -> [ uunit ]
-  | UTuple ts -> [ (fun () -> utuple (List.map (expr env) ts)) ]
+  | Unboxed_unit -> [ unboxed_unit ]
+  | Unboxed_tuple ts -> [ (fun () -> unboxed_tuple (List.map (expr env) ts)) ]
   | Or_null t -> [ (fun () -> null_constructor ()); (fun () -> this (expr env t)) ]
-  | Arr t -> array_forms ctx env ty gen t
+  | Array t -> array_forms ctx env ty gen t
   | List t -> list_forms ctx env ty gen t
   | Option t -> option_forms ctx env gen t
   | Pair (a, b) -> [ (fun () -> [%string "(%{expr env a}, %{expr env b})"]) ]

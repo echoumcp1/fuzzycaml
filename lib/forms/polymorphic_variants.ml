@@ -180,7 +180,7 @@ let arms_for_each_tag ctx ty gen ~declare_type cases =
     | _ -> arm group)
 ;;
 
-let polyvariant ctx env ty gen =
+let polymorphic_variant ctx env ty gen =
   let tags = draw_tags ctx in
   let annotation =
     choose
@@ -312,5 +312,8 @@ let polyvariant ctx env ty gen =
 ;;
 
 let forms ctx env ty gen =
-  boost (if on "polyvariants" then [ (fun () -> polyvariant ctx env ty gen) ] else [])
+  boost
+    (if on "polymorphic_variants"
+     then [ (fun () -> polymorphic_variant ctx env ty gen) ]
+     else [])
 ;;

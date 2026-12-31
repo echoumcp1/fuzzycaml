@@ -22,7 +22,7 @@ let decl_names index decl =
   ::
   (match decl with
    | Record fields -> List.map (fun field -> field.name) fields
-   | URecord fields -> List.map fst fields
+   | Record_unboxed_product fields -> List.map fst fields
    | Variant constructors ->
      List.map (fun (constructor, _) -> without_backquote constructor) constructors)
 ;;
@@ -147,7 +147,7 @@ let declare ctx items decl =
        !Declared.not_first_order
        [| (match decl with
            | Record fields -> List.exists (fun field -> has_unboxed field.ty) fields
-           | URecord _ -> true
+           | Record_unboxed_product _ -> true
            | Variant constructors ->
              List.exists (fun (_, args) -> List.exists has_unboxed args) constructors)
        |];
@@ -155,13 +155,13 @@ let declare ctx items decl =
   := Array.append
        !Declared.unboxed_records
        [| (match decl with
-           | URecord _ -> true
+           | Record_unboxed_product _ -> true
            | _ -> false)
        |];
   let held_types =
     match decl with
     | Record fields -> List.map (fun field -> field.ty) fields
-    | URecord fields -> List.map snd fields
+    | Record_unboxed_product fields -> List.map snd fields
     | Variant constructors -> List.concat_map snd constructors
   in
   Declared.unmarshalable
@@ -175,7 +175,7 @@ let declare ctx items decl =
       (fun parent ->
          match ctx.decls.(parent) with
          | Variant constructors -> parent, constructors
-         | Record _ | URecord _ -> assert false)
+         | Record _ | Record_unboxed_product _ -> assert false)
       (List.assoc_opt index !Declared.extended_variants)
   in
   add_item items ~names:(decl_names index decl) (declaration ?parent index decl);
@@ -187,18 +187,18 @@ let maybe_split ctx items =
 ;;
 
 let declare_types ctx items ~ox =
-  let urecords = ox && on "urecords" in
+  let unboxed_records = ox && on "unboxed_records" in
   ignore
   @@ repeat ctx 0 4 (fun _ ->
     maybe_split ctx items;
     (* Declared first, so the record below may hold it. *)
-    if urecords && flip ~p:0.3 ctx
+    if unboxed_records && flip ~p:0.3 ctx
     then
       ignore
         (declare
            ctx
            items
-           (URecord
+           (Record_unboxed_product
               (List.init (int_in ctx 1 3) (fun _ ->
                  ( fresh ctx "uf"
                  , match decode ctx { all_types with depth = 1 } with
@@ -208,12 +208,14 @@ let declare_types ctx items ~ox =
     let index = declare ctx items decl in
     match decl with
     (* An unboxed record holds at most 254 values. *)
-    | Record fields when urecords && (not (Literal.big_record fields)) && flip ctx ->
+    | Record fields when unboxed_records && (not (Literal.big_record fields)) && flip ctx
+      ->
       let unboxed =
         declare
           ctx
           items
-          (URecord (List.map (fun field -> "u" ^ field.name, field.ty) fields))
+          (Record_unboxed_product
+             (List.map (fun field -> "u" ^ field.name, field.ty) fields))
       in
       Declared.unboxed_versions := (index, unboxed) :: !Declared.unboxed_versions
     | _ -> ())
@@ -332,7 +334,7 @@ let atomic_globals ctx items env =
 (* The functions that [Ty.convert] names. A conversion between two of these
    types is in the module of the earlier one. *)
 let conversion_definitions () =
-  let stdlib_order = [ Int64; Num Nat; Num I32; Float; Int ] in
+  let stdlib_order = [ Int64; Num Nativeint; Num Int32; Float; Int ] in
   let index ty = Option.get (List.find_index (( = ) ty) stdlib_order) in
   String.concat
     ""
@@ -424,7 +426,7 @@ let program ~ox ~effect_syntax tc =
   in
   let add_recursive_modules () =
     let ty = first_order_type ctx in
-    let group = Rec_modules.group ctx !env ty group_gen in
+    let group = Recursive_modules.group ctx !env ty group_gen in
     add_item items ~names:group.names group.items;
     add_value ty group.entry_call;
     List.iter
@@ -485,7 +487,7 @@ let program ~ox ~effect_syntax tc =
       if flip ~p:(0.7 *. ctx.live_across_chance) ctx
       then (
         let ty =
-          draw_ty ctx ~candidates:[ Int; Str; Float ] ~p:0.6 (Any first_order_types)
+          draw_ty ctx ~candidates:[ Int; String; Float ] ~p:0.6 (Any first_order_types)
         in
         let ty = if Live_across.can_show env ty then ty else Int in
         let handlers = Effects.forms ctx env ty gen in
@@ -796,7 +798,8 @@ let program ~ox ~effect_syntax tc =
       if without_dead_code ()
       then add_function_without_dead_code constant_match
       else add_constant_match ();
-    if flip ~p:(if on "rec_modules" then 0.15 else 0.) ctx then add_recursive_modules ();
+    if flip ~p:(if on "recursive_modules" then 0.15 else 0.) ctx
+    then add_recursive_modules ();
     if flip ~p:0.4 ctx && globals <> []
     then (
       let global = pick ctx globals in

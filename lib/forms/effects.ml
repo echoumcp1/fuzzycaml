@@ -90,7 +90,7 @@ let performing ?ty ctx { handled; body_env; raise_first; _ } gen =
       ty, Live_across.across ctx inner_env ty gen
     | Some ty -> ty, expr inner_env ty
     | None when live_across ->
-      let ty = pick ctx [ Int; Str; Float ] in
+      let ty = pick ctx [ Int; String; Float ] in
       ty, Live_across.across ctx inner_env ty gen
     | None -> computation ctx inner_env handled gen
   in

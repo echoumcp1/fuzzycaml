@@ -39,16 +39,16 @@ let float_constant ctx =
 (* OxCaml rejects float32 patterns. Small integer literals are an extension, and
    the erased program in props mode is compiled without extensions. *)
 let has_constants = function
-  | Num F32 | Unboxed UFloat32 -> false
-  | Num (I8 | I16) | Unboxed (UInt8 | UInt16) -> not !props
-  | Int | Char | Str | Float | Int64 | Num _ | Unboxed _ -> true
+  | Num Float32 | Unboxed Float32_u -> false
+  | Num (Int8 | Int16) | Unboxed (Int8_u | Int16_u) -> not !props
+  | Int | Char | String | Float | Int64 | Num _ | Unboxed _ -> true
   | _ -> false
 ;;
 
 let new_constant ctx = function
   | Int -> Integer (int_constant ctx)
   | Char -> Letter (char_value ctx)
-  | Str -> Text (string_value ctx)
+  | String -> Text (string_value ctx)
   | ty when is_float ty -> Real (float_constant ctx)
   | ty -> Integer (int_value ctx ty)
 ;;
@@ -280,7 +280,7 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
   let structural =
     match ty with
     | Bool -> [ (fun () -> exactly "true"); (fun () -> exactly "false") ]
-    | (Int | Char | Str | Float | Int64 | Num _ | Unboxed _) when has_constants ty ->
+    | (Int | Char | String | Float | Int64 | Num _ | Unboxed _) when has_constants ty ->
       let one ?repeats () =
         exactly (show_constant ty (constant ?repeats ctx constants ty))
       in
@@ -293,8 +293,8 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
           either (repeat ctx 2 max_length (fun _ -> one ~repeats:false ())))
       ]
       @ if ty = Char then [ (fun () -> char_range ctx) ] else []
-    | Int | Char | Str | Float | Int64 | Num _ | Unboxed _ | Arrow _ | Or_null _ -> []
-    | Arr elem_ty ->
+    | Int | Char | String | Float | Int64 | Num _ | Unboxed _ | Arrow _ | Or_null _ -> []
+    | Array elem_ty ->
       let array elems = [%string "[| %{String.concat \"; \" elems} |]"] in
       [ (fun () -> exactly "[||]")
       ; (fun () ->
@@ -309,9 +309,12 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
                 { example with value = hidden example.value })
           })
       ]
-    | UBool -> [ (fun () -> exactly (ubool true)); (fun () -> exactly (ubool false)) ]
-    | UUnit -> [ (fun () -> anything (uunit ()) []) ]
-    | UTuple tys -> [ (fun () -> combine (parts tys) utuple) ]
+    | Unboxed_bool ->
+      [ (fun () -> exactly (unboxed_bool true))
+      ; (fun () -> exactly (unboxed_bool false))
+      ]
+    | Unboxed_unit -> [ (fun () -> anything (unboxed_unit ()) []) ]
+    | Unboxed_tuple tys -> [ (fun () -> combine (parts tys) unboxed_tuple) ]
     | List elem_ty ->
       let list_of ~shape_of show tys () =
         combine ~shape_of (parts tys) (function
@@ -371,8 +374,8 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
                 }
               | _ -> drawn)
            constrs
-       | URecord fields ->
-         [ (fun () -> some_fields fields (subset ctx 4 fields) urecord) ])
+       | Record_unboxed_product fields ->
+         [ (fun () -> some_fields fields (subset ctx 4 fields) unboxed_record) ])
   in
   let either_of_two () =
     let first = same_place ~binds:false in

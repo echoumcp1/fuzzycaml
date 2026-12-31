@@ -21,7 +21,7 @@ let inline_constructors ctx =
                 (fun fields -> { decl; name; args; fields })
                 (inline_fields name args))
            constructors
-       | Record _ | URecord _ -> [])
+       | Record _ | Record_unboxed_product _ -> [])
     (indexed_decls ctx)
 ;;
 

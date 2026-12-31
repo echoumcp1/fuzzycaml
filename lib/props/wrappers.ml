@@ -10,7 +10,7 @@ let any_junk env shape gen = without_checks (fun () -> gen.of_shape (pure env) s
 let value ty = not (restricted ty)
 
 let float_width = function
-  | Num F32 | Unboxed UFloat32 -> 32
+  | Num Float32 | Unboxed Float32_u -> 32
   | _ -> 64
 ;;
 
@@ -91,7 +91,7 @@ let rec layer ctx env ty gen x =
                     }
                 else None)
              fields
-         | URecord fields ->
+         | Record_unboxed_product fields ->
            List.filter_map
              (fun (name, field_ty) ->
                 if field_ty = ty
@@ -116,7 +116,7 @@ let rec layer ctx env ty gen x =
                         else [])
                      args))
              constrs
-         | Record _ | URecord _ -> [])
+         | Record _ | Record_unboxed_product _ -> [])
       (indexed_decls ctx)
   in
   let wider_types = List.filter (lossless ty) numbers in
@@ -258,7 +258,7 @@ let rec layer ctx env ty gen x =
          (value ty
           ||
           match ty with
-          | Unboxed _ | UBool -> true
+          | Unboxed _ | Unboxed_bool -> true
           | _ -> false)
          [ (fun () ->
              let before = List.init (up_to 2) (fun _ -> junk env ty gen) in
@@ -376,7 +376,7 @@ let neutral ctx env ty gen s =
   let arrays =
     List.filter_map
       (function
-        | original, Arr elem_ty -> Some (original, elem_ty)
+        | original, Array elem_ty -> Some (original, elem_ty)
         | _ -> None)
       (without_lazies env.vars)
   in

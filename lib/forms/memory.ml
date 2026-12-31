@@ -28,9 +28,9 @@ let byte_swap ty value =
   let name =
     match ty with
     | Int -> "bswap16"
-    | Num I32 -> "bswap_int32"
+    | Num Int32 -> "bswap_int32"
     | Int64 -> "bswap_int64"
-    | Num Nat -> "bswap_native"
+    | Num Nativeint -> "bswap_native"
     | _ -> num_name ty ^ "_bswap"
   in
   let swap = primitive ty name [%string "%{ty#Ty} -> %{ty#Ty}"] in
@@ -42,11 +42,11 @@ let byte_swap ty value =
 let widths ~store = function
   | Int when !props -> [ "16" ]
   | Int -> if store then [ "8"; "16" ] else [ "16"; "i8"; "i16" ]
-  | Num I8 | Unboxed UInt8 -> [ (if store then "8" else "i8") ]
-  | Num I16 | Unboxed UInt16 -> [ (if store then "16" else "i16") ]
-  | Num I32 | Unboxed UInt32 -> [ "32" ]
-  | Num F32 | Unboxed UFloat32 -> [ "f32" ]
-  | Int64 | Unboxed UInt64 -> [ "64" ]
+  | Num Int8 | Unboxed Int8_u -> [ (if store then "8" else "i8") ]
+  | Num Int16 | Unboxed Int16_u -> [ (if store then "16" else "i16") ]
+  | Num Int32 | Unboxed Int32_u -> [ "32" ]
+  | Num Float32 | Unboxed Float32_u -> [ "f32" ]
+  | Int64 | Unboxed Int64_u -> [ "64" ]
   | _ -> []
 ;;
 
@@ -98,7 +98,7 @@ let index_type ctx =
         then
           List.map
             (fun number -> Unboxed number)
-            [ UInt8; UInt16; UInt32; UInt64; UNativeint ]
+            [ Int8_u; Int16_u; Int32_u; Int64_u; Nativeint_u ]
         else []))
   in
   if !erase then Int else ty
@@ -204,7 +204,7 @@ let accesses ctx env ty gen container =
   let steps = if container.writable then List.init (int_in ctx 0 2) step else [] in
   let result =
     match container.contents with
-    | Some contents when ty = Str -> contents memory
+    | Some contents when ty = String -> contents memory
     | _ -> load ctx env gen container memory first ty
   in
   [%string
@@ -216,7 +216,7 @@ let bytes ctx env gen =
     choose
       ctx
       [ (fun () ->
-          [%string "Bytes.of_string (%{gen.expr env Str} ^ \"0123456789abcdef\")"])
+          [%string "Bytes.of_string (%{gen.expr env String} ^ \"0123456789abcdef\")"])
       ; (fun () -> [%string "Bytes.make %{padding#Int} %{gen.expr env Char}"])
       ; (fun () ->
           let size = gen.expr env Int in
@@ -236,7 +236,7 @@ let string ctx env gen =
   let create () =
     choose
       ctx
-      [ (fun () -> [%string "(%{gen.expr env Str} ^ \"0123456789abcdef\")"])
+      [ (fun () -> [%string "(%{gen.expr env String} ^ \"0123456789abcdef\")"])
       ; (fun () ->
           Printf.sprintf "%S" (String.init 24 (fun _ -> Char.chr (int_in ctx 0 255))))
       ]
@@ -288,8 +288,8 @@ let bigstring ctx env gen =
 ;;
 
 let swappable = function
-  | Int | Int64 | Num (I8 | I16 | I32 | Nat) -> true
-  | Unboxed (UInt | UInt8 | UInt16 | UInt32 | UInt64 | UNativeint) -> true
+  | Int | Int64 | Num (Int8 | Int16 | Int32 | Nativeint) -> true
+  | Unboxed (Int_u | Int8_u | Int16_u | Int32_u | Int64_u | Nativeint_u) -> true
   | _ -> false
 ;;
 
@@ -303,7 +303,7 @@ let forms ctx env ty gen =
      then [ (fun () -> byte_swap ty (gen.expr env ty)) ]
      else [])
     @ boost
-        ((if on "memory" && (loaded || ty = Str) then form bytes else [])
+        ((if on "memory" && (loaded || ty = String) then form bytes else [])
          @ (if on "memory" && loaded then form string else [])
-         @ if on "bigstrings" && (loaded || ty = Str) then form bigstring else [])
+         @ if on "bigstrings" && (loaded || ty = String) then form bigstring else [])
 ;;

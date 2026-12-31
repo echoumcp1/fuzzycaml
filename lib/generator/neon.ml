@@ -3,30 +3,30 @@
    lanes with the same lane-wise semantics in the erased version. *)
 
 type vector =
-  | I8
-  | I16
-  | I32
+  | Int8
+  | Int16
+  | Int32
   | I64
-  | F32
+  | Float32
   | F64
 
-let all = [ I8; I16; I32; I64; F32; F64 ]
+let all = [ Int8; Int16; Int32; I64; Float32; F64 ]
 
 let native = function
-  | I8 -> "int8x16"
-  | I16 -> "int16x8"
-  | I32 -> "int32x4"
+  | Int8 -> "int8x16"
+  | Int16 -> "int16x8"
+  | Int32 -> "int32x4"
   | I64 -> "int64x2"
-  | F32 -> "float32x4"
+  | Float32 -> "float32x4"
   | F64 -> "float64x2"
 ;;
 
 let name vector = String.capitalize_ascii (native vector)
 
 let lanes = function
-  | I8 -> 16
-  | I16 -> 8
-  | I32 | F32 -> 4
+  | Int8 -> 16
+  | Int16 -> 8
+  | Int32 | Float32 -> 4
   | I64 | F64 -> 2
 ;;
 
@@ -34,9 +34,9 @@ let width vector = 128 / lanes vector
 
 (* The type of a lane outside the vector. *)
 let lane = function
-  | I8 | I16 | I32 -> Ty.Int
+  | Int8 | Int16 | Int32 -> Ty.Int
   | I64 -> Ty.Int64
-  | F32 | F64 -> Ty.Float
+  | Float32 | F64 -> Ty.Float
 ;;
 
 type shape =
@@ -160,7 +160,7 @@ let ops vector =
       ]
   in
   let floats =
-    let round = if vector = F32 then "r32" else "" in
+    let round = if vector = Float32 then "r32" else "" in
     [ "add", Binary, builtin_name "add", lanewise2 [%string "%{round} (x +. y)"]
     ; "sub", Binary, builtin_name "sub", lanewise2 [%string "%{round} (x -. y)"]
     ; "mul", Binary, builtin_name "mul", lanewise2 [%string "%{round} (x *. y)"]
@@ -196,27 +196,27 @@ let ops vector =
   let without names = List.filter (fun (op, _, _, _) -> not (List.mem op names)) in
   let table =
     match vector with
-    | I8 -> ints @ sat @ minmax @ narrow I16
-    | I16 ->
+    | Int8 -> ints @ sat @ minmax @ narrow Int16
+    | Int16 ->
       without [ "band"; "bor"; "bxor" ] ints
       @ sat
       @ minmax
       @ [ "mul", Binary, builtin_name "mul_low", lanewise2 "w (x * y)" ]
-      @ widen I8
-      @ narrow I32
-    | I32 ->
+      @ widen Int8
+      @ narrow Int32
+    | Int32 ->
       ints
       @ minmax
       @ [ "mul", Binary, builtin_name "mul_low", lanewise2 "w (x * y)"
         ; "bnot", Unary, builtin_name "bitwise_not", lanewise "lnot x"
         ; ( "cvtt"
-          , From_one F32
+          , From_one Float32
           , "caml_neon_cvtt_float32x4_to_int32x4"
           , lanewise "Int64.to_int (fsat 32 x)" )
         ]
-      @ widen I16
+      @ widen Int16
       @ narrow I64
-      @ fcmp F32
+      @ fcmp Float32
     | I64 ->
       ints
       @ [ "bnot", Unary, builtin_name "bitwise_not", lanewise "lnot x"
@@ -225,20 +225,20 @@ let ops vector =
           , "caml_neon_cvtt_float64x2_to_int64x2"
           , lanewise "fsat 64 x" )
         ; ( "cvtsx"
-          , From_one I32
+          , From_one Int32
           , "caml_neon_cvtsx_int32x4_to_int64x2"
           , "fun a -> Array.init 2 (fun i -> Int64.of_int a.(i))" )
         ; ( "cvtzx"
-          , From_one I32
+          , From_one Int32
           , "caml_neon_cvtzx_int32x4_to_int64x2"
           , "fun a -> Array.init 2 (fun i -> Int64.of_int (Stdlib.( land ) a.(i) \
              0xffffffff))" )
         ]
       @ fcmp F64
-    | F32 ->
+    | Float32 ->
       floats
       @ [ ( "cvt"
-          , From_one I32
+          , From_one Int32
           , "caml_neon_cvt_int32x4_to_float32x4"
           , lanewise "r32 (float_of_int x)" )
         ; ( "of_f64"
@@ -253,7 +253,7 @@ let ops vector =
           , "caml_neon_cvt_int64x2_to_float64x2"
           , lanewise "Int64.to_float x" )
         ; ( "of_f32"
-          , From_one F32
+          , From_one Float32
           , "caml_neon_cvt_float32x2_to_float64x2"
           , "fun a -> Array.init 2 (fun i -> a.(i))" )
         ]
@@ -265,7 +265,7 @@ let ops vector =
 
 (* The integer vector whose lanes carry a vector's lanes in and out. *)
 let carrier = function
-  | F32 -> I32
+  | Float32 -> Int32
   | F64 -> I64
   | vector -> vector
 ;;
@@ -295,14 +295,14 @@ let ox_module vector =
   let carrier_name = native carrier_vector in
   let lane_param, lane_in, lane_out =
     match vector with
-    | I8 -> "(int[@untagged])", "", "w8"
-    | I16 -> "(int[@untagged])", "", "w16"
-    | I32 -> "(int32[@unboxed])", "Int32.of_int", "Int32.to_int"
+    | Int8 -> "(int[@untagged])", "", "w8"
+    | Int16 -> "(int[@untagged])", "", "w16"
+    | Int32 -> "(int32[@unboxed])", "Int32.of_int", "Int32.to_int"
     | I64 -> "(int64[@unboxed])", "", ""
-    | F32 -> "(int32[@unboxed])", "Int32.bits_of_float", "vnan (Int32.float_of_bits"
+    | Float32 -> "(int32[@unboxed])", "Int32.bits_of_float", "vnan (Int32.float_of_bits"
     | F64 -> "(int64[@unboxed])", "Int64.bits_of_float", "vnan (Int64.float_of_bits"
   in
-  let close = if vector = F32 || vector = F64 then ")" else "" in
+  let close = if vector = Float32 || vector = F64 then ")" else "" in
   let cast a b =
     [%string "external %{a} : %{b} %{external_prefix}caml_vec128_cast%{unboxed}"]
   in
@@ -355,7 +355,7 @@ let erased_module vector =
   let lane_ty = Ty.to_string (lane vector) in
   let helpers =
     match vector with
-    | I8 | I16 | I32 ->
+    | Int8 | Int16 | Int32 ->
       let lane_width = width vector in
       [%string
         "let w x = let h = 1 lsl %{lane_width - 1#Int} in ((x + h) land (2 * h - 1)) - h\n\
@@ -373,11 +373,11 @@ let erased_module vector =
        ) = Int64.shift_right\n\
        let ( land ) = Int64.logand let ( lor ) = Int64.logor let ( lxor ) = Int64.logxor \
        let lnot = Int64.lognot\n"
-    | F32 -> "let w = r32\n"
+    | Float32 -> "let w = r32\n"
     | F64 -> "let w x = x\n"
   in
   let get =
-    if vector = F32 || vector = F64
+    if vector = Float32 || vector = F64
     then "vnan (v.(Stdlib.( land ) i "
     else "(v.(Stdlib.( land ) i "
   in
@@ -428,9 +428,9 @@ let symbols () =
          let name = native vector in
          [ "caml_neon_" ^ name ^ "_insert"; "caml_neon_" ^ name ^ "_extract" ]
          @ List.map (fun op -> op.builtin) (ops vector))
-      [ I8; I16; I32; I64 ]
+      [ Int8; Int16; Int32; I64 ]
   @ List.concat_map
       (fun vector -> List.map (fun op -> op.builtin) (ops vector))
-      [ F32; F64 ]
+      [ Float32; F64 ]
   |> List.sort_uniq compare
 ;;

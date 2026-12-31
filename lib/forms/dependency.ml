@@ -11,24 +11,26 @@ let rec from_number ctx number ty =
   match ty with
   | Int -> number
   | Bool -> [%string "(%{number} land 1 = 0)"]
-  | UBool -> [%string "(if %{number} land 1 = 0 then %{ubool true} else %{ubool false})"]
-  | UUnit -> uunit ()
+  | Unboxed_bool ->
+    [%string
+      "(if %{number} land 1 = 0 then %{unboxed_bool true} else %{unboxed_bool false})"]
+  | Unboxed_unit -> unboxed_unit ()
   | Char -> [%string "(Char.chr (%{number} land 255))"]
   | Float -> [%string "(float_of_int %{number})"]
   | Int64 -> [%string "(Int64.of_int %{number})"]
-  | Str -> [%string "(string_of_int %{number})"]
+  | String -> [%string "(string_of_int %{number})"]
   | Num _ | Unboxed _ -> convert Int ty number
   | List elem_ty -> [%string "[%{from_number elem_ty}]"]
-  | Arr elem_ty -> [%string "[| %{from_number elem_ty} |]"]
+  | Array elem_ty -> [%string "[| %{from_number elem_ty} |]"]
   | Option elem_ty -> [%string "(Some %{from_number elem_ty})"]
   | Or_null elem_ty -> this (from_number elem_ty)
   | Pair (first, second) -> [%string "(%{from_number first}, %{from_number second})"]
-  | UTuple types -> utuple (List.map from_number types)
+  | Unboxed_tuple types -> unboxed_tuple (List.map from_number types)
   | Arrow (arg, result) -> [%string "(fun (_ : %{arg#Ty}) -> %{from_number result})"]
   | Named decl ->
     (match ctx.decls.(decl) with
      | Record fields -> [%string "{ %{field_values from_number (field_types fields)} }"]
-     | URecord fields -> urecord (field_values from_number fields)
+     | Record_unboxed_product fields -> unboxed_record (field_values from_number fields)
      | Variant constructors ->
        let build (constructor, args) =
          construct constructor (List.map from_number args)
@@ -47,7 +49,7 @@ let rec depend_on ctx number ty body =
   match ty with
   | Bool -> [%string "(%{body} <> (%{number} land 1 = 0))"]
   | Char -> [%string "(Char.chr ((Char.code %{body} + %{number}) land 255))"]
-  | Str -> [%string "(%{body} ^ string_of_int %{number})"]
+  | String -> [%string "(%{body} ^ string_of_int %{number})"]
   | List elem_ty -> [%string "(%{from_number ctx number elem_ty} :: %{body})"]
   | ty when is_num ty ->
     [%string "(%{num_module ty}.add %{body} %{from_number ctx number ty})"]

@@ -24,7 +24,7 @@ type shape =
   | Option_of of shape
   | Pair_of of shape * shape
   | Or_null_of of shape
-  | UTuple_of of shape list
+  | Unboxed_tuple_of of shape list
   | Arr_of of int (* an array, its element type drawn at this depth *)
 
 type slot =
@@ -36,7 +36,7 @@ type slot =
   | Pair_
   | Arr_
   | Arrow_
-  | UTuple_
+  | Unboxed_tuple_
   | Or_null_
 
 let max_decls = 12
@@ -50,7 +50,7 @@ let slots =
      ; Base Float
      ; Base Char
      ; Base Int64
-     ; Base Str
+     ; Base String
      ; List_
      ; Option_
      ; Pair_
@@ -61,7 +61,7 @@ let slots =
      @ [ Float_u ]
      @ List.map (fun n -> Base (Num n)) boxed_numbers
      @ List.map (fun u -> Base (Unboxed u)) unboxed_numbers
-     @ [ Base UBool; Base UUnit; UTuple_; Or_null_ ])
+     @ [ Base Unboxed_bool; Base Unboxed_unit; Unboxed_tuple_; Or_null_ ])
 ;;
 
 let index_of slot =
@@ -80,19 +80,27 @@ let option_slot = index_of Option_
 let pair_slot = index_of Pair_
 let arr_slot = index_of Arr_
 let or_null_slot = index_of Or_null_
-let utuple_slot = index_of UTuple_
+let unboxed_tuple_slot = index_of Unboxed_tuple_
 
 let slot_of = function
-  | Unboxed UFloat -> index_of Float_u
-  | (Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit) as t ->
-    index_of (Base t)
+  | Unboxed Float_u -> index_of Float_u
+  | ( Int
+    | Bool
+    | Float
+    | Char
+    | Int64
+    | String
+    | Num _
+    | Unboxed _
+    | Unboxed_bool
+    | Unboxed_unit ) as t -> index_of (Base t)
   | Named i -> index_of (Named_ i)
   | List _ -> list_slot
   | Option _ -> option_slot
   | Pair _ -> pair_slot
-  | Arr _ -> arr_slot
+  | Array _ -> arr_slot
   | Arrow _ -> index_of Arrow_
-  | UTuple _ -> index_of UTuple_
+  | Unboxed_tuple _ -> index_of Unboxed_tuple_
   | Or_null _ -> index_of Or_null_
 ;;
 
@@ -116,18 +124,18 @@ let allowed ctx params =
     | Float_u, Some tys -> List.mem unboxed_float tys
     | _, Some _ -> false
     | Base (Int | Bool | Float | Char | Int64), None -> true
-    | Base Str, None -> on "strings"
-    | Base (Num n), None -> ox "numbers" && ((not params.first_order) || n <> F32)
+    | Base String, None -> on "strings"
+    | Base (Num n), None -> ox "numbers" && ((not params.first_order) || n <> Float32)
     | Base (Unboxed _), None -> params.unboxed && ox "numbers"
-    | Base UBool, None -> params.unboxed && ox "ubools"
-    | Base UUnit, None -> params.unboxed && ox "uunits"
+    | Base Unboxed_bool, None -> params.unboxed && ox "unboxed_bools"
+    | Base Unboxed_unit, None -> params.unboxed && ox "unboxed_units"
     | Base _, None -> false
     | Float_u, None -> params.unboxed && !ox_mode
     | Named_ i, None -> List.mem i named
     | (List_ | Option_ | Pair_), None -> params.depth > 0
     | Arr_, None -> (not params.first_order) && params.depth > 0 && on "arrays"
     | Arrow_, None -> params.depth > 0 && not params.first_order
-    | UTuple_, None -> params.unboxed && params.depth > 0 && ox "utuples"
+    | Unboxed_tuple_, None -> params.unboxed && params.depth > 0 && ox "unboxed_tuples"
     | Or_null_, None -> params.unboxed && params.depth > 0 && ox "or_null"
 ;;
 
@@ -143,24 +151,24 @@ let elems =
   Array.of_list
     ([ Elem Int; Elem Float; Elem Int64; Elem Float; Elem_any; Elem_arr; Elem_float_u ]
      @ List.map (fun t -> Elem t) newer_numbers
-     @ [ Elem UBool; Elem_product; Elem_record ])
+     @ [ Elem Unboxed_bool; Elem_product; Elem_record ])
 ;;
 
 (* An unboxed product in an array holds only values the GC scans or only values it
    ignores, so its components come from one of these. *)
-let scanned () = [ Int; Bool; Float; Int64 ] @ if on "strings" then [ Str ] else []
+let scanned () = [ Int; Bool; Float; Int64 ] @ if on "strings" then [ String ] else []
 
 let ignored () =
   [ Int; Bool; Char; unboxed_float ]
-  @ (if on "ubools" then [ UBool ] else [])
+  @ (if on "unboxed_bools" then [ Unboxed_bool ] else [])
   @
   if on "numbers"
   then
-    [ Unboxed UInt64
-    ; Unboxed UInt32
-    ; Unboxed UFloat32
-    ; Unboxed UInt8
-    ; Unboxed UNativeint
+    [ Unboxed Int64_u
+    ; Unboxed Int32_u
+    ; Unboxed Float32_u
+    ; Unboxed Int8_u
+    ; Unboxed Nativeint_u
     ]
   else []
 ;;
@@ -176,9 +184,10 @@ let rec leaves ctx t =
   match t with
   | Named i when !Declared.unboxed_records.(i) ->
     (match ctx.decls.(i) with
-     | URecord fields -> List.concat_map (fun (_, t) -> leaves ctx t) fields
+     | Record_unboxed_product fields ->
+       List.concat_map (fun (_, t) -> leaves ctx t) fields
      | Record _ | Variant _ -> [ t ])
-  | UTuple ts -> List.concat_map (leaves ctx) ts
+  | Unboxed_tuple ts -> List.concat_map (leaves ctx) ts
   | t -> [ t ]
 ;;
 
@@ -202,9 +211,9 @@ let elem_allowed ctx depth i =
   | Elem_any -> not !ox_mode
   | Elem_arr -> depth > 0
   | Elem_float_u -> !ox_mode && not (on "numbers")
-  | Elem_product -> !ox_mode && on "utuples"
+  | Elem_product -> !ox_mode && on "unboxed_tuples"
   | Elem_record -> !ox_mode && array_records ctx <> []
-  | Elem UBool -> !ox_mode && on "ubools"
+  | Elem Unboxed_bool -> !ox_mode && on "unboxed_bools"
   | Elem _ -> !ox_mode && on "numbers"
 ;;
 
@@ -217,9 +226,9 @@ let elem_slot ctx t =
     else (
       match elems.(i), t with
       | Elem s, _ when s = t && elem_allowed ctx 1 i -> i
-      | Elem_float_u, Unboxed UFloat when elem_allowed ctx 1 i -> i
-      | Elem_arr, Arr _ -> i
-      | Elem_product, UTuple _ -> i
+      | Elem_float_u, Unboxed Float_u when elem_allowed ctx 1 i -> i
+      | Elem_arr, Array _ -> i
+      | Elem_product, Unboxed_tuple _ -> i
       | Elem_record, Named j when !Declared.unboxed_records.(j) -> i
       | _ -> go (i + 1))
   in
@@ -231,7 +240,7 @@ let array_elem ctx t =
   && elem_allowed ctx 1 (elem_slot ctx t)
   &&
   match t with
-  | UTuple ts -> array_product ts
+  | Unboxed_tuple ts -> array_product ts
   | Named i -> List.mem i (array_records ctx)
   | _ -> true
 ;;
@@ -256,12 +265,12 @@ let last allowed count =
 ;;
 
 (* Mostly 2 or 3 components, which shrink to 2, and sometimes wide ones. *)
-let utuple_widths =
+let unboxed_tuple_widths =
   Array.init 64 (fun i -> if i < 60 then 2 + (i mod 2) else [| 5; 8; 12; 16 |].(i - 60))
 ;;
 
-let utuple_width_index n =
-  let rec go i = if utuple_widths.(i) = n then i else go (i + 1) in
+let unboxed_tuple_width_index n =
+  let rec go i = if unboxed_tuple_widths.(i) = n then i else go (i + 1) in
   go 0
 ;;
 
@@ -278,12 +287,15 @@ let rec decode ctx params =
   | Pair_ ->
     let first = decode ctx inner in
     Pair (first, decode ctx inner)
-  | Arr_ -> Arr (decode_elem ctx (params.depth - 1))
+  | Arr_ -> Array (decode_elem ctx (params.depth - 1))
   | Arrow_ ->
     let first = decode ctx unboxed_inner in
     Arrow (first, decode ctx unboxed_inner)
-  | UTuple_ ->
-    UTuple (List.init utuple_widths.(int_in ctx 0 63) (fun _ -> decode ctx unboxed_inner))
+  | Unboxed_tuple_ ->
+    Unboxed_tuple
+      (List.init
+         unboxed_tuple_widths.(int_in ctx 0 63)
+         (fun _ -> decode ctx unboxed_inner))
   | Or_null_ -> Or_null (decode ctx inner)
 
 and decode_elem ctx depth =
@@ -292,10 +304,10 @@ and decode_elem ctx depth =
   | Elem t -> t
   | Elem_any -> decode ctx { value_types with depth }
   | Elem_float_u -> unboxed_float
-  | Elem_arr -> Arr (decode_elem ctx (depth - 1))
+  | Elem_arr -> Array (decode_elem ctx (depth - 1))
   | Elem_product ->
     let components = if int_in ctx 0 1 = 0 then scanned () else ignored () in
-    UTuple (List.init (int_in ctx 2 3) (fun _ -> pick ctx components))
+    Unboxed_tuple (List.init (int_in ctx 2 3) (fun _ -> pick ctx components))
   | Elem_record ->
     let records = array_records ctx in
     Named (pick ctx records)
@@ -310,20 +322,29 @@ let rec encode ctx ty =
   | Pair (first, second) | Arrow (first, second) ->
     encode ctx first;
     encode ctx second
-  | UTuple component_tys ->
-    draw_fixed ctx (utuple_width_index (List.length component_tys));
+  | Unboxed_tuple component_tys ->
+    draw_fixed ctx (unboxed_tuple_width_index (List.length component_tys));
     List.iter (encode ctx) component_tys
-  | Arr inner -> encode_elem ctx inner
-  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit | Named _
-    -> ()
+  | Array inner -> encode_elem ctx inner
+  | Int
+  | Bool
+  | Float
+  | Char
+  | Int64
+  | String
+  | Num _
+  | Unboxed _
+  | Unboxed_bool
+  | Unboxed_unit
+  | Named _ -> ()
 
 and encode_elem ctx elem_ty =
   let slot = elem_slot ctx elem_ty in
   draw_fixed ctx slot;
   match elems.(slot), elem_ty with
   | Elem_any, _ -> encode ctx elem_ty
-  | Elem_arr, Arr elem_ty -> encode_elem ctx elem_ty
-  | Elem_product, UTuple component_tys ->
+  | Elem_arr, Array elem_ty -> encode_elem ctx elem_ty
+  | Elem_product, Unboxed_tuple component_tys ->
     let parts_index = product_parts component_tys in
     let components = if parts_index = 0 then scanned () else ignored () in
     draw_fixed ctx parts_index;
@@ -364,13 +385,13 @@ let draw_ty ctx ?(candidates = []) ?(p = 0.85) shape =
       | Or_null_of inner_shape ->
         draw_fixed ctx or_null_slot;
         Or_null (draw_shape inner_shape)
-      | UTuple_of shapes ->
-        draw_fixed ctx utuple_slot;
-        draw_fixed ctx (utuple_width_index (List.length shapes));
-        UTuple (List.map draw_shape shapes)
+      | Unboxed_tuple_of shapes ->
+        draw_fixed ctx unboxed_tuple_slot;
+        draw_fixed ctx (unboxed_tuple_width_index (List.length shapes));
+        Unboxed_tuple (List.map draw_shape shapes)
       | Arr_of depth ->
         draw_fixed ctx arr_slot;
-        Arr (decode_elem ctx depth)
+        Array (decode_elem ctx depth)
     in
     draw_shape shape)
 ;;
@@ -391,7 +412,7 @@ let gen_decl ctx =
        the minor heap. A [unit#] field takes no space. *)
     if !ox_mode && flip ~p:0.02 ctx
     then (
-      let stored = List.filter (( <> ) UUnit) (unboxed_scalars ()) in
+      let stored = List.filter (( <> ) Unboxed_unit) (unboxed_scalars ()) in
       Record
         (List.init
            (int_in ctx (max_young_words + 1) (max_young_words + 8))
@@ -415,11 +436,11 @@ let gen_decl ctx =
               then unboxed ()
               else first_order_type ctx)))))
   else (
-    let poly = (not !ox_mode) && on "poly" && flip ~p:0.35 ctx in
+    let poly = (not !ox_mode) && on "polymorphism" && flip ~p:0.35 ctx in
     (* Extension constructors cannot hold unboxed values. *)
     let extension =
       if (not poly) && on "inline_records" && flip ~p:0.4 ctx
-      then Some (if on "exns" && flip ctx then Declared.Exception else Extensible)
+      then Some (if on "exceptions" && flip ctx then Declared.Exception else Extensible)
       else None
     in
     let inline_chance = if on "inline_records" then 0.6 else 0.3 in

@@ -12,22 +12,22 @@ let rec kind ctx ty =
     | kinds -> "(" ^ String.concat " & " kinds ^ ")"
   in
   match ty with
-  | Unboxed UFloat -> "float64"
-  | Unboxed UFloat32 -> "float32"
-  | Unboxed UInt -> "untagged_immediate"
-  | Unboxed UInt8 -> "bits8"
-  | Unboxed UInt16 -> "bits16"
-  | Unboxed UInt32 -> "bits32"
-  | Unboxed UInt64 -> "bits64"
-  | Unboxed UNativeint -> "word"
-  | UBool -> "bits8"
-  | UUnit -> "void"
-  | UTuple component_tys -> product (List.map (kind ctx) component_tys)
+  | Unboxed Float_u -> "float64"
+  | Unboxed Float32_u -> "float32"
+  | Unboxed Int_u -> "untagged_immediate"
+  | Unboxed Int8_u -> "bits8"
+  | Unboxed Int16_u -> "bits16"
+  | Unboxed Int32_u -> "bits32"
+  | Unboxed Int64_u -> "bits64"
+  | Unboxed Nativeint_u -> "word"
+  | Unboxed_bool -> "bits8"
+  | Unboxed_unit -> "void"
+  | Unboxed_tuple component_tys -> product (List.map (kind ctx) component_tys)
   | Or_null _ -> "value_or_null"
   | Named decl ->
     (match ctx.decls.(decl) with
-     | URecord [ (_, field_ty) ] -> kind ctx field_ty ^ " addressable"
-     | URecord fields ->
+     | Record_unboxed_product [ (_, field_ty) ] -> kind ctx field_ty ^ " addressable"
+     | Record_unboxed_product fields ->
        product (List.map (fun (_, field_ty) -> kind ctx field_ty) fields)
      | Record _ | Variant _ -> "value")
   | Int
@@ -35,13 +35,13 @@ let rec kind ctx ty =
   | Float
   | Char
   | Int64
-  | Str
+  | String
   | List _
   | Option _
   | Pair _
   | Arrow _
   | Num _
-  | Arr _ -> "value"
+  | Array _ -> "value"
 ;;
 
 let of_kind ctx ty = ox_syntax (" : " ^ kind ctx ty) ""
@@ -57,7 +57,9 @@ let unboxed_shape ctx =
   pick
     ctx
     ([ Any { all_types with only = Some (unboxed_scalars ()) } ]
-     @ (if on "utuples" then [ UTuple_of [ Any all_types; Any all_types ] ] else [])
+     @ (if on "unboxed_tuples"
+        then [ Unboxed_tuple_of [ Any all_types; Any all_types ] ]
+        else [])
      @ if on "or_null" then [ Or_null_of (Any value_types) ] else [])
 ;;
 
@@ -74,7 +76,7 @@ let at_unboxed form ctx env ty gen =
     let value = form ctx env unboxed_ty gen in
     let env = bind env var unboxed_ty in
     let body = gen.expr env ty in
-    let has_one_value = List.for_all (( = ) UUnit) (leaves ctx unboxed_ty) in
+    let has_one_value = List.for_all (( = ) Unboxed_unit) (leaves ctx unboxed_ty) in
     if !checks_on && not has_one_value
     then (
       let other = gen.expr env ty in
@@ -158,7 +160,7 @@ let kinded_functor ctx env ty gen =
 ;;
 
 (* A type that [@@unboxed] gives the layout of its only field. *)
-let unboxed_wrapper ctx env ty gen =
+let unboxed_attribute ctx env ty gen =
   let module_ = fresh ctx "U" in
   let as_record = flip ctx in
   let value = gen.expr env ty in
@@ -222,7 +224,7 @@ let in_tuple ctx env ty gen =
 (* A match on unboxed integer literals. The scrutinee is masked so that every
    arm can be taken. *)
 let literal_match ctx env ty gen =
-  let number = pick ctx [ UInt64; UInt32; UNativeint; UInt ] in
+  let number = pick ctx [ Int64_u; Int32_u; Nativeint_u; Int_u ] in
   let literal n =
     unboxed_hash () ^ string_of_int n ^ Literal.literal_suffix (Unboxed number)
   in
@@ -305,7 +307,7 @@ let forms ctx env ty gen =
         ; "record", kinded_record
         ; "abstract", abstract_type
         ; "functor", kinded_functor
-        ; "wrapper", unboxed_wrapper
+        ; "wrapper", unboxed_attribute
         ]
         @ containers)
      @ [ "many_args", many_args ]

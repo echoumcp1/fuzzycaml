@@ -6,13 +6,14 @@ open Literal
 (* Whether [value] can make a different value of this type. *)
 let rec possible ctx = function
   | ty when is_num ty -> true
-  | Bool | UBool | Char | Str | Option _ | Or_null _ | List _ | Arr _ -> true
+  | Bool | Unboxed_bool | Char | String | Option _ | Or_null _ | List _ | Array _ -> true
   | Pair (first, second) -> possible ctx first || possible ctx second
-  | UTuple component_tys -> List.exists (possible ctx) component_tys
+  | Unboxed_tuple component_tys -> List.exists (possible ctx) component_tys
   | Named decl ->
     (match ctx.decls.(decl) with
      | Record fields -> List.exists (fun field -> possible ctx field.ty) fields
-     | URecord fields -> List.exists (fun (_, ty) -> possible ctx ty) fields
+     | Record_unboxed_product fields ->
+       List.exists (fun (_, ty) -> possible ctx ty) fields
      | Variant [ (_, args) ] -> List.exists (possible ctx) args
      | Variant _ -> true)
   | _ -> false
@@ -50,12 +51,12 @@ let rec value ctx ~step ~fresh_value ty old =
        %{sum} else %{of_int ty \"1\"})"]
   | ty when is_num ty -> [%string "(%{num_module ty}.add %{old} %{of_int ty (step ())})"]
   | Bool -> [%string "(not %{old})"]
-  | UBool ->
-    let if_true = ubool true
-    and if_false = ubool false in
+  | Unboxed_bool ->
+    let if_true = unboxed_bool true
+    and if_false = unboxed_bool false in
     [%string "(match %{old} with %{if_true} -> %{if_false} | %{if_false} -> %{if_true})"]
   | Char -> [%string "(Char.chr ((Char.code %{old} + %{step ()}) land 255))"]
-  | Str -> [%string "(%{old} ^ string_of_int %{step ()})"]
+  | String -> [%string "(%{old} ^ string_of_int %{step ()})"]
   | List elem_ty -> [%string "(%{fresh_value elem_ty} :: %{old})"]
   | Option content_ty ->
     [%string
@@ -65,7 +66,7 @@ let rec value ctx ~step ~fresh_value ty old =
     [%string
       "(match %{old} with %{null} -> %{this (fresh_value content_ty)} | %{this \"_\"} -> \
        %{null})"]
-  | Arr elem_ty ->
+  | Array elem_ty ->
     let elem () = [%string "(%{fresh_value elem_ty} : %{elem_ty#Ty})"] in
     let first = elem () in
     let second = elem () in
@@ -75,9 +76,11 @@ let rec value ctx ~step ~fresh_value ty old =
     let parts = named [ first_ty; second_ty ] in
     let tuple parts = "(" ^ String.concat ", " parts ^ ")" in
     [%string "(let %{tuple (names parts)} = %{old} in %{tuple (change_one parts)})"]
-  | UTuple component_tys ->
+  | Unboxed_tuple component_tys ->
     let parts = named component_tys in
-    [%string "(let %{utuple (names parts)} = %{old} in %{utuple (change_one parts)})"]
+    [%string
+      "(let %{unboxed_tuple (names parts)} = %{old} in %{unboxed_tuple (change_one \
+       parts)})"]
   | Named decl ->
     (match ctx.decls.(decl) with
      | Record fields ->
@@ -85,11 +88,11 @@ let rec value ctx ~step ~fresh_value ty old =
        let { name; ty; _ } = pick ctx changeable in
        let field = [%string "(%{old}).%{name}"] in
        [%string "{ %{old} with %{name} = %{changed ty field} }"]
-     | URecord fields ->
+     | Record_unboxed_product fields ->
        let name, ty = pick ctx (List.filter (fun (_, ty) -> possible ctx ty) fields) in
        let dot = ox_syntax ".#" "." in
        let field = [%string "(%{old})%{dot}%{name}"] in
-       urecord [%string "%{old} with %{name} = %{changed ty field}"]
+       unboxed_record [%string "%{old} with %{name} = %{changed ty field}"]
      | Variant [ (constructor, arg_tys) ] ->
        let parts = named arg_tys in
        [%string

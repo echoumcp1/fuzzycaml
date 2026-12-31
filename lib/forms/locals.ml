@@ -27,7 +27,7 @@ let stack_allocation ctx expr bound_ty env =
             (fun () ->
               let constructor, args = pick ctx constrs in
               construct constructor (List.map (expr env) args)))
-     | URecord _ -> None)
+     | Record_unboxed_product _ -> None)
   | _ -> None
 ;;
 

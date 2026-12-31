@@ -70,13 +70,13 @@ let rec gadt ctx env shape gen depth =
 let witness_match ctx env ty gen =
   let wrap, elem_ty =
     match ty with
-    | Arr elem_ty -> (fun t -> Arr t), elem_ty
+    | Array elem_ty -> (fun t -> Array t), elem_ty
     | Option elem_ty -> (fun t -> Option t), elem_ty
     | _ -> Fun.id, ty
   in
   let generic x n =
     match ty with
-    | Arr _ -> [%string "Array.make ((%{n} land 15) + 1) %{x}"]
+    | Array _ -> [%string "Array.make ((%{n} land 15) + 1) %{x}"]
     | Option _ -> [%string "Some %{x}"]
     | _ -> x
   in
@@ -117,7 +117,7 @@ let witness_match ctx env ty gen =
   in
   let result =
     match ty with
-    | Arr _ -> "a array"
+    | Array _ -> "a array"
     | Option _ -> "a option"
     | _ -> "a"
   in
@@ -146,7 +146,7 @@ let forms ctx env ty gen =
   if on "gadt" && not (restricted ty)
   then (
     match ty with
-    | (Arr elem_ty | Option elem_ty) when restricted elem_ty -> []
+    | (Array elem_ty | Option elem_ty) when restricted elem_ty -> []
     | _ -> [ (fun () -> witness_match ctx env ty gen) ])
   else []
 ;;

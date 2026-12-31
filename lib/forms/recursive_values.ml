@@ -34,7 +34,7 @@ let draw_steps ?(mask = 7) ctx env gen =
     }
 ;;
 
-let rec_value ctx env ty gen =
+let recursive_value ctx env ty gen =
   let expr = gen.expr in
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
@@ -138,12 +138,12 @@ let constructor_forms ctx env ty gen =
             then None
             else Some (fun () -> rec_constructor ctx env ty gen (constructor, args)))
          constructors
-     | Record _ | URecord _ -> [])
+     | Record _ | Record_unboxed_product _ -> [])
   | _ -> []
 ;;
 
 let forms ctx env ty gen =
-  if (not (restricted ty)) && on "recvals"
-  then boost (rec_value ctx env ty gen @ constructor_forms ctx env ty gen)
+  if (not (restricted ty)) && on "recursive_values"
+  then boost (recursive_value ctx env ty gen @ constructor_forms ctx env ty gen)
   else []
 ;;

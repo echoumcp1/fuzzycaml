@@ -39,7 +39,7 @@ let string_load ctx env ty expr =
         ; (fun () -> [%string "String.unsafe_get %{padded} %{offset}"])
         ]
   in
-  [%string "(let %{str} = %{expr env Str} in %{load})"]
+  [%string "(let %{str} = %{expr env String} in %{load})"]
 ;;
 
 (* A match on literals that share prefixes around the 8-byte word, for the
@@ -64,13 +64,13 @@ let string_match ctx env ty gen =
   let scrutinee () =
     choose
       ctx
-      [ (fun () -> expr env Str)
+      [ (fun () -> expr env String)
       ; (fun () -> Printf.sprintf "%S" (near_base ()))
       ; (fun () ->
           Printf.sprintf
             "(%S ^ %s)"
             (String.sub base 0 (int_in ctx 0 length))
-            (expr env Str))
+            (expr env String))
       ]
   in
   let scrutinee, arm_envs =

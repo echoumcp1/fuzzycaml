@@ -31,21 +31,31 @@ let is_array target = target.module_ = "Atomic.Array"
 (* A function stored in an atomic can read that atomic and call itself forever. *)
 let rec holds_function = function
   | Arrow _ -> true
-  | List inner | Option inner | Or_null inner | Arr inner -> holds_function inner
+  | List inner | Option inner | Or_null inner | Array inner -> holds_function inner
   | Pair (first, second) -> holds_function first || holds_function second
-  | UTuple component_tys -> List.exists holds_function component_tys
-  | Int | Bool | Float | Char | Int64 | Str | Num _ | Unboxed _ | UBool | UUnit | Named _
-    -> false
+  | Unboxed_tuple component_tys -> List.exists holds_function component_tys
+  | Int
+  | Bool
+  | Float
+  | Char
+  | Int64
+  | String
+  | Num _
+  | Unboxed _
+  | Unboxed_bool
+  | Unboxed_unit
+  | Named _ -> false
 ;;
 
 (* In a loop, an update such as [s ^ s] doubles a string or a list each time. A declared
    type can contain one, so it is excluded too. *)
 let rec fixed_size = function
-  | Int | Bool | Float | Char | Int64 | Num _ | Unboxed _ | UBool | UUnit -> true
+  | Int | Bool | Float | Char | Int64 | Num _ | Unboxed _ | Unboxed_bool | Unboxed_unit ->
+    true
   | Option inner | Or_null inner -> fixed_size inner
   | Pair (first, second) -> fixed_size first && fixed_size second
-  | UTuple component_tys -> List.for_all fixed_size component_tys
-  | Str | List _ | Arr _ | Arrow _ | Named _ -> false
+  | Unboxed_tuple component_tys -> List.for_all fixed_size component_tys
+  | String | List _ | Array _ | Arrow _ | Named _ -> false
 ;;
 
 (* Compare-and-set uses physical equality, and backends can disagree on whether two equal
@@ -63,7 +73,7 @@ let expected_content ctx env target expr =
          List.filter_map
            (fun (constructor, args) -> if args = [] then Some constructor else None)
            constructors
-       | Record _ | URecord _ -> [])
+       | Record _ | Record_unboxed_product _ -> [])
     | _ -> []
   in
   choose
@@ -248,7 +258,7 @@ let atomic_reference ctx env ty expr =
 let atomic_field ctx env ty expr =
   let record = fresh ctx "ar" in
   let is_local = draw_local ctx in
-  let has_indices = !ox_mode && on "indices" in
+  let has_indices = !ox_mode && on "block_indices" in
   let is_mixed = has_indices && flip ctx in
   let field, neighbour, neighbour_ty =
     if is_mixed then "mx", "mf", unboxed_float else "ax", "ap", Int
