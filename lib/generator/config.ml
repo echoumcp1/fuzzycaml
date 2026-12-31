@@ -159,6 +159,7 @@ let all_forms =
   ; "first_class_module"
   ; "first_of_pair"
   ; "for_loop"
+  ; "function_group"
   ; "functor_application"
   ; "gadt"
   ; "guard_writes"
