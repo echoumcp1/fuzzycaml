@@ -9,25 +9,28 @@ let allowed_in_let_rec ty = not (restricted ty || is_extension ty)
 
 type steps =
   { steps : string
-  ; if_two : env (* for code that runs only if the count is 2 *)
-  ; if_three : env (* for code that runs only if the count is 3 *)
+  ; if_even : env (* for code that runs only if the count is even *)
+  ; if_odd : env (* for code that runs only if the count is odd *)
   }
 
-(* The number of steps of a function that calls itself with a smaller count until it is 0 or
-   1. In a program without dead code it is 2 or 3, so both cases are reached, each by
-   other calls. *)
+(* The number of steps of a function that calls itself with a smaller count until it is 0
+   or 1. The parity of the count decides which of the two cases ends the recursion. In a
+   program without dead code some calls get an even count and the others an odd one, so
+   both cases run. Both counts are at least 2, so that the function also calls itself. *)
 let draw_steps ?(mask = 7) ctx env gen =
   if without_dead_code ()
   then (
     let { Branches.condition; if_true; if_false } = Branches.draw ctx env gen in
-    { steps = [%string "(if %{condition} then 2 else 3)"]
-    ; if_two = if_true
-    ; if_three = if_false
+    let even = 2 * int_in ctx 1 3 in
+    let odd = 1 + (2 * int_in ctx 1 3) in
+    { steps = [%string "(if %{condition} then %{even#Int} else %{odd#Int})"]
+    ; if_even = if_true
+    ; if_odd = if_false
     })
   else
     { steps = [%string "(%{gen.expr env Int} land %{mask#Int})"]
-    ; if_two = env
-    ; if_three = env
+    ; if_even = env
+    ; if_odd = env
     }
 ;;
 
@@ -41,30 +44,30 @@ let rec_value ctx env ty gen =
     (allowed_in_let_rec ty)
     [ (fun () ->
         let lazy_var = fresh ctx "lz" in
-        let { steps; if_two; if_three } = draw_steps ctx env gen in
+        let { steps; if_even; if_odd } = draw_steps ctx env gen in
         [%string
-          "(let rec %{lazy_var} : %{ty#Ty} Lazy.t = lazy %{expr (lazy_body if_two) ty} \
+          "(let rec %{lazy_var} : %{ty#Ty} Lazy.t = lazy %{expr (lazy_body if_even) ty} \
            and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
-           Lazy.force %{lazy_var} else if %{count} = 1 then %{body if_three} else %{fn} \
+           Lazy.force %{lazy_var} else if %{count} = 1 then %{body if_odd} else %{fn} \
            (%{count} - 2) in %{fn} %{steps})"])
     ]
   @ [ (fun () ->
         let value = fresh ctx "v" in
         let pair = fresh ctx "pr" in
-        let { steps; if_three; _ } = draw_steps ctx env gen in
+        let { steps; if_odd; _ } = draw_steps ctx env gen in
         [%string
           "(let %{value} : %{ty#Ty} = %{expr env ty} in let rec %{pair} = (%{fn}, \
            %{value}) and %{fn} : int -> %{ty#Ty} = fun %{count} -> if %{count} <= 0 then \
-           snd %{pair} else if %{count} = 1 then %{body if_three} else (fst %{pair}) \
+           snd %{pair} else if %{count} = 1 then %{body if_odd} else (fst %{pair}) \
            (%{count} - 2) in (fst %{pair}) %{steps})"])
     ; (fun () ->
         let other = fresh ctx "g" in
-        let { steps; if_two; if_three } = draw_steps ~mask:15 ctx env gen in
+        let { steps; if_even; if_odd } = draw_steps ~mask:15 ctx env gen in
         [%string
           "(let rec %{fn} (%{count} : int) : %{ty#Ty} = if %{count} <= 0 then %{body \
-           if_two} else %{other} (%{count} - 1) and %{other} (%{count} : int) : %{ty#Ty} \
-           = if %{count} <= 0 then %{body if_three} else %{fn} (%{count} - 1) in %{fn} \
-           %{steps})"])
+           if_even} else %{other} (%{count} - 1) and %{other} (%{count} : int) : \
+           %{ty#Ty} = if %{count} <= 0 then %{body if_odd} else %{fn} (%{count} - 1) in \
+           %{fn} %{steps})"])
     ]
   @
   match ty with
@@ -114,8 +117,8 @@ let rec_constructor ctx env ty gen (constructor, args) =
   let block = fresh ctx "v" in
   let fn = fresh ctx "f" in
   let count = fresh ctx "n" in
-  let { steps; if_three; _ } = draw_steps ctx env gen in
-  let body = gen.expr (bind_varying (bind (closure if_three) block ty) count Int) ty in
+  let { steps; if_odd; _ } = draw_steps ctx env gen in
+  let body = gen.expr (bind_varying (bind (closure if_odd) block ty) count Int) ty in
   [%string
     "(%{Bindings.lets before}let rec %{block} : %{ty#Ty} = %{Literal.construct \
      constructor (List.map (fun argument -> argument.Bindings.var) arguments)} \
