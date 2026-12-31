@@ -55,6 +55,7 @@ exception Backends_disagree of string
 exception Property_failed of string
 
 let save_dir = Sys.getenv_opt "FUZZYCAML_SAVE"
+let debug_suffix = " (debug runtime)"
 
 let script_path =
   Option.map
@@ -99,6 +100,12 @@ let save_script exn =
 
 let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean (Prelude.prune emi))
 
+(* A backend without the flags and the heap drawn for the program. *)
+let identity b =
+  let name = List.hd (String.split_on_char ' ' b.name) in
+  name, b.version, String.ends_with ~suffix:debug_suffix b.name
+;;
+
 (* After the first failure, only the reference and the first differing backend
    are run, to make shrinking faster. *)
 let focus = ref None
@@ -110,7 +117,8 @@ let fail backends results exn msg =
     prerr_endline text;
     let reference = observable (List.hd results) in
     let odd = List.find_index (fun r -> observable r <> reference) results in
-    focus := Some (0 :: Option.to_list odd));
+    let kept = 0 :: Option.to_list odd in
+    focus := Some (List.map (fun i -> identity (List.nth backends i)) kept));
   raise (exn text)
 ;;
 
@@ -144,7 +152,7 @@ let upstream b = !Config.props && not (toggles b)
    verifies the whole heap after each major cycle. *)
 let on_debug_runtime b =
   { b with
-    name = b.name ^ " (debug runtime)"
+    name = b.name ^ debug_suffix
   ; argv = (if debug_runtime b then b.argv else b.argv @ [ "-runtime-variant"; "d" ])
   ; heap = "s=257,o=1,V=1"
   }
@@ -163,6 +171,15 @@ let with_heaps tc backends =
     backends
 ;;
 
+(* Each program uses the first backend, the reference, and some of the others. Fewer
+   builds leave time for more programs. *)
+let pick_backends tc = function
+  | reference :: (_ :: _ as others) ->
+    let always = Draw.pick tc others in
+    reference :: List.filter (fun b -> b == always || Draw.bool ~p:0.4 tc) others
+  | backends -> backends
+;;
+
 let generate ~ox ~effect_syntax backends tc =
   Draw.naming_choices tc
   @@ fun () ->
@@ -170,7 +187,10 @@ let generate ~ox ~effect_syntax backends tc =
   let versions =
     { erased = ""; emi = ""; script = lazy ""; profiler = List.nth_opt backends 0 }
   in
-  let backends = if ox then with_toggles tc backends else backends in
+  let backends = if !Config.props then backends else pick_backends tc backends in
+  let backends =
+    if List.exists toggles backends then with_toggles ~ox tc backends else backends
+  in
   let source = Program.program ~ox ~effect_syntax tc in
   let debug_copies = List.map on_debug_runtime (List.filter toggles backends) in
   let backends =
@@ -225,10 +245,7 @@ let checkable ~ox source b =
 let source_for versions b source =
   let source = Prelude.prune (version_source versions b source) in
   let source = if upstream b then Prelude.for_upstream source else source in
-  if
-    on_trunk b.name
-    && String.ends_with ~suffix:"linscan" b.name
-    && Text.contains source "Atomic."
+  if on_trunk b.name && List.mem "-linscan" b.argv && Text.contains source "Atomic."
   then atomic_shim ^ source
   else source
 ;;
@@ -427,7 +444,7 @@ let check_source ~ox tc backends source versions =
   let backends =
     match !focus with
     | None -> backends
-    | Some keep -> List.filteri (fun i _ -> List.mem i keep) backends
+    | Some kept -> List.filter (fun b -> List.mem (identity b) kept) backends
   in
   incr compiled;
   let backends = List.map (checkable ~ox source) backends in

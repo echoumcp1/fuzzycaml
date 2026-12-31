@@ -101,6 +101,17 @@ let () =
         @ extra ()
       else discover ~ox @ extra ()
     in
+    let backends =
+      match Sys.getenv_opt "FUZZYCAML_BACKENDS" with
+      | None | Some "" -> backends
+      | Some names ->
+        let names = String.split_on_char ',' names in
+        let known name = List.exists (fun b -> b.name = name) backends in
+        List.iter
+          (fun name -> if not (known name) then failwith ("no backend " ^ name))
+          names;
+        List.filter (fun b -> List.mem b.name names) backends
+    in
     List.iter
       (fun b -> Printf.printf "backend %s: %s\n%!" b.name (String.concat " " b.argv))
       backends;
