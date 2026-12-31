@@ -102,8 +102,15 @@ let float32_bits ctx =
 let min_value num_ty = Int64.shift_right Int64.min_int (64 - width num_ty)
 let max_value num_ty = Int64.lognot (min_value num_ty)
 
-let int_value ctx num_ty =
+let any_int_value ctx num_ty =
   let bit_width = width num_ty in
+  let drawn = Int64.of_int (Draw.unbounded ctx.tc) in
+  if bit_width = 64 then drawn else Int64.rem drawn (Int64.shift_left 1L (bit_width - 1))
+;;
+
+let power_of_two ctx num_ty = Int64.shift_left 1L (int_in ctx 0 (width num_ty - 2))
+
+let int_value ctx num_ty =
   choose
     ctx
     [ (fun () -> 0L)
@@ -112,12 +119,29 @@ let int_value ctx num_ty =
     ; (fun () -> Int64.of_int (int_in ctx (-100) 100))
     ; (fun () -> min_value num_ty)
     ; (fun () -> max_value num_ty)
-    ; (fun () -> Int64.shift_left 1L (int_in ctx 0 (bit_width - 2)))
+    ; (fun () -> power_of_two ctx num_ty)
+    ; (fun () -> any_int_value ctx num_ty)
+    ]
+;;
+
+(* Compilers replace a division by many of these with other instructions. *)
+let nonzero_value ctx num_ty =
+  let small () =
+    Int64.of_int (int_in ctx 2 (Int64.to_int (Int64.min 1000L (max_value num_ty))))
+  in
+  choose
+    ctx
+    [ (fun () -> 1L)
+    ; (fun () -> -1L)
+    ; (fun () -> power_of_two ctx num_ty)
+    ; small
+    ; (fun () -> min_value num_ty)
+    ; (fun () -> max_value num_ty)
+    ; (fun () -> Int64.neg (power_of_two ctx num_ty))
+    ; (fun () -> Int64.neg (small ()))
     ; (fun () ->
-        let drawn = Int64.of_int (Draw.unbounded ctx.tc) in
-        if bit_width = 64
-        then drawn
-        else Int64.rem drawn (Int64.shift_left 1L (bit_width - 1)))
+        let drawn = any_int_value ctx num_ty in
+        if drawn = 0L then 3L else drawn)
     ]
 ;;
 
@@ -131,16 +155,21 @@ let literal_suffix = function
   | _ -> ""
 ;;
 
-let num_literal ctx num_ty =
-  let int_value () = int_value ctx num_ty in
+let rec show_integer num_ty value =
+  match num_ty with
   (* Small integer literals are an extension, so they are erased to a
      conversion. *)
-  let boxed num_ty value =
-    match num_ty with
-    | Num ((Int8 | Int16) as small) when !erase ->
-      [%string "(%{num_module (Num small)}.of_int %{paren (Int64.to_string value)})"]
-    | _ -> paren (Int64.to_string value ^ literal_suffix num_ty)
-  in
+  | Num (Int8 | Int16) when !erase ->
+    [%string "(%{num_module num_ty}.of_int %{paren (Int64.to_string value)})"]
+  | Unboxed number when number <> Int_u && Int64.compare value 0L >= 0 && not !erase ->
+    Printf.sprintf "#%Ld%s" value (literal_suffix num_ty)
+  | Unboxed _ ->
+    let boxed_ty = boxed_of num_ty in
+    convert boxed_ty num_ty (show_integer boxed_ty value)
+  | _ -> paren (Int64.to_string value ^ literal_suffix num_ty)
+;;
+
+let num_literal ctx num_ty =
   let float32_literal () =
     choose
       ctx
@@ -152,15 +181,7 @@ let num_literal ctx num_ty =
   | Num Float32 -> float32_literal ()
   | Unboxed Float32_u -> convert (Num Float32) num_ty (float32_literal ())
   | Unboxed Float_u -> convert Float num_ty (float_literal ctx)
-  | Unboxed Int_u -> convert Int num_ty (paren (Int64.to_string (int_value ())))
-  | Num _ ->
-    let value = int_value () in
-    boxed num_ty value
-  | Unboxed _ ->
-    let value = int_value () in
-    if Int64.compare value 0L >= 0 && not !erase
-    then Printf.sprintf "#%Ld%s" value (literal_suffix num_ty)
-    else convert (boxed_of num_ty) num_ty (boxed (boxed_of num_ty) value)
+  | Num _ | Unboxed _ -> show_integer num_ty (int_value ctx num_ty)
   | _ -> invalid_arg "num_literal"
 ;;
 
@@ -200,36 +221,6 @@ let string_value ctx =
 
 let this x = "(" ^ this_constructor () ^ " " ^ x ^ ")"
 let unboxed_record fields = unboxed_hash () ^ "{ " ^ fields ^ " }"
-
-let nonzero64 ctx =
-  choose
-    ctx
-    [ (fun () -> 1L)
-    ; (fun () -> -1L)
-    ; (fun () -> Int64.shift_left 1L (int_in ctx 0 62))
-    ; (fun () -> Int64.of_int (int_in ctx 2 1000))
-    ; (fun () -> Int64.min_int)
-    ; (fun () -> Int64.of_int (-int_in ctx 2 1000))
-    ]
-;;
-
-let nonzero ctx =
-  choose
-    ctx
-    [ (fun () -> "1")
-    ; (fun () -> "(-1)")
-    ; (fun () -> "2")
-    ; (fun () -> paren (string_of_int (1 lsl int_in ctx 0 61)))
-    ; (fun () ->
-        let n = int_in ctx (-1000) 1000 in
-        paren (string_of_int (if n = 0 then 7 else n)))
-    ; (fun () -> "max_int")
-    ; (fun () -> "min_int")
-    ; (fun () ->
-        let n = Draw.unbounded ctx.tc in
-        paren (string_of_int (if n = 0 then 3 else n)))
-    ]
-;;
 
 let inline_record args =
   let fields = List.mapi (fun index arg -> [%string "r%{index#Int} = %{arg}"]) args in

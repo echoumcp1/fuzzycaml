@@ -13,6 +13,34 @@ let converted env t gen () =
   convert from_ty t value
 ;;
 
+(* A divisor that is never zero: a constant, a constant hidden from the compiler, or a
+   computed value. A hidden constant makes the program divide when it runs. So does a
+   computed value, unless its operand is a constant that the compiler folds. The constants
+   include the values with special cases. *)
+let divisor ctx env num_ty gen =
+  let open Literal in
+  let boxed_ty = boxed_of num_ty in
+  choose
+    ctx
+    [ (fun () -> show_integer num_ty (nonzero_value ctx num_ty))
+    ; (fun () ->
+        let constant = show_integer boxed_ty (nonzero_value ctx num_ty) in
+        convert boxed_ty num_ty (Pattern.hidden constant))
+    ; (fun () ->
+        [%string
+          "(%{num_module num_ty}.logor %{gen.expr env num_ty} %{show_integer num_ty 1L})"])
+    ]
+;;
+
+let divisions ctx env num_ty gen =
+  let env = raising_operand_env env in
+  List.map
+    (fun fn () ->
+       let dividend = gen.expr env num_ty in
+       [%string "(%{num_module num_ty}.%{fn} %{dividend} %{divisor ctx env num_ty gen})"])
+    ([ "div"; "rem" ] @ if num_ty = Int then [] else [ "unsigned_div"; "unsigned_rem" ])
+;;
+
 let num_ops ctx env num_ty gen =
   let expr = gen.expr in
   let module_ = num_module num_ty in
@@ -59,7 +87,8 @@ let num_ops ctx env num_ty gen =
                ]
            in
            [%string "(%{module_}.%{shift} %{expr env num_ty} %{count})"])
-       ])
+       ]
+     @ divisions ctx env num_ty gen)
 ;;
 
 let num_compare ctx env gen =

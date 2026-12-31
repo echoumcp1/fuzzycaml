@@ -33,9 +33,8 @@ let int_forms ctx env gen =
   List.map (fun op -> binary env gen op Int) [ "+"; "-"; "*"; "land"; "lor"; "lxor" ]
   @ List.map (fun f -> call env gen f [ Int ]) [ "abs"; "succ"; "pred"; "lnot"; "(~-)" ]
   @ List.map (fun f -> call env gen f [ Int; Int ]) [ "min"; "max"; "sdiv"; "smod" ]
-  @ [ (fun () -> [%string "(%{expr env Int} / %{nonzero ctx})"])
-    ; (fun () -> [%string "(%{expr env Int} mod %{nonzero ctx})"])
-    ; (fun () ->
+  @ Numbers.divisions ctx env Int gen
+  @ [ (fun () ->
         let op = pick ctx [ "/"; "mod" ] in
         [%string
           "(try %{expr (raising_operand_env env) Int} %{op} 0 with Division_by_zero -> \
@@ -189,11 +188,6 @@ let int64_forms ctx env gen =
       [ "Int64.neg"; "Int64.abs"; "Int64.succ"; "Int64.pred"; "Int64.lognot" ]
   @ [ call env gen "Int64.of_int" [ Int ]
     ; form "string_load" (fun () -> Strings.string_load ctx env Int64 expr)
-    ; (fun () -> [%string "(Int64.div %{expr env Int64} %{show_int64 (nonzero64 ctx)})"])
-    ; (fun () -> [%string "(Int64.rem %{expr env Int64} %{show_int64 (nonzero64 ctx)})"])
-    ; (fun () ->
-        let op = pick ctx [ "Int64.unsigned_div"; "Int64.unsigned_rem" ] in
-        [%string "(%{op} %{expr env Int64} %{show_int64 (nonzero64 ctx)})"])
     ; (fun () ->
         let op =
           pick
@@ -202,6 +196,7 @@ let int64_forms ctx env gen =
         in
         [%string "(%{op} %{expr env Int64} (%{expr env Int} land 63))"])
     ]
+  @ Numbers.divisions ctx env Int64 gen
   @
   if !ox_mode && on "numbers"
   then [ form "number_conversion" (Numbers.converted env Int64 gen) ]

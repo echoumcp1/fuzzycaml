@@ -365,6 +365,10 @@ let unobserved env =
   else env
 ;;
 
+(* Whether code here may call [track], which sends a value to the output even if the
+   program drops the result of the code. *)
+let tracked env = on "observe" && env.observable
+
 (* A lazy must not perform an effect, as that could leave it unfinished. *)
 let lazy_body env =
   unobserved

@@ -184,7 +184,12 @@ let[@inline never] limited_collection collect =
       ; "I8u", {|module I8u = struct include I8 let of_int8 x = x let to_int8 x = x end|}
       ; ( "I16u"
         , {|module I16u = struct include I16 let of_int16 x = x let to_int16 x = x end|} )
-      ; "Iu", {|module Iu = struct include Int let of_int x = x let to_int x = x end|}
+      ; ( "Iu"
+        , {|module Iu = struct include Int let of_int x = x let to_int x = x
+  let unsigned x = Int64.logand (Int64.of_int x) Int64.max_int
+  let unsigned_div x y = Int64.to_int (Int64.div (unsigned x) (unsigned y))
+  let unsigned_rem x y = Int64.to_int (Int64.rem (unsigned x) (unsigned y)) end|}
+        )
       ; ( "Fu"
         , {|module Fu = struct include Float let of_float x = x let to_float x = x end|} )
       ; ( "I32u"

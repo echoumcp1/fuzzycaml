@@ -11,7 +11,6 @@ type live_value =
   ; value_ty : ty
   }
 
-let tracked env = on "observe" && env.observable
 let can_show env ty = !checks_on && (Assigns.can_add_dependency ty || tracked env)
 
 (* [value], in code that makes [live_values] and [mutable_var] visible. *)
