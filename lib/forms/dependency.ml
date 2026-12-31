@@ -19,6 +19,9 @@ let rec from_number ctx number ty =
   | Float -> [%string "(float_of_int %{number})"]
   | Int64 -> [%string "(Int64.of_int %{number})"]
   | String -> [%string "(string_of_int %{number})"]
+  | Num Float32 | Unboxed Float32_u ->
+    (* A float32 has 24 bits of precision, so a larger number would be rounded. *)
+    convert Int ty [%string "(%{number} land 0xffffff)"]
   | Num _ | Unboxed _ -> convert Int ty number
   | List elem_ty -> [%string "[%{from_number elem_ty}]"]
   | Array elem_ty -> [%string "[| %{from_number elem_ty} |]"]
@@ -42,15 +45,96 @@ let rec from_number ctx number ty =
         | None, _ -> build (List.hd constructors)))
 ;;
 
-(* An expression that runs [body] and changes with [number]. A type such as a record
-   has no simple way to combine the two, so [number] decides whether the result is
-   [body] or a value made from [number]. *)
+let all_constant constructors = List.for_all (fun (_, args) -> args = []) constructors
+
+(* An extensible type has more constructors than these, so the last case is [_]. *)
+let match_cases value cases =
+  let last = List.length cases - 1 in
+  let case index (pattern, result) =
+    [%string "%{if index = last then \"_\" else pattern} -> %{result}"]
+  in
+  [%string "(match %{value} with %{String.concat \" | \" (List.mapi case cases)})"]
+;;
+
+let constructor_index constructors value =
+  match_cases
+    value
+    (List.mapi
+       (fun index (constructor, _) -> constructor, string_of_int index)
+       constructors)
+;;
+
+let constructor_at constructors index =
+  match_cases
+    [%string "(%{index} land max_int) mod %{List.length constructors#Int}"]
+    (List.mapi
+       (fun index (constructor, _) -> string_of_int index, constructor)
+       constructors)
+;;
+
+(* An int that changes with a value of type [ty], if its printed form does. A function is
+   applied to a literal. A constant constructor gives its index, because [depend_on] often
+   reads only the lowest bit. The indexes of neighboring constructors differ in it, and their
+   hashes may not. *)
+let rec hash_of ctx ty value =
+  let hash () = if Printer.shows ty then Some (Printer.hash ty value) else None in
+  match ty with
+  | Arrow (arg_ty, result_ty) ->
+    hash_of ctx result_ty [%string "(%{value} %{paren (literal ctx arg_ty)})"]
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | Variant constructors when all_constant constructors ->
+       Some (constructor_index constructors value)
+     | _ -> hash ())
+  | _ -> hash ()
+;;
+
+(* Records can hold other records, so changing all fields could make the code very long. *)
+let max_changed_fields = 3
+
+(* An expression that runs [body] and changes with [number]. *)
 let rec depend_on ctx number ty body =
+  (* A sum of floats can lose either of them, and an array has no simple way to combine the
+     two. The result comes from the sum of [number] and the hash of [body]. This can still
+     lose a wrong [body] if the type has few values. *)
+  let add_hash value =
+    match hash_of ctx ty value with
+    | Some hash -> [%string "(%{hash} + %{number})"]
+    | None -> number
+  in
+  let changed_or_same () =
+    let value = fresh ctx "value" in
+    let sum = fresh ctx "h" in
+    [%string
+      "(let %{value} : %{ty#Ty} = %{body} in let %{sum} = %{add_hash value} in if %{sum} \
+       land 1 = 0 then %{value} else %{from_number ctx sum ty})"]
+  in
+  let changed_record ~hash ~dot fields =
+    let value = fresh ctx "value" in
+    let changed_field (name, field_ty) =
+      let field = [%string "%{value}%{dot}%{name}"] in
+      [%string "%{name} = %{depend_on ctx number field_ty field}"]
+    in
+    match List.filter (fun (_, field_ty) -> field_ty <> Unboxed_unit) fields with
+    | [] -> body
+    | fields ->
+      let changed, _ = split_at ~count:max_changed_fields fields in
+      let changed = String.concat "; " (List.map changed_field changed) in
+      [%string
+        "(let %{value} : %{ty#Ty} = %{body} in %{hash}{ %{value} with %{changed} })"]
+  in
   match ty with
   | Bool -> [%string "(%{body} <> (%{number} land 1 = 0))"]
+  | Unboxed_bool ->
+    let same = from_number ctx number Unboxed_bool in
+    let flipped = from_number ctx [%string "(%{number} + 1)"] Unboxed_bool in
+    [%string
+      "(match %{body} with %{unboxed_bool true} -> %{same} | %{unboxed_bool false} -> \
+       %{flipped})"]
   | Char -> [%string "(Char.chr ((Char.code %{body} + %{number}) land 255))"]
   | String -> [%string "(%{body} ^ string_of_int %{number})"]
   | List elem_ty -> [%string "(%{from_number ctx number elem_ty} :: %{body})"]
+  | ty when is_float ty -> from_number ctx (add_hash body) ty
   | ty when is_num ty ->
     [%string "(%{num_module ty}.add %{body} %{from_number ctx number ty})"]
   | Pair (first_ty, second_ty) ->
@@ -64,21 +148,23 @@ let rec depend_on ctx number ty body =
     [%string
       "(match %{body} with None -> Some %{from_number ctx number elem_ty} | Some \
        %{value} -> Some %{depend_on ctx number elem_ty value})"]
-  | _ ->
-    let value = fresh ctx "value" in
-    [%string
-      "(let %{value} : %{ty#Ty} = %{body} in if %{number} land 1 = 0 then %{value} else \
-       %{from_number ctx number ty})"]
-;;
-
-(* An int that changes with a value of type [ty], if its printed form does. A function is
-   applied to a literal. *)
-let rec hash_of ctx ty value =
-  match ty with
   | Arrow (arg_ty, result_ty) ->
-    hash_of ctx result_ty [%string "(%{value} %{paren (literal ctx arg_ty)})"]
-  | _ when Printer.shows ty -> Some (Printer.hash ty value)
-  | _ -> None
+    (* A call here could be too early, for example while a recursive module is defined. *)
+    let fn = fresh ctx "g" in
+    let arg = fresh ctx "x" in
+    let result = depend_on ctx number result_ty [%string "(%{fn} %{arg})"] in
+    [%string
+      "(let %{fn} : %{ty#Ty} = %{body} in fun (%{arg} : %{arg_ty#Ty}) -> %{result})"]
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | Variant constructors when all_constant constructors ->
+       let index = constructor_index constructors body in
+       constructor_at constructors [%string "(%{index} + %{number})"]
+     | Variant _ -> changed_or_same ()
+     | Record fields -> changed_record ~hash:"" ~dot:"." (field_types fields)
+     | Record_unboxed_product fields ->
+       changed_record ~hash:(unboxed_hash ()) ~dot:(ox_syntax ".#" ".") fields)
+  | _ -> changed_or_same ()
 ;;
 
 (* [body], changed so that its result depends on the variable, if the type of the variable
