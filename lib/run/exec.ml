@@ -146,10 +146,22 @@ let modules ~index source =
     parts
 ;;
 
+(* Seconds of CPU time, so that a busy machine does not make a slow compile look
+   like a hang. *)
 let compile_timeout = 120.
 
-(* Several rounds of inlining can take minutes on a busy machine. *)
+(* Several rounds of inlining can take minutes. *)
 let compile_timeout_of b = if List.mem "-rounds" b.argv then 600. else compile_timeout
+
+(* A compiler that waits forever uses no CPU time, so real time has a limit too. *)
+let real_compile_timeout_of b = 5. *. compile_timeout_of b
+
+(* Runs [argv] with a limit on its CPU time. SIGXCPU stops it at the limit. *)
+let with_cpu_limit ~seconds argv =
+  [ "/bin/sh"; "-c"; Printf.sprintf {|ulimit -S -t %.0f; exec "$@"|} seconds; "sh" ]
+  @ argv
+;;
+
 let run_timeout = 30.
 let exe dir = Filename.concat dir "prog.exe"
 let show_output status out err = [%string "%{show_exit status}\n%{out}%{err}"]
@@ -226,7 +238,12 @@ let spawn_all ~timeout indices start =
   let finished =
     wait_all ~max_mb:2048 (List.map (fun (i, (pid, _)) -> pid, timeout i) spawned)
   in
-  List.map2 (fun (i, (_, output)) status -> i, (output, status)) spawned finished
+  List.map2
+    (fun (i, (_, output)) (status, seconds) ->
+       let status = if status = Signaled Sys.sigxcpu then Timeout else status in
+       i, (output, (status, seconds)))
+    spawned
+    finished
 ;;
 
 (* Compiles every backend's program, linking the modules of a reused compile
@@ -239,10 +256,12 @@ let compile_all backends prepared reused =
   let reused = Array.of_list reused in
   let build i ~inputs ~include_dir =
     let dir = fst prepared.(i) in
-    spawn ~dir (compile_command backend.(i) ~dir ~inputs ~include_dir)
+    compile_command backend.(i) ~dir ~inputs ~include_dir
+    |> with_cpu_limit ~seconds:(compile_timeout_of backend.(i))
+    |> spawn ~dir
   in
   let all = List.init (Array.length backend) Fun.id in
-  let timeout i = compile_timeout_of backend.(i) in
+  let timeout i = real_compile_timeout_of backend.(i) in
   let compiled =
     spawn_all
       ~timeout
@@ -490,15 +509,17 @@ let script_section index b source result =
   let compile =
     if is_toplevel b
     then ""
-    else
-      shell_command
-        ~timeout:(compile_timeout_of b)
-        (compile_command
-           { b with argv }
-           ~dir
-           ~inputs:(List.map fst files)
-           ~include_dir:dir)
-      ^ " &&\n  "
+    else (
+      let command =
+        shell_command
+          ~timeout:(real_compile_timeout_of b)
+          (compile_command
+             { b with argv }
+             ~dir
+             ~inputs:(List.map fst files)
+             ~include_dir:dir)
+      in
+      Printf.sprintf "(ulimit -S -t %.0f; %s) &&\n  " (compile_timeout_of b) command)
   in
   let seen =
     match result with
