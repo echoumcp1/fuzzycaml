@@ -545,7 +545,7 @@ and same_type_members ctx gen scope members =
 (* Not drawn with [decode], which would rarely pick an unboxed type because most of
    its choices are boxed. *)
 let unboxed_number ctx =
-  let numbers = if on "numbers" then unboxed_numbers else [ UFloat ] in
+  let numbers = if on "numbers" then unboxed_numbers else [ Float_u ] in
   Unboxed (pick ctx numbers)
 ;;
 
@@ -612,7 +612,9 @@ and items ctx gen level structure =
             ty
             code)
       ]
-  @ gate (on "exns") [ (fun () -> add_exception ctx structure (first_order_type ctx)) ]
+  @ gate
+      (on "exceptions")
+      [ (fun () -> add_exception ctx structure (first_order_type ctx)) ]
   @ gate (on "objects") [ (fun () -> add_class ctx gen structure (first_order_type ctx)) ]
   @ gate
       (modules <> [])
@@ -803,7 +805,7 @@ and module_expr ctx env gen level =
 
 let max_level = 2
 
-let local_module ctx env ty gen =
+let letmodule ctx env ty gen =
   let inner = closure env in
   let { helpers; code; members; compare_all } =
     module_expr ctx inner gen (int_in ctx 1 max_level)
@@ -850,6 +852,4 @@ let toplevel ctx env gen =
   , List.filter (fun (_, ty) -> first_order ty || is_num ty) results )
 ;;
 
-let forms ctx env ty gen =
-  gate (on "includes") [ (fun () -> local_module ctx env ty gen) ]
-;;
+let forms ctx env ty gen = gate (on "includes") [ (fun () -> letmodule ctx env ty gen) ]

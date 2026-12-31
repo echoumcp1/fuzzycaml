@@ -315,7 +315,7 @@ let unboxed_returns =
 ;;
 
 let reaper_probes =
-  let local_module =
+  let letmodule =
     "let () = let module M = struct let f a = a + 1 end in print_int (M.f 1)"
   in
   [ { flag = "-dcmm-invariants"
@@ -327,11 +327,11 @@ let reaper_probes =
     }
   ; { flag = "-flambda2-expert-phantom-lets"
     ; with_flags = [ "-O4"; "-g" ]
-    ; source = local_module
+    ; source = letmodule
     }
   ; { flag = "-gdwarf-may-alter-codegen-experimental"
     ; with_flags = [ "-O4"; "-g"; "-gdwarf-may-alter-codegen" ]
-    ; source = local_module
+    ; source = letmodule
     }
   ]
 ;;

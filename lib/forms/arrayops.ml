@@ -14,7 +14,7 @@ type container =
   }
 
 let plain elem_ty =
-  { module_name = "Array"; array_ty = show_ty (Arr elem_ty); elem_ty; primitives = [] }
+  { module_name = "Array"; array_ty = show_ty (Array elem_ty); elem_ty; primitives = [] }
 ;;
 
 let floats =
@@ -49,8 +49,8 @@ let around value bound = [%string "((%{value} land max_int) mod (%{bound} + 3) -
 let element ctx =
   pick
     ctx
-    ([ Int; Bool; Char; Int64; Option Float; Pair (Float, Int); Arr Float ]
-     @ if on "strings" then [ Str ] else [])
+    ([ Int; Bool; Char; Int64; Option Float; Pair (Float, Int); Array Float ]
+     @ if on "strings" then [ String ] else [])
 ;;
 
 (* The compiler rejects an uninitialized array if its elements contain an OCaml
@@ -181,20 +181,21 @@ let rec indexed ctx ty index =
   | Int -> index
   | Bool -> [%string "(%{index} land 1 = 0)"]
   | Char -> [%string "(Char.chr (%{index} land 255))"]
-  | Str -> [%string "(string_of_int %{index})"]
+  | String -> [%string "(string_of_int %{index})"]
   | Int64 -> [%string "(Int64.of_int %{index})"]
   | Float -> [%string "(Float.of_int %{index})"]
   | Num _ | Unboxed _ -> convert Int ty index
-  | UBool -> [%string "(if %{part Bool} then %{ubool true} else %{ubool false})"]
-  | UUnit -> uunit ()
+  | Unboxed_bool ->
+    [%string "(if %{part Bool} then %{unboxed_bool true} else %{unboxed_bool false})"]
+  | Unboxed_unit -> unboxed_unit ()
   | Option inner -> [%string "(Some %{part inner})"]
   | List inner -> [%string "[ %{part inner} ]"]
   | Pair (first, second) -> [%string "(%{part first}, %{part second})"]
-  | Arr inner -> [%string "(array_make 1 %{part inner})"]
-  | UTuple component_tys -> utuple (List.map part component_tys)
+  | Array inner -> [%string "(array_make 1 %{part inner})"]
+  | Unboxed_tuple component_tys -> unboxed_tuple (List.map part component_tys)
   | Named decl ->
     (match ctx.decls.(decl) with
-     | URecord fields -> Literal.urecord (field_values part fields)
+     | Record_unboxed_product fields -> Literal.unboxed_record (field_values part fields)
      | Record _ | Variant _ -> Literal.literal ctx ty)
   | Arrow _ | Or_null _ -> Literal.literal ctx ty
 ;;
@@ -250,11 +251,11 @@ let source ctx env gen c =
        ]
        @
        if c.module_name <> "Float.Array"
-       then [ (fun () -> [%string "(%{m}.copy %{expr env (Arr c.elem_ty)})"]) ]
+       then [ (fun () -> [%string "(%{m}.copy %{expr env (Array c.elem_ty)})"]) ]
        else
          [ (fun () ->
              [%string
-               "(Float.Array.map_from_array (fun (x : float) -> x) %{expr env (Arr \
+               "(Float.Array.map_from_array (fun (x : float) -> x) %{expr env (Array \
                 Float)})"])
          ])
   in
@@ -682,7 +683,7 @@ let digest { array; container = c; failures; _ } =
     else array
   in
   let elements_hash =
-    [%string "Hashtbl.hash (%{Printer.short_printer (Arr c.elem_ty)} %{elements})"]
+    [%string "Hashtbl.hash (%{Printer.short_printer (Array c.elem_ty)} %{elements})"]
   in
   "(" ^ String.concat " + " (elements_hash :: failures) ^ ")"
 ;;
@@ -855,7 +856,7 @@ let unboxed_floats ctx env gen =
   let shift_value = expr env Int in
   let body = expr (bind_varying env index Int) Float in
   let read = expr env Int in
-  let array_ty = Arr unboxed_float in
+  let array_ty = Array unboxed_float in
   [%string
     "(let %{count} = 1 + (%{length} land 7) in let %{array} : %{array_ty#Ty} = \
      array_make %{count} (unbox_float %{init}) in let %{shift} = (%{shift_value} land \

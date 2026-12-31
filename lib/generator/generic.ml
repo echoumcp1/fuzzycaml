@@ -31,7 +31,7 @@ let call_with_attribute ctx fn =
     ]
 ;;
 
-let if_then_else ctx env ty gen =
+let ifthenelse ctx env ty gen =
   let { Branches.condition; if_true; if_false } = Branches.draw ctx env gen in
   let result = gen.expr if_true ty in
   let otherwise = gen.expr if_false ty in
@@ -229,7 +229,7 @@ let non_tail_recursion ctx env ty gen =
      <= 0 then %{base} else (let %{result} : %{ty#Ty} = %{inner} in %{step}) in %{call})"]
 ;;
 
-let exit_handler ctx env ty gen =
+let try_with_exit ctx env ty gen =
   let expr = gen.expr in
   if on "exits"
   then
@@ -238,7 +238,7 @@ let exit_handler ctx env ty gen =
         Exits.body ctx env ty (fun env -> expr { env with in_try = true } ty)
       in
       [%string "(try %{body} with Exit -> %{restore}%{expr handler_env ty})"])
-  else if_then_else ctx env ty gen
+  else ifthenelse ctx env ty gen
 ;;
 
 (* A match-in-match: the inner match's scrutinee is opaque, so its result
@@ -299,7 +299,7 @@ let total_match ctx env scrutinee_ty ~bind ~result ~arms =
    the output, the tuple is bound to a variable first. *)
 let ordered_scrutinee ctx scrutinee_ty scrutinee =
   match scrutinee_ty with
-  | (Pair _ | UTuple _) when shows_order ctx scrutinee ->
+  | (Pair _ | Unboxed_tuple _) when shows_order ctx scrutinee ->
     let var = fresh ctx "s" in
     [%string "(let %{var} : %{scrutinee_ty#Ty} = %{scrutinee} in %{var})"]
   | _ -> scrutinee
@@ -315,7 +315,7 @@ let constant_scrutinee ctx =
   let boxed = List.filter (fun ty -> not (restricted ty)) in
   let scalars = pick ctx [ numbers; [ Char ] ] in
   let compared = function
-    | UBool -> true
+    | Unboxed_bool -> true
     | ty -> has_constants ty
   in
   let declared =
@@ -324,13 +324,13 @@ let constant_scrutinee ctx =
          let part_tys =
            match decl_def with
            | Record fields -> List.map (fun (field : record_field) -> field.ty) fields
-           | URecord fields -> List.map snd fields
+           | Record_unboxed_product fields -> List.map snd fields
            | Variant constructors -> List.concat_map snd constructors
          in
          if List.exists compared part_tys then Some (Named decl) else None)
       (indexed_decls ctx)
   in
-  let pair ty = if restricted ty then UTuple [ ty; ty ] else Pair (ty, ty) in
+  let pair ty = if restricted ty then Unboxed_tuple [ ty; ty ] else Pair (ty, ty) in
   let drawn shape () = draw_ty ctx shape in
   choose
     ctx
@@ -341,10 +341,10 @@ let constant_scrutinee ctx =
      ; (fun () -> pair (draw_ty ctx (only (boxed scalars))))
      ]
      @ (if declared = [] then [] else [ (fun () -> pick ctx declared) ])
-     @ (if !ox_mode && on "utuples"
+     @ (if !ox_mode && on "unboxed_tuples"
         then [ (fun () -> pair (draw_ty ctx (only scalars))) ]
         else [])
-     @ (if !ox_mode && on "ubools" then [ (fun () -> UBool) ] else [])
+     @ (if !ox_mode && on "unboxed_bools" then [ (fun () -> Unboxed_bool) ] else [])
      @
      if on "arrays" then [ drawn (Arr_of 1); drawn (Arr_of 1); drawn (Arr_of 1) ] else []
     )
@@ -635,7 +635,7 @@ let field_reads env ty gen decls =
                     [%string "(%{record}).%{field.name}"])
               else None)
            fields
-       | URecord fields ->
+       | Record_unboxed_product fields ->
          List.filter_map
            (fun (field, field_ty) ->
               if field_ty = ty
@@ -658,8 +658,8 @@ let array_reads ctx env ty gen =
       is_num ty
       ||
       match ty with
-      | Arr _ | UBool -> true
-      | UTuple component_tys -> on "arrays" && array_product component_tys
+      | Array _ | Unboxed_bool -> true
+      | Unboxed_tuple component_tys -> on "arrays" && array_product component_tys
       | Named _ -> array_elem ctx ty
       | _ -> false
     else not (restricted ty)
@@ -670,12 +670,12 @@ let array_reads ctx env ty gen =
     [ (fun () ->
         let array = fresh ctx "a" in
         [%string
-          "(let %{array} = %{expr env (Arr ty)} in array_get %{array} ((%{expr env Int} \
-           land max_int) mod array_length %{array}))"])
+          "(let %{array} = %{expr env (Array ty)} in array_get %{array} ((%{expr env \
+           Int} land max_int) mod array_length %{array}))"])
     ]
 ;;
 
-let variant_upcasts env ty gen =
+let variant_coercions env ty gen =
   List.filter_map
     (fun (child, parent) ->
        if Named child = ty
@@ -743,19 +743,19 @@ let branching ctx env ty gen =
   then
     gate
       (Branches.possible env)
-      ((fun () -> if_then_else ctx env ty gen)
+      ((fun () -> ifthenelse ctx env ty gen)
        :: more_often
             [ (fun () -> list_match_both_arms ctx env ty gen)
             ; (fun () -> option_match_both_arms ctx env ty gen)
-            ; (fun () -> exit_handler ctx env ty gen)
+            ; (fun () -> try_with_exit ctx env ty gen)
             ; with_handler pattern_match_in_calls
             ; (fun () -> constant_match_in_calls ctx env ty gen)
             ])
   else
-    [ (fun () -> if_then_else ctx env ty gen)
+    [ (fun () -> ifthenelse ctx env ty gen)
     ; (fun () -> list_match ctx env ty gen)
     ; (fun () -> option_match ctx env ty gen)
-    ; (fun () -> exit_handler ctx env ty gen)
+    ; (fun () -> try_with_exit ctx env ty gen)
     ; with_handler pattern_match
     ; (fun () -> constant_match ctx env ty gen)
     ]
@@ -799,15 +799,15 @@ let generic ctx env ty gen =
           Assigns.maybe_assign_before ctx env ty gen (maybe_raise ctx env ty gen))
       ]
   @ Locals.forms ctx env ty gen
-  @ Partial.forms ctx env ty gen
+  @ Partial_application.forms ctx env ty gen
   @ Side_effects.forms ctx env ty gen
   @ Effects.forms ctx env ty gen
   @ Laziness.forms ctx env ty gen
   @ Letops.forms ctx env ty gen
-  @ Rec_values.forms ctx env ty gen
+  @ Recursive_values.forms ctx env ty gen
   @ Strings.forms ctx env ty gen
   @ Gadt.forms ctx env ty gen
-  @ boost (variant_upcasts env ty gen)
+  @ boost (variant_coercions env ty gen)
   @ Atomics.forms ctx env ty gen
   @ Objects.forms ctx env ty gen
   @ Bigarrays.forms ctx env ty gen
@@ -816,10 +816,10 @@ let generic ctx env ty gen =
   @ Comprehensions.forms ctx env ty gen
   @ Simd.forms ctx env ty gen
   @ Functors.forms ctx env ty gen
-  @ Rec_modules.forms ctx env ty gen
+  @ Recursive_modules.forms ctx env ty gen
   @ Includes.forms ctx env ty gen
   @ Stress.forms ctx env ty gen
-  @ Polyvariants.forms ctx env ty gen
+  @ Polymorphic_variants.forms ctx env ty gen
   @ Exceptions.forms ctx env ty gen
   @ Inline_records.forms ctx env ty gen
   @ boost (identical_branches ctx env ty gen)

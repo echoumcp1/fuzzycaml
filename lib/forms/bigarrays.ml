@@ -39,7 +39,7 @@ let spaces = String.concat " "
 let add_shift ty value shift =
   match ty with
   | Int -> [%string "(%{value} + %{shift})"]
-  | Int64 | Num (I32 | Nat) ->
+  | Int64 | Num (Int32 | Nativeint) ->
     let module_ = num_module ty in
     [%string "(%{module_}.add %{value} (%{module_}.of_int %{shift}))"]
   | Char -> [%string "(Char.unsafe_chr ((Char.code %{value} + %{shift}) land 255))"]
@@ -53,8 +53,8 @@ let of_digest ty digest =
   | Char -> [%string "(Char.unsafe_chr (%{digest} land 255))"]
   | Float -> [%string "(float_of_int %{digest})"]
   (* A float32 can hold only 24 bits of an integer. *)
-  | Num F32 -> [%string "(F32.of_int (%{digest} land 0xffffff))"]
-  | Int64 | Num (I32 | Nat) -> [%string "(%{num_module ty}.of_int %{digest})"]
+  | Num Float32 -> [%string "(F32.of_int (%{digest} land 0xffffff))"]
+  | Int64 | Num (Int32 | Nativeint) -> [%string "(%{num_module ty}.of_int %{digest})"]
   | _ -> invalid_arg "of_digest"
 ;;
 
@@ -75,17 +75,17 @@ let element_of ctx ty gen =
        | Float ->
          [ "float64"; "float32"; "complex64"; "complex32" ]
          @ if has "float16" then [ "float16" ] else []
-       | Num F32 -> [ "float32" ]
+       | Num Float32 -> [ "float32" ]
        | Int64 -> [ "int64" ]
-       | Num I32 -> [ "int32" ]
-       | Num Nat -> [ "nativeint" ]
+       | Num Int32 -> [ "int32" ]
+       | Num Nativeint -> [ "nativeint" ]
        | Char -> [ "char" ]
        | _ -> invalid_arg "bigarray")
   in
-  let stored_ty = if ty = Num F32 then Float else ty in
+  let stored_ty = if ty = Num Float32 then Float else ty in
   let make env ~shift =
     let value = gen.expr env ty in
-    let value = if ty = Num F32 then [%string "(F32.to_float %{value})"] else value in
+    let value = if ty = Num Float32 then [%string "(F32.to_float %{value})"] else value in
     Option.fold ~none:value ~some:(add_shift stored_ty value) shift
   in
   let element =
@@ -177,7 +177,7 @@ let bigarray ctx env ty gen =
             pick ctx (List.init 18 (fun _ -> near) @ [ "min_int"; "max_int" ]))
          array.sizes)
   in
-  let is_float32 = ty = Num F32 in
+  let is_float32 = ty = Num Float32 in
   let accessor_module array = (if is_float32 then "F32." else "") ^ array_module array in
   let call operation array arguments =
     [%string "(%{accessor_module array}.%{operation} %{array.name} %{spaces arguments})"]
@@ -453,7 +453,7 @@ let bigarray ctx env ty gen =
 let forms ctx env ty gen =
   let has_elements =
     match ty with
-    | Int | Float | Int64 | Char | Num (I32 | Nat | F32) -> true
+    | Int | Float | Int64 | Char | Num (Int32 | Nativeint | Float32) -> true
     | _ -> false
   in
   boost

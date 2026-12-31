@@ -80,7 +80,7 @@ let paren s = if String.length s > 0 && s.[0] = '-' then [%string "(%{s})"] else
 (* [=] is false for nan, also when it is inside another value. *)
 let equals ty value known_value =
   match ty with
-  | Int | Bool | Char | Int64 | Str -> [%string "%{value} = %{paren known_value}"]
+  | Int | Bool | Char | Int64 | String -> [%string "%{value} = %{paren known_value}"]
   | _ -> [%string "compare %{value} (%{known_value}) = 0"]
 ;;
 

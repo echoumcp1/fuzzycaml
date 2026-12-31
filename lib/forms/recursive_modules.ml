@@ -558,7 +558,7 @@ let recursive_set ctx env ty gen =
 ;;
 
 let forms ctx env ty gen =
-  if on "rec_modules"
+  if on "recursive_modules"
   then
     [ (fun () -> in_expression ctx env ty gen) ]
     @ gate (not (restricted ty)) [ (fun () -> recursive_set ctx env ty gen) ]

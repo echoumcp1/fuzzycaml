@@ -33,7 +33,7 @@ let unit_param =
 ;;
 
 (* A function applied to its arguments in several steps. *)
-let partial ctx env ty gen =
+let partial_application ctx env ty gen =
   let fn = fresh ctx "f" in
   let default_env = closure env in
   let outer_body_env = called_once env in
@@ -193,7 +193,7 @@ let partial ctx env ty gen =
 
 let forms ctx env ty gen =
   boost
-    (if (not (restricted ty)) && on "partial"
-     then [ (fun () -> partial ctx env ty gen) ]
+    (if (not (restricted ty)) && on "partial_application"
+     then [ (fun () -> partial_application ctx env ty gen) ]
      else [])
 ;;

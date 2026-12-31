@@ -130,12 +130,12 @@ let comprehensions ctx env ty gen =
          then [%string "(%{lets}%{erased})"]
          else [%string "(%{lets}[ %{ox} ])"])
      ]
-   | Arr elem_ty when value elem_ty ->
+   | Array elem_ty when value elem_ty ->
      [ (fun () ->
          let { lets; ox; erased } =
            build
              (Some
-                ( (fun elem_ty -> Arr elem_ty)
+                ( (fun elem_ty -> Array elem_ty)
                 , fun array -> [%string "(Array.to_list %{array})"] ))
              elem_ty
          in

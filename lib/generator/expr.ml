@@ -202,14 +202,14 @@ let rec body ctx env ty depth =
       | Float
       | Char
       | Int64
-      | Str
+      | String
       | List _
       | Num _
       | Unboxed _
-      | UBool
-      | UUnit
-      | Arr _ -> 0.7
-      | Option _ | Pair _ | Arrow _ | Named _ | UTuple _ | Or_null _ -> 0.4
+      | Unboxed_bool
+      | Unboxed_unit
+      | Array _ -> 0.7
+      | Option _ | Pair _ | Arrow _ | Named _ | Unboxed_tuple _ | Or_null _ -> 0.4
     in
     let other_form () =
       if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
@@ -229,7 +229,7 @@ let rec body ctx env ty depth =
     | _ :: _ when use_other && without_dead_code () && Branches.possible env ->
       (* This is not under [choose], so it needs another form if no calls take both
          branches. *)
-      (match undo_requests env (fun () -> if_then_else ctx env ty gen) () with
+      (match undo_requests env (fun () -> ifthenelse ctx env ty gen) () with
        | code -> computing code
        | exception Inapplicable -> other_form ())
     | (var, var_ty) :: _ when use_other && not (without_dead_code ()) ->

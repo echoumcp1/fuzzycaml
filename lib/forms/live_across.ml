@@ -31,7 +31,7 @@ let show_all env ty live_values mutable_var value =
 let live_value_type ctx =
   draw_ty
     ctx
-    ~candidates:[ Int; Float; Str ]
+    ~candidates:[ Int; Float; String ]
     ~p:0.6
     (Any { first_order_types with unboxed = true })
 ;;
@@ -78,7 +78,7 @@ let define ctx env gen =
     in
     let pattern, pair =
       if unboxed
-      then utuple names, utuple parts
+      then unboxed_tuple names, unboxed_tuple parts
       else (
         let tuple values = "(" ^ String.concat ", " values ^ ")" in
         tuple names, "Sys.opaque_identity " ^ tuple parts)

@@ -156,7 +156,7 @@ let[@inline never] limited_collection collect =
          [%string
            "type %{content} atomics = { mutable ap : int; mutable ax : 'a [@atomic] }\n"]
        in
-       if !ox_mode && on "indices"
+       if !ox_mode && on "block_indices"
        then
          [%string
            "%{plain}type %{content} mixed_atomics = { mutable mf : %{unboxed_float#Ty}; \

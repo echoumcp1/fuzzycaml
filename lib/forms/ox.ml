@@ -6,23 +6,25 @@ open Env
 
 let unboxed_and_mutable ctx env ty gen =
   let expr = gen.expr in
-  (if on "utuples"
+  (if on "unboxed_tuples"
    then
      [ (fun () ->
-         let utuples =
+         let unboxed_tuples =
            candidates ctx env (function
-             | UTuple component_tys as t when List.mem ty component_tys -> Some t
+             | Unboxed_tuple component_tys as t when List.mem ty component_tys -> Some t
              | _ -> None)
          in
          let at_front = flip ctx in
          let shape =
-           UTuple_of
+           Unboxed_tuple_of
              (if at_front then [ Is ty; Any all_types ] else [ Any all_types; Is ty ])
          in
-         let utuple_ty, tuple = gen.of_shape ~candidates:utuples env shape in
+         let unboxed_tuple_ty, tuple =
+           gen.of_shape ~candidates:unboxed_tuples env shape
+         in
          let component_tys =
-           match utuple_ty with
-           | UTuple component_tys -> component_tys
+           match unboxed_tuple_ty with
+           | Unboxed_tuple component_tys -> component_tys
            | _ -> assert false
          in
          let components = List.map (fun t -> fresh ctx "u", t) component_tys in
@@ -31,8 +33,8 @@ let unboxed_and_mutable ctx env ty gen =
          (* Without the type, OxCaml rejects a tuple of addressable parts from a function such
             as [fun (type a : (void addressable & void addressable)) (x : a) -> x]. *)
          [%string
-           "(let (%{hash}(%{names}) : %{utuple_ty#Ty}) = %{tuple} in %{expr (bind_all \
-            env components) ty})"])
+           "(let (%{hash}(%{names}) : %{unboxed_tuple_ty#Ty}) = %{tuple} in %{expr \
+            (bind_all env components) ty})"])
      ]
    else [])
   @ (if on "or_null"
@@ -76,7 +78,7 @@ let unboxed_and_mutable ctx env ty gen =
     on "mutables"
     &&
     match ty with
-    | UTuple _ | Or_null _ -> on "layouts"
+    | Unboxed_tuple _ | Or_null _ -> on "layouts"
     | Named decl -> on "layouts" || not !Declared.unboxed_records.(decl)
     | _ -> true
   then
@@ -140,7 +142,7 @@ let paths ctx =
               (match field.ty with
                | Named inner when !Declared.unboxed_records.(inner) ->
                  (match ctx.decls.(inner) with
-                  | URecord inner_fields ->
+                  | Record_unboxed_product inner_fields ->
                     List.map
                       (fun (name, leaf_ty) ->
                          { direct with fields = [ field.name; name ]; leaf_ty })
@@ -148,7 +150,7 @@ let paths ctx =
                   | Record _ | Variant _ -> [])
                | _ -> []))
            fields
-       | Record _ | URecord _ | Variant _ -> [])
+       | Record _ | Record_unboxed_product _ | Variant _ -> [])
     (indexed_decls ctx)
 ;;
 
@@ -181,7 +183,7 @@ let erased_write record path value =
 
 (* Reads and writes through block indices, which erased are field and element
    accesses. *)
-let indices ctx env ty gen =
+let block_indices ctx env ty gen =
   let expr = gen.expr in
   let reads =
     List.filter_map
@@ -234,16 +236,17 @@ let indices ctx env ty gen =
     else
       [ (fun () ->
           let array = fresh ctx "a" in
-          let array_expr = expr env (Arr ty) in
+          let array_expr = expr env (Array ty) in
           let position =
             [%string "((%{expr env Int} land max_int) mod array_length %{array})"]
           in
           ox_syntax
             [%string
-              "(let %{array} : %{Arr ty#Ty} = %{array_expr} in Stdlib_stable.Idx_mut.get \
-               %{array} (Stdlib_stable.Idx_mut.unsafe_create_into_array %{position}))"]
+              "(let %{array} : %{Array ty#Ty} = %{array_expr} in \
+               Stdlib_stable.Idx_mut.get %{array} \
+               (Stdlib_stable.Idx_mut.unsafe_create_into_array %{position}))"]
             [%string
-              "(let %{array} : %{Arr ty#Ty} = %{array_expr} in array_get %{array} \
+              "(let %{array} : %{Array ty#Ty} = %{array_expr} in array_get %{array} \
                %{position})"])
       ]
   in
@@ -327,7 +330,7 @@ let addresses ctx env ty gen =
             then
               [%string
                 "(array_make (1 + (%{expr env Int} land 7)) (%{expr env ty} : %{ty#Ty}))"]
-            else expr env (Arr ty)
+            else expr env (Array ty)
           in
           let position_expr = expr env Int in
           let body =
@@ -343,7 +346,7 @@ let addresses ctx env ty gen =
               ~erased_read:[%string "array_get %{array} %{position}"]
           in
           [%string
-            "(let %{array} : %{Arr ty#Ty} = %{array_expr} in let %{position} = \
+            "(let %{array} : %{Array ty#Ty} = %{array_expr} in let %{position} = \
              (%{position_expr} land max_int) mod array_length %{array} in %{body})"])
       ]
   in
@@ -354,7 +357,7 @@ let forms ctx env ty gen =
   if !ox_mode
   then
     boost (unboxed_and_mutable ctx env ty gen)
-    @ (if on "indices" then indices ctx env ty gen else [])
+    @ (if on "block_indices" then block_indices ctx env ty gen else [])
     @ if on "addresses" then addresses ctx env ty gen else []
   else []
 ;;

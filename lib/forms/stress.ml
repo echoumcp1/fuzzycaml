@@ -271,7 +271,7 @@ let write_barrier ctx env ty gen =
              (fun (f : record_field) ->
                 if f.is_mutable && f.ty = ty then Some (field decl f) else None)
              fields
-         | URecord _ | Variant _ -> [])
+         | Record_unboxed_product _ | Variant _ -> [])
       (indexed_decls ctx)
 ;;
 
@@ -324,7 +324,7 @@ let marshal ctx x ty =
       ctx
       ([ "[]"; "[ Marshal.Closures ]" ]
        (* A recursive value is cyclic. *)
-       @ if on "recvals" then [] else [ "[ Marshal.No_sharing ]" ])
+       @ if on "recursive_values" then [] else [ "[ Marshal.No_sharing ]" ])
   in
   let copy =
     if flip ctx
@@ -353,7 +353,7 @@ let mixed_records ctx =
        match decl_def with
        | Record fields when List.exists (fun (f : record_field) -> restricted f.ty) fields
          -> Some decl
-       | Record _ | URecord _ | Variant _ -> None)
+       | Record _ | Record_unboxed_product _ | Variant _ -> None)
     (indexed_decls ctx)
 ;;
 
@@ -375,9 +375,9 @@ let interrupted env ty gen = [%string "(attempt (fun () -> %{gen.expr (pure env)
 let forms ctx env ty gen =
   let value = not (restricted ty) in
   (if first_order ty then [ (fun () -> register_pressure ctx env ty gen) ] else [])
-  @ (if value && on "manyargs" then [ (fun () -> many_args ctx env ty gen) ] else [])
+  @ (if value && on "many_args" then [ (fun () -> many_args ctx env ty gen) ] else [])
   (* Inside a function, the loop could run once per call. *)
-  @ (if value && on "tailcalls" && not env.in_fun
+  @ (if value && on "tail_calls" && not env.in_fun
      then [ (fun () -> tail_loop ctx env ty gen) ]
      else [])
   @ boost

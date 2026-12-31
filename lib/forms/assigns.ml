@@ -32,7 +32,7 @@ let assigns_here ?(chance = 0.3) ctx env =
 ;;
 
 let printable mutable_var = first_order mutable_var.mutable_var_ty
-let can_add_dependency ty = is_num ty || ty = Str || ty = Bool
+let can_add_dependency ty = is_num ty || ty = String || ty = Bool
 
 let add_dependency ty value hash =
   match ty with
@@ -40,7 +40,7 @@ let add_dependency ty value hash =
   | ty when is_num ty ->
     [%string
       "%{num_module ty}.add %{value} %{Mutate_val.of_int ty (\"(\" ^ hash ^ \")\")}"]
-  | Str -> [%string "%{value} ^ string_of_int (%{hash})"]
+  | String -> [%string "%{value} ^ string_of_int (%{hash})"]
   | Bool -> [%string "%{value} <> (%{hash} land 1 = 0)"]
   | _ -> raise Inapplicable
 ;;
@@ -286,7 +286,7 @@ let raising_operation ctx env gen =
     [ divides Int (fun operand -> [%string "%{operand} / 0"])
     ; divides Int (fun operand -> [%string "%{operand} mod 0"])
     ; divides Int64 (fun operand -> [%string "Int64.to_int (Int64.div %{operand} 0L)"])
-    ; primitive "Failure _" Str (fun operand -> [%string "int_of_string %{operand}"])
+    ; primitive "Failure _" String (fun operand -> [%string "int_of_string %{operand}"])
     ; (fun () -> raises "Invalid_argument _" [%string "Char.code (Char.chr %{expr Int})"])
     ; (fun () -> raises "Failure _" [%string "List.hd %{expr (List Int)}"])
     ; (fun () ->
@@ -300,7 +300,7 @@ let raising_operation ctx env gen =
         let length = expr Int in
         raises
           "Invalid_argument _"
-          [%string "String.length (String.sub %{expr Str} %{start} %{length})"])
+          [%string "String.length (String.sub %{expr String} %{start} %{length})"])
     ]
 ;;
 
@@ -353,6 +353,6 @@ let forms ctx env ty gen =
         (assignable_mutable_vars env <> [])
         [ (fun () -> catch_raising_operation ctx env ty gen) ]
     @ gate
-        (on "exns" && assignable_mutable_vars env <> [] && not (restricted ty))
+        (on "exceptions" && assignable_mutable_vars env <> [] && not (restricted ty))
         [ (fun () -> raise_with_payload ctx env ty gen) ])
 ;;

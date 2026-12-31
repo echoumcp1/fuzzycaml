@@ -5,13 +5,14 @@ open Pattern
 open Env
 
 let rec holds_array ctx = function
-  | Arr _ -> true
+  | Array _ -> true
   | List ty | Option ty | Or_null ty -> holds_array ctx ty
   | Pair (first, second) -> holds_array ctx first || holds_array ctx second
-  | UTuple tys -> List.exists (holds_array ctx) tys
+  | Unboxed_tuple tys -> List.exists (holds_array ctx) tys
   | Named decl ->
     (match ctx.decls.(decl) with
-     | URecord fields -> List.exists (fun (_, ty) -> holds_array ctx ty) fields
+     | Record_unboxed_product fields ->
+       List.exists (fun (_, ty) -> holds_array ctx ty) fields
      | Record _ | Variant _ -> false)
   | _ -> false
 ;;
