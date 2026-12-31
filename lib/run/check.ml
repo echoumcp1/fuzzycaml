@@ -99,6 +99,7 @@ let save_script exn =
 ;;
 
 let note_emi tc emi = note tc ("(* emi *)\n" ^ Markers.clean (Prelude.prune emi))
+let timed_out msg = String.starts_with ~prefix:(show_exit Timeout ^ "\n") msg
 
 (* A backend without the flags and the heap drawn for the program. *)
 let identity b =
@@ -106,18 +107,38 @@ let identity b =
   name, b.version, String.ends_with ~suffix:debug_suffix b.name
 ;;
 
-(* After the first failure, only the reference and the first differing backend
-   are run, to make shrinking faster. *)
+let ran_out_of_time = function
+  | Ran (Timeout, _, _) -> true
+  | Compile_error msg -> timed_out msg
+  | Ran _ -> false
+;;
+
+let finished result = not (ran_out_of_time result)
+
+(* Whether [result] differs from the first backend that did not run out of time. *)
+let differs results =
+  let reference = Option.map observable (List.find_opt finished results) in
+  fun result -> finished result && Some (observable result) <> reference
+;;
+
+(* After the first failure, only two backends are run, to make shrinking faster: the first
+   that finished, and the first that failed or, if those are the same, the first with
+   another result. *)
 let focus = ref None
 
-let fail backends results exn msg =
+let fail backends results ~failed exn msg =
   let text = msg ^ report backends results in
   if Option.is_none !focus
   then (
     prerr_endline text;
-    let reference = observable (List.hd results) in
-    let odd = List.find_index (fun r -> observable r <> reference) results in
-    let kept = 0 :: Option.to_list odd in
+    let other =
+      if Option.fold ~none:false ~some:failed (List.find_opt finished results)
+      then differs results
+      else failed
+    in
+    let kept =
+      List.filter_map (fun keep -> List.find_index keep results) [ finished; other ]
+    in
     focus := Some (List.map (fun i -> identity (List.nth backends i)) kept));
   raise (exn text)
 ;;
@@ -314,6 +335,11 @@ let compile_error fn = function
   | Ran _ -> false
 ;;
 
+(* The compiler itself stopped with an error. *)
+let compiler_failed msg =
+  List.exists (Text.contains msg) [ "Fatal error"; "Assembler error" ]
+;;
+
 let crashed msg =
   List.exists
     (Text.contains msg)
@@ -324,8 +350,6 @@ let crashed msg =
     ; show_exit Out_of_memory
     ]
 ;;
-
-let timed_out msg = String.starts_with ~prefix:(show_exit Timeout ^ "\n") msg
 
 let printed_failure = function
   | Ran (_, out, _) ->
@@ -376,37 +400,48 @@ let classify tc backends source results =
     !Config.props
     && List.exists (compile_error (fun msg -> not (crashed msg || timed_out msg))) results
   then reject ();
-  (* A hang is reported even when another run timed out. The debug runtime
-     copy of a hanging build only times out, since no other run of its kind
-     exists to compare it with. *)
-  if
-    List.exists
-      (function
-        | Ran (Timeout, _, _) -> true
-        | Compile_error msg -> timed_out msg
-        | Ran _ -> false)
-      results
-    && not
-         (List.exists
-            (function
-              | Ran (Hung, _, _) -> true
-              | _ -> false)
-            results)
-  then skip_timeout ();
-  (* A crash is a failure even if all backends agree. *)
+  (* A crash is a failure even if all backends agree or another backend timed out. *)
   if List.exists crashed_running results
-  then fail backends results (fun t -> Backend_crashed t) "backend crashed\n";
+  then
+    fail
+      backends
+      results
+      ~failed:crashed_running
+      (fun t -> Backend_crashed t)
+      "backend crashed\n";
   if List.exists printed_failure results
-  then fail backends results (fun t -> Property_failed t) "property failed\n";
-  match List.map observable results with
-  | first :: rest when List.for_all (( = ) first) rest -> ()
-  | _ -> fail backends results (fun t -> Backends_disagree t) "backends disagree\n"
+  then
+    fail
+      backends
+      results
+      ~failed:printed_failure
+      (fun t -> Property_failed t)
+      "property failed\n";
+  if List.exists (compile_error compiler_failed) results
+  then
+    fail
+      backends
+      results
+      ~failed:(compile_error compiler_failed)
+      (fun t -> Backends_disagree t)
+      "backends disagree\n";
+  (* Backends that finished must agree even if another one ran out of time. A hang counts
+     as finished. *)
+  let differs = differs results in
+  if List.exists differs results
+  then
+    fail
+      backends
+      results
+      ~failed:differs
+      (fun t -> Backends_disagree t)
+      "backends disagree\n";
+  if List.exists ran_out_of_time results then skip_timeout ()
 ;;
 
 (* The script shows the failing backend and, unless its compiler failed, one
    that ran the program without the failure. *)
 let failure_script versions backends source results =
-  let reference = observable (List.hd results) in
   let title, failed =
     List.find
       (fun (_, failed) -> List.exists failed results)
@@ -414,12 +449,12 @@ let failure_script versions backends source results =
       ; "property failure", printed_failure
       ; "compiler hang", compile_error (String.starts_with ~prefix:(show_exit Hung))
       ; "compiler crash", compile_error crashed
-      ; "compile error", compile_error (Fun.const true)
+      ; "compile error", compile_error (fun msg -> not (timed_out msg))
       ; ( "hang"
         , function
           | Ran (Hung, _, _) -> true
           | _ -> false )
-      ; ("different outputs", fun result -> observable result <> reference)
+      ; "different outputs", differs results
       ]
   in
   let shows_expected = function
