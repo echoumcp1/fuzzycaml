@@ -328,7 +328,8 @@ let raise_with_payload ctx env ty gen =
       env
       ty
       gen
-      [%string "%{String.concat \"\" bound}raise (%{exn} (%{String.concat \", \" args}))"]
+      [%string
+        "(%{String.concat \"\" bound}raise (%{exn} (%{String.concat \", \" args})))"]
   in
   let handler =
     show_a_mutable_var ctx env ty (gen.leaf (bind_all env (Bindings.types payload)) ty)
