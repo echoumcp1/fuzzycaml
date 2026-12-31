@@ -277,6 +277,14 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
           })
     }
   in
+  let empty_or_filled ~empty ~filled elem_ty =
+    let shape_of parts = Block (filled, parts) in
+    [ (fun () -> exactly empty)
+    ; (fun () ->
+        combine ~shape_of (parts [ elem_ty ]) (fun content ->
+          [%string "(%{filled} %{String.concat \"\" content})"]))
+    ]
+  in
   let structural =
     match ty with
     | Bool -> [ (fun () -> exactly "true"); (fun () -> exactly "false") ]
@@ -296,7 +304,7 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
           either (repeat ctx 2 max_length (fun _ -> one ~repeats:false ())))
       ]
       @ if ty = Char then [ (fun () -> char_range ctx) ] else []
-    | Int | Char | String | Float | Int64 | Num _ | Unboxed _ | Arrow _ | Or_null _ -> []
+    | Int | Char | String | Float | Int64 | Num _ | Unboxed _ | Arrow _ -> []
     | Array elem_ty ->
       let array elems = [%string "[| %{String.concat \"; \" elems} |]"] in
       [ (fun () -> exactly "[||]")
@@ -338,13 +346,10 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
           (fun first second -> [%string "[%{first}; %{second}]"])
           [ elem_ty; elem_ty ]
       ]
-    | Option elem_ty ->
-      [ (fun () -> exactly "None")
-      ; (fun () ->
-          let shape_of parts = Block ("Some", parts) in
-          combine ~shape_of (parts [ elem_ty ]) (fun content ->
-            [%string "(Some %{String.concat \"\" content})"]))
-      ]
+    | Option elem_ty -> empty_or_filled ~empty:"None" ~filled:"Some" elem_ty
+    | Or_null elem_ty ->
+      let empty = null_constructor () in
+      empty_or_filled ~empty ~filled:(this_constructor ()) elem_ty
     | Pair (first, second) ->
       [ (fun () ->
           combine

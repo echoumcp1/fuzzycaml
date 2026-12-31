@@ -449,6 +449,14 @@ let lists = function
 
 let first_order_ty ty = if first_order ty then Some ty else None
 
+let or_null_candidates_and_shape ctx env =
+  let or_nulls = function
+    | Or_null _ as ty -> Some ty
+    | _ -> None
+  in
+  candidates ctx env or_nulls, Or_null_of (Any value_types)
+;;
+
 let elem_of = function
   | List elem_ty -> elem_ty
   | _ -> invalid_arg "elem_of"

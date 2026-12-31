@@ -40,14 +40,8 @@ let unboxed_and_mutable ctx env ty gen =
   @ (if on "or_null"
      then
        [ form "or_null_match" (fun () ->
-           let nulls =
-             candidates ctx env (function
-               | Or_null _ as t -> Some t
-               | _ -> None)
-           in
-           let nullable_ty, nullable =
-             gen.of_shape ~candidates:nulls env (Or_null_of (Any value_types))
-           in
+           let candidates, shape = or_null_candidates_and_shape ctx env in
+           let nullable_ty, nullable = gen.of_shape ~candidates env shape in
            let { Branches.condition; if_true; if_false } =
              if without_dead_code ()
              then Branches.draw ctx env gen

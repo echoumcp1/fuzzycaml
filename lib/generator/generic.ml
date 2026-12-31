@@ -234,23 +234,60 @@ let try_with_exit ctx env ty gen =
   else ifthenelse ctx env ty gen
 ;;
 
-(* A match-in-match: the inner match's scrutinee is opaque, so its result
-   constructor is unknown, but each arm builds a known one. *)
-let match_in_match ctx env gen ~variants decl =
-  let expr = gen.expr in
-  let outer_constructors = List.assoc decl variants in
-  let inner_decl, inner_constructors = pick ctx variants in
-  let offset = int_in ctx 0 (List.length outer_constructors - 1) in
-  let arm index (constructor, args) =
-    let result_constructor, result_args =
-      List.nth outer_constructors ((index + offset) mod List.length outer_constructors)
-    in
-    let pattern = construct constructor (List.map (fun _ -> "_") args) in
-    [%string
-      "| %{pattern} -> %{construct result_constructor (List.map (expr env) result_args)}"]
+let constructors_of ctx = function
+  | Or_null content_ty -> [ null_constructor (), []; this_constructor (), [ content_ty ] ]
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | Variant constructors -> constructors
+     | Record _ | Record_unboxed_product _ -> [])
+  | _ -> []
+;;
+
+(* [or_null] comes last, so that a program keeps its other choices when the shrinker turns
+   the feature off. *)
+let types_with_constructors ctx env =
+  let variants =
+    List.map (fun (decl, _) -> Named decl) (indexed_decls ctx)
+    |> List.filter (fun ty -> constructors_of ctx ty <> [])
   in
-  let arms = String.concat " " (List.mapi arm inner_constructors) in
-  [%string "(match Sys.opaque_identity %{expr env (Named inner_decl)} with %{arms})"]
+  let or_null () =
+    let candidates, shape = or_null_candidates_and_shape ctx env in
+    draw_ty ctx ~candidates shape
+  in
+  List.map (fun variant () -> variant) variants
+  @ if !ox_mode && on "or_null" then [ or_null ] else []
+;;
+
+(* The inner scrutinee is opaque, so the compiler cannot remove the inner match. Each arm
+   returns a known constructor, so the compiler can choose the outer arm without building
+   the value. *)
+let match_in_match ctx env gen outer_constructors =
+  let expr = gen.expr in
+  let inner_ty = choose ctx (types_with_constructors ctx env) in
+  let outer_count = List.length outer_constructors in
+  let first_shift = int_in ctx 0 (outer_count - 1) in
+  let arm index (constructor, args) =
+    let bound = List.map (fun arg_ty -> fresh ctx "x", arg_ty) args in
+    let arm_env = bind_all env bound in
+    let build_constructor shift =
+      let outer_constructor, outer_args =
+        List.nth outer_constructors ((index + shift) mod outer_count)
+      in
+      construct outer_constructor (List.map (expr arm_env) outer_args)
+    in
+    let built = build_constructor first_shift in
+    let arm_result =
+      if flip ~p:(if outer_count > 1 then 0.3 else 0.) ctx
+      then (
+        let condition = expr arm_env Bool in
+        let other_built = build_constructor (first_shift + 1) in
+        [%string "(if %{condition} then %{other_built} else %{built})"])
+      else built
+    in
+    [%string "| %{construct constructor (List.map fst bound)} -> %{arm_result}"]
+  in
+  let arms = String.concat " " (List.mapi arm (constructors_of ctx inner_ty)) in
+  [%string "(match Sys.opaque_identity %{expr env inner_ty} with %{arms})"]
 ;;
 
 let match_arms ?p ctx env scrutinee_ty ~max_arms ~constants ~bind ~guard ~result =
@@ -357,9 +394,13 @@ let constant_scrutinee ctx =
         then [ (fun () -> pair (draw_ty ctx (only scalars))) ]
         else [])
      @ (if !ox_mode && on "unboxed_bools" then [ (fun () -> Unboxed_bool) ] else [])
+     @ (if on "arrays"
+        then [ drawn (Arr_of 1); drawn (Arr_of 1); drawn (Arr_of 1) ]
+        else [])
      @
-     if on "arrays" then [ drawn (Arr_of 1); drawn (Arr_of 1); drawn (Arr_of 1) ] else []
-    )
+     if !ox_mode && on "or_null"
+     then [ drawn (Or_null_of (only (boxed scalars))) ]
+     else [])
 ;;
 
 type constant_match =
@@ -469,6 +510,14 @@ let constant_match ctx env ty gen =
   else code value
 ;;
 
+(* [or_null] is only one of many types, so without its own chance few matches would take
+   one apart. *)
+let matched_candidates_and_shape ctx env ~candidates:usual =
+  if flip ~p:(if !ox_mode && on "or_null" then 0.2 else 0.) ctx
+  then or_null_candidates_and_shape ctx env
+  else usual, Any all_types
+;;
+
 let pattern_match_in_calls ctx env ty gen ~restore =
   let named =
     candidates ctx env (function
@@ -476,7 +525,10 @@ let pattern_match_in_calls ctx env ty gen ~restore =
       | _ -> None)
   in
   let declared = List.map (fun (decl, _) -> Named decl) (indexed_decls ctx) in
-  let scrutinee_ty = draw_ty ctx ~candidates:(named @ declared) ~p:0.6 (Any all_types) in
+  let candidates, shape =
+    matched_candidates_and_shape ctx env ~candidates:(named @ declared)
+  in
+  let scrutinee_ty = draw_ty ctx ~candidates ~p:0.6 shape in
   let drawn =
     Reached_arms.draw ~p:0.85 ctx scrutinee_ty ~max_arms:6 ~constants:(ref [])
   in
@@ -519,31 +571,26 @@ let pattern_match ctx env ty gen ~restore =
       | _ -> None)
   in
   let named = if named <> [] then named else candidates ctx env some_ty in
-  let variants =
-    List.filter_map
-      (fun (decl, decl_def) ->
-         match decl_def with
-         | Variant constructors -> Some (decl, constructors)
-         | _ -> None)
-      (indexed_decls ctx)
-  in
+  let outer_types = types_with_constructors ctx env in
+  let on_inner_match = flip ~p:(if outer_types = [] then 0. else 0.4) ctx in
   let tuple = flip ~p:0.4 ctx in
-  let nested = flip ~p:0.3 ctx in
   let alternative_scrutinee = function
     | Pair (first_ty, second_ty) when tuple ->
       Some (fun () -> [%string "%{expr env first_ty}, %{expr env second_ty}"])
-    | Named decl when nested && List.mem_assoc decl variants ->
-      Some (fun () -> match_in_match ctx env gen ~variants decl)
     | _ -> None
   in
   (* An exception arm catches what the scrutinee raises. *)
   let exn_arm = on "exits" && flip ~p:0.2 ctx in
+  let scrutinee_env = if exn_arm then { env with in_try = true } else env in
   let scrutinee_ty, scrutinee, local =
-    gen.scrutinee
-      ~candidates:named
-      ~alt:alternative_scrutinee
-      (if exn_arm then { env with in_try = true } else env)
-      (Any all_types)
+    if on_inner_match
+    then (
+      let outer_ty = choose ctx outer_types in
+      let constructors = constructors_of ctx outer_ty in
+      outer_ty, match_in_match ctx scrutinee_env gen constructors, false)
+    else (
+      let candidates, shape = matched_candidates_and_shape ctx env ~candidates:named in
+      gen.scrutinee ~candidates ~alt:alternative_scrutinee scrutinee_env shape)
   in
   let scrutinee =
     match scrutinee_ty with
