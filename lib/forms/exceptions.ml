@@ -210,6 +210,77 @@ let raise_declared ctx env ty gen =
      %{break_arm}%{arms})"]
 ;;
 
+(* An inner handler that catches some payloads and raises the exception again for the
+   others, which the outer handler catches. [Sys.Break] from an interrupt callback matches
+   only the arm that raises again. *)
+let raise_again ctx env ty gen =
+  let expr = gen.expr in
+  let matched_ty = draw_ty ctx ~candidates:[ Int ] ~p:0.3 (Any first_order_types) in
+  let reached =
+    Reached_arms.draw ~nests:false ctx matched_ty ~max_arms:3 ~constants:(ref [])
+  in
+  if reached.others = Not_found then raise Inapplicable;
+  let { Branches.selected; envs } =
+    Branches.one_of ctx env gen matched_ty (Reached_arms.example_groups reached)
+  in
+  let exn = fresh ctx "X" in
+  let carried_ty, carried =
+    gen.of_shape
+      ~candidates:(candidates ctx env first_order_ty)
+      env
+      (Any first_order_types)
+  in
+  let result arm_env vars =
+    let body = expr (bind_all arm_env vars) ty in
+    if flip ~p:(if !checks_on then 0.9 else 0.) ctx
+    then Dependency.on_all ctx arm_env ty body vars
+    else body
+  in
+  let caught_envs, raised_again_env =
+    match List.rev envs with
+    | last :: before -> List.rev before, last
+    | [] -> invalid_arg "raise_again"
+  in
+  let caught_arm arm_env { Reached_arms.arm_pattern = { text; bound; _ }; _ } =
+    let carried_var = fresh ctx "c" in
+    let arm_result = result arm_env ((carried_var, carried_ty) :: bound) in
+    [%string "%{exn} (%{carried_var}, %{text}) -> %{arm_result} | "]
+  in
+  let caught_arms = String.concat "" (List.map2 caught_arm caught_envs reached.arms) in
+  let draw_raise () = pick ctx [ "raise"; "raise_notrace" ] in
+  let payload =
+    [ { Bindings.var = fresh ctx "c"; var_ty = carried_ty; value = carried }
+    ; { var = fresh ctx "m"; var_ty = matched_ty; value = selected }
+    ]
+  in
+  let payload_vars = List.map (fun { Bindings.var; _ } -> var) payload in
+  let raised =
+    [%string "%{draw_raise ()} (%{exn} (%{String.concat \", \" payload_vars}))"]
+  in
+  let thrower_def, body =
+    if flip ctx
+    then (
+      let thrower = fresh ctx "th" in
+      ( [%string
+          "let[@inline never] %{thrower} %{Bindings.param_decls (Bindings.types \
+           payload)} : %{ty#Ty} = %{raised} in "]
+      , String.concat " " (thrower :: payload_vars) ))
+    else "", raised
+  in
+  let other_exn = fresh ctx "e" in
+  let raised_again = [%string "%{draw_raise ()} %{other_exn}"] in
+  let carried_var = fresh ctx "c" in
+  let matched_var = fresh ctx "m" in
+  let outer =
+    result raised_again_env [ carried_var, carried_ty; matched_var, matched_ty ]
+  in
+  [%string
+    "(let exception %{exn} of %{carried_ty#Ty} * %{matched_ty#Ty} in \
+     %{thrower_def}%{Bindings.lets payload}try (try %{body} with \
+     %{caught_arms}%{other_exn} -> %{raised_again}) with %{exn} (%{carried_var}, \
+     %{matched_var}) -> %{outer})"]
+;;
+
 let forms ctx env ty gen =
   let value = not (restricted ty) in
   boost
@@ -225,4 +296,9 @@ let forms ctx env ty gen =
       (gate
          (value && on "exceptions" && exception_types ctx <> [])
          [ form "raise_declared" (fun () -> raise_declared ctx env ty gen) ])
+  @ boost
+      (gate
+         (value && on "exceptions" && (Branches.possible env || not (without_dead_code ()))
+         )
+         [ form "raise_again" (fun () -> raise_again ctx env ty gen) ])
 ;;

@@ -69,7 +69,8 @@ let effectful ctx env ty gen =
             ctx
             [ (fun () -> "0")
             ; (fun () ->
-                [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{nonzero ctx})"])
+                let divisor_literal = show_integer Int (nonzero_value ctx Int) in
+                [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{divisor_literal})"])
             ]
         in
         let numerator = choose ctx [ (fun () -> "0"); raising_ticked Int ] in
@@ -86,7 +87,7 @@ let effectful ctx env ty gen =
             ctx
             [ (fun () -> "0L")
             ; (fun () ->
-                let divisor_literal = Literal.show_int64 (nonzero64 ctx) in
+                let divisor_literal = show_integer Int64 (nonzero_value ctx Int64) in
                 [%string "(ticks := !ticks + %{int_in ctx 1 99#Int}; %{divisor_literal})"])
             ]
         in

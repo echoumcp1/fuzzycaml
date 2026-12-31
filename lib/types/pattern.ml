@@ -179,8 +179,8 @@ let char_range ctx =
    or-pattern must bind the same variables, so they are drawn with [~binds:false], which
    binds none. [constants] holds the constants drawn so far for the same match. *)
 let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
-  let exactly text =
-    let shape = Block (text, []) in
+  let exactly ?name text =
+    let shape = Block (Option.value name ~default:text, []) in
     { text
     ; bound = []
     ; shape
@@ -282,7 +282,10 @@ let rec pattern ?(at_root = false) ?(constants = ref []) ctx ty depth ~binds =
     | Bool -> [ (fun () -> exactly "true"); (fun () -> exactly "false") ]
     | (Int | Char | String | Float | Int64 | Num _ | Unboxed _) when has_constants ty ->
       let one ?repeats () =
-        exactly (show_constant ty (constant ?repeats ctx constants ty))
+        let drawn = constant ?repeats ctx constants ty in
+        (* The pattern [-0.] also matches [0.], so both have the same shape. *)
+        let matched = if drawn = Real 0. then Real 0. else drawn in
+        exactly ~name:(show_constant ty matched) (show_constant ty drawn)
       in
       let single () = one () in
       [ single

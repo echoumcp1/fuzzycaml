@@ -213,3 +213,34 @@ let on_variable ctx body_ty body (var, var_ty) =
     let changed = depend_on ctx number body_ty ("(" ^ body ^ ")") in
     [%string "(let %{number} = %{hash} in %{changed})"]
 ;;
+
+(* [body], changed so that its result depends on all of [vars] and their order. Where the
+   program allows it, [track] sends them to the output too, because the surrounding code may
+   drop the result. The result still has to change, because a handler can cancel [track]. *)
+let on_all ctx env body_ty body vars =
+  let hash_code (var, var_ty) =
+    match var_ty, hash_of ctx var_ty var with
+    | Int, _ -> Some ([], var)
+    | Arrow _, Some value ->
+      (* This hash calls the function, which can have effects, and the evaluation order of
+         the elements of a list is unspecified. So it is bound first. *)
+      let hash = fresh ctx "h" in
+      Some ([ { Bindings.var = hash; var_ty = Int; value } ], hash)
+    | _, hash -> Option.map (fun hash -> [], hash) hash
+  in
+  match List.split (List.filter_map hash_code vars) with
+  | _, [] -> body
+  | hash_bindings, hashes ->
+    let digest = fresh ctx "h" in
+    let tracked =
+      if Env.tracked env then [%string "track (string_of_int %{digest}); "] else ""
+    in
+    (* The low bit of the digest does not depend on the order of the variables, and a bool
+       changes only with the low bit. So the digest is hashed. *)
+    let hashed = fresh ctx "h" in
+    let changed = depend_on ctx hashed body_ty ("(" ^ body ^ ")") in
+    [%string
+      "(%{Bindings.lets (List.concat hash_bindings)}let %{digest} = List.fold_left (fun \
+       sum number -> (sum * 31) + number) 0 [%{String.concat \"; \" hashes}] in \
+       %{tracked}let %{hashed} = Hashtbl.hash %{digest} in %{changed})"]
+;;
