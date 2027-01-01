@@ -1,0 +1,33 @@
+name: setup
+description: Puts OCaml, ocamlformat and the dependencies of FuzzyCaml in PATH.
+runs:
+  using: composite
+  steps:
+    # setup-ocaml saves its own cache before the packages are installed, so this caches the whole switch instead.
+    # The files in the key have the versions of the compiler, the packages and Ubuntu.
+    - uses: actions/cache/restore@v6
+      id: cache
+      with:
+        path: _opam
+        key: opam-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ocamlformat', '.github/actions/setup/action.yml', '.github/workflows/*.yml') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: ocaml/setup-ocaml@v3
+      with:
+        ocaml-compiler: 5.4.0
+        cache: false
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        opam install dune.3.25.0 hegel.0.28.3 ppx_string.v0.17.0 cmdliner.2.1.2 otoml.2.0.0 \
+          ocamlformat.$(sed -n 's/^version *= *//p' .ocamlformat)
+    # Save before the checks, so that a PR that fails them does not build the switch again.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: _opam
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    # hegel links with libffi, which is not in the cache.
+    - shell: bash
+      run: sudo apt-get update && sudo apt-get install -y libffi-dev
+    - shell: bash
+      run: echo "$PWD/_opam/bin" >> "$GITHUB_PATH"

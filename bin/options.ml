@@ -9,12 +9,14 @@ type t =
   ; shrink : bool
   ; defer_shrink : bool
   ; ox : bool
+  ; no_ox : bool (* Something turns [ox] off, so --test-form tests only OCaml. *)
   ; props : bool
   ; seed : int option option (* [Some None] asks for a random seed. *)
   ; switches : string list
   ; backends : string list
   ; extra_backends : (string * string list) list
   ; forms : string list
+  ; test_form : string option
   ; forced_features : string list
   ; allowed_features : string list
   ; feature_probability : float option
@@ -407,6 +409,21 @@ let term =
           ~doc:
             "Replay the failure from the $(b,rerun with) line of a report, without \
              shrinking it.")
+  and+ test_form =
+    Arg.(
+      value
+      & opt (some (name_of "form" Config.all_forms)) None
+      & info
+          [ "test-form" ]
+          ~docv:"FORM"
+          ~doc:
+            "Test the generator instead of the compilers: in each mode that supports \
+             $(docv), count how many programs with this form are valid, how many run it, \
+             and how often the output changes if the result of the form is wrong. Each \
+             mode uses the first $(b,ocamlc) of $(b,--switches). $(b,--ox), $(b,--no-ox) \
+             or $(b,--props) selects one mode. TEST_CASES is the number of programs for \
+             each mode, 30 by default. The exit status is 1 if a program is rejected, if \
+             no program of a mode runs the form, or if no mode has a compiler.")
   and+ print_config =
     flag
       "print-config"
@@ -433,12 +450,14 @@ let term =
   ; shrink
   ; defer_shrink = is_on defer_shrink
   ; ox = is_on ox || is_on props
+  ; no_ox = get ox = Some false && not (is_on props)
   ; props = is_on props
   ; seed = get seed
   ; switches = list switches
   ; backends = list backends
   ; extra_backends = list extra_backends
   ; forms = list forms
+  ; test_form
   ; forced_features = list forced_features
   ; allowed_features = list allowed_features
   ; feature_probability = get feature_probability

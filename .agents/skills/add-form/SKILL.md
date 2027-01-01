@@ -25,7 +25,7 @@ Before you write any code, write a plan and ask a subagent with no context to re
 
 ## 3. Common mistakes
 
-**A wrong value does not change the output.** If a compiler bug changes a value in the form, the program has to print something else. `ignore` throws the value away, and `Hashtbl.hash x land 1` is the same for many different values of `x`. Return the value itself or use `Dependency.depend_on`. To test this, generate some programs and change one value of the form in each. Count how many programs run the changed code, and how many of those print something else.
+**A wrong value does not change the output.** If a compiler bug changes a value in the form, the program has to print something else. `ignore` throws the value away, and `Hashtbl.hash x land 1` is the same for many different values of `x`. Return the value itself or use `Dependency.depend_on`. `--test-form` measures this for the result of the form (see part 4).
 
 **A branch never runs.** If the form generates an `if`, draw the condition first with `Branches.draw`. Then generate each branch with its own environment, `if_true` or `if_false`. If a branch also needs variables that were bound after you drew the condition, pass its environment through `Branches.only_in`. If both branches share one environment, a condition inside a branch can have the same value in every call.
 
@@ -43,10 +43,11 @@ Before you write any code, write a plan and ask a subagent with no context to re
 ## 4. Test the form
 
 1. Use `--forms <form>`, so that FuzzyCaml only tests programs that contain the form. Run at least 200 programs each on OxCaml, on OCaml, and with `--props`, and leave out the modes that do not support the form. No program may be rejected, and you should be able to explain every timeout. With `--save <folder>`, FuzzyCaml saves the programs that were rejected or timed out.
-2. Count how many of these programs run the form. A program can contain the form in code that never runs, and then the test only shows that the form compiles. To count, make a copy of the code in which the form prints a tag to stderr, generate programs with `--sample` and `--forms <form>`, and run them. Report this count together with the number of rejected programs.
-3. Find the cause of every failure with the `triage-bug` skill. It is either a compiler bug or a mistake in the form.
-4. Make a check fail on the form, let Hegel shrink the program, and read the result. Anything in the form that the failure does not need should be gone.
-5. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.
-6. Run `dune build @fmt --auto-promote` with the `ocamlformat` version from `.ocamlformat`. CI fails if the code is not formatted.
+2. Run `--test-form <form>`. It shows, for each mode, how many programs run the form and how often the output changes if the result of the form is wrong. Report both numbers, and find the cause if one is low. A program can contain the form in code that never runs, and the code around a form can drop its result. Over all forms, a wrong result changes the output in about 55% of cases, and in 40% with `--props`. Runs with different seeds can differ by 20 points. So test a form that is far below this again with more programs and another `--seed`. If the run stops because no program contains a rare form, pass the features that the form needs with `--allow-features`. The test only changes the result of the whole form. If the form computes other values, such as a loop counter or a stored field, check by hand that a wrong one reaches the result.
+3. Run `dune test`. It fails if a mode that supports the form never generates it. If the form is only rare, add it to `features_of_rare_forms` in `test/forms/forms_test.ml`. If you changed `Dependency.depend_on` for a new type, add a case to `test/dependency/generate.ml`.
+4. Find the cause of every failure with the `triage-bug` skill. It is either a compiler bug or a mistake in the form.
+5. Make a check fail on the form, let Hegel shrink the program, and read the result. Anything in the form that the failure does not need should be gone.
+6. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.
+7. Run `dune build @fmt --auto-promote` with the `ocamlformat` version from `.ocamlformat`. CI fails if the code is not formatted.
 
 When you are done, ask a subagent with no context to perform an adversarial review with the `review-change` skill.

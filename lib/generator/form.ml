@@ -3,6 +3,13 @@
    with a comment that names it, which is removed after the search. *)
 let required : string list ref = ref []
 
+(* The forms that --test-form or a test looks for in programs. [Places] marks where they give
+   their result. Programs can lack them. *)
+let tested : string list ref = ref []
+
+(* The last program, with the comments that name the tested forms. *)
+let last_program = ref ""
+
 (* The forms that are only generated with --ox or --props. *)
 let ox_forms =
   [ "array_comprehension"
@@ -68,20 +75,22 @@ let check_available ~ox ~effect_syntax =
     !required
 ;;
 
-let marker name = [%string "(*form %{name}*)"]
+let opening = "(*form "
+let marker name = [%string "%{opening}%{name}*)"]
 
 let mark name code =
   assert (List.mem name Config.all_forms);
-  if List.mem name !required then marker name ^ code else code
+  if List.mem name !required || List.mem name !tested then marker name ^ code else code
 ;;
 
-let without_markers code = Markers.without_all (List.map marker !required) code
-let all_in code = List.for_all (fun name -> Text.contains code (marker name)) !required
+let without_markers = Markers.relabel ~opening (Fun.const "")
+let is_in code name = Text.contains code (marker name)
 
 (* The programs that contain the forms, over all runs of Hegel. *)
 let programs_kept = ref 0
 
 let require_in tc code =
-  Hegel.assume tc (all_in code);
+  if !tested <> [] then last_program := code;
+  Hegel.assume tc (List.for_all (is_in code) !required);
   incr programs_kept
 ;;

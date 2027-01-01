@@ -79,6 +79,10 @@ When `watch.sh` finds a failure or a rejected program, it prints the log or prog
 
 `watch.sh` stops the runs if the fuzzers of one run restart more than 40 times in 10 minutes or free disk space drops below 10 GB.
 
+## Tests
+
+`dune test` runs the tests, which need no other compilers. CI also tests about 100 random programs with a released OCaml compiler. A crash by a signal, a compiler crash or a different output only gives a warning there, because it can be a bug in that compiler.
+
 ## Props mode
 
 With `--props`, fuzzycaml compiles several versions of each program and checks that they all print the same output. It uses the `toggles` backend, an OxCaml `ocamlopt` configuration that randomly picks an optimization level and extra flags for each program.

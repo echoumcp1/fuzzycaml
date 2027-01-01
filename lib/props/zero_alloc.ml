@@ -23,6 +23,9 @@ let test ctx env gen =
   in
   let param_decls = Bindings.param_decls params in
   let param_names = String.concat " " (List.map fst params) in
+  let call fn args =
+    Places.mark ctx result (Form.mark "zero_alloc" [%string "%{fn} %{args}"])
+  in
   let show =
     if is_num result || result = Unboxed_bool || not (restricted result)
     then [%string "print_endline (%{Printer.printer result} r)"]
@@ -30,7 +33,7 @@ let test ctx env gen =
   in
   (* The erased version keeps the function and its printed result, so all versions
      print the same. *)
-  let erased = [%string "let () = let r = %{fn} %{args} in %{show}\n"] in
+  let erased = [%string "let () = let r = %{call fn args} in %{show}\n"] in
   let failed =
     [%string
       {|print_endline ("%{Markers.failure}%{fn} allocated " ^ show_float (Fu.to_float d) ^ " words")|}]
@@ -66,6 +69,7 @@ let test ctx env gen =
     (* A local closure returns a local one, which takes the next argument in its
        own application. *)
     let applied = List.fold_left (fun g (arg, _) -> [%string "(%{g} %{arg})"]) "g" rest in
+    let applied = Places.mark ctx result (Form.mark "zero_alloc" applied) in
     Markers.test
       fn
       [%string
@@ -74,14 +78,15 @@ let[@zero_alloc] %{partial_fn} (%{first} : %{first_ty#Ty}) = exclave_ %{module_n
 let[@inline never] %{measure} %{param_decls} = let w0 = minor_words () in let g = (%{partial_fn} [@inlined never]) %{first} in let w1 = minor_words () in let r = %{applied} in #(Fu.sub w1 w0, r)
 let () = let #(d, r) = %{measure} %{args} in if Fu.to_float d <> 0. then %{failed}; %{show}
 |}])
-  else
+  else (
+    let called = call [%string "(%{fn} [@inlined never])"] param_names in
     Markers.test
       fn
       [%string
         {|let[@zero_alloc%{strict}] %{fn} %{param_decls} : %{result#Ty} = %{body}
-let[@inline never] %{measure} %{param_decls} = let w0 = minor_words () in let r = (%{fn} [@inlined never]) %{param_names} in let w1 = minor_words () in #(Fu.sub w1 w0, r)
+let[@inline never] %{measure} %{param_decls} = let w0 = minor_words () in let r = %{called} in let w1 = minor_words () in #(Fu.sub w1 w0, r)
 let () = let #(d, r) = %{measure} %{args} in if Fu.to_float d <> 0. then %{failed}; %{show}
-|}]
+|}])
 ;;
 
 (* The function a zero_alloc rejection names. *)

@@ -37,12 +37,16 @@ let rec without_debug_runtime = function
 
 let without_flag flag b = { b with argv = List.filter (( <> ) flag) b.argv }
 
+(* [None] if the command fails or is not installed. With --extra-backends, FuzzyCaml also
+   works without opam. *)
 let read_process cmd =
-  let ic = Unix.open_process_args_in cmd.(0) cmd in
-  let out = In_channel.input_all ic in
-  match Unix.close_process_in ic with
-  | WEXITED 0 -> Some (String.trim out)
-  | _ -> None
+  match Unix.open_process_args_in cmd.(0) cmd with
+  | exception Unix.Unix_error (ENOENT, _, _) -> None
+  | ic ->
+    let out = In_channel.input_all ic in
+    (match Unix.close_process_in ic with
+     | WEXITED 0 -> Some (String.trim out)
+     | _ -> None)
 ;;
 
 let switch_bin switch =
