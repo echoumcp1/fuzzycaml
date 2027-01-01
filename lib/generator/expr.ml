@@ -217,7 +217,7 @@ let rec body ctx env ty depth =
       | Option _ | Pair _ | Arrow _ | Named _ | Unboxed_tuple _ | Or_null _ -> 0.4
     in
     let other_form () =
-      if !ox_mode && immediate ty && on "locals" && flip ~p:0.15 ctx
+      if Locals.can_bind ctx && flip ~p:0.1 ctx
       then
         computing
           (form "local_binding" (fun () -> Locals.local_binding ctx env ty gen) ())

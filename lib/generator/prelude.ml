@@ -18,6 +18,37 @@ let vector_modules ~erase =
   if !props && !neon && on "simd" then Neon.prelude ~erase else ""
 ;;
 
+(* Separate from the externals for other arrays, because with [@local_opt] the compiler
+   moves an array literal that only these use to the stack. *)
+let local_array_externals ~any ~poly =
+  let array = ox_syntax "('a array[@local_opt])" "'a array" in
+  let external_ name signature primitive =
+    name, [%string {|external %{name} : %{any}%{signature} = "%{primitive}"%{poly}|}]
+  in
+  [ external_ "local_array_get" [%string "%{array} -> int -> 'a"] "%array_safe_get"
+  ; external_
+      "local_array_set"
+      [%string "%{array} -> int -> 'a -> unit"]
+      "%array_safe_set"
+  ; external_ "local_array_length" [%string "%{array} -> int"] "%array_length"
+  ]
+;;
+
+(* Writes over the first 129 words above the current end of the local stack, where a local
+   of the caller is if its region ended too early. The bits of this float are neither
+   those of a small int or a constant constructor nor a valid address, and programs rarely
+   use it. So most reads of such a local give another value or crash. *)
+let overwrite_stack () =
+  let elements = String.concat "; " (List.init 128 (Fun.const "0x1.8p900")) in
+  let mode = local_mode () in
+  let stack = ox_syntax "stack_ " "" in
+  ( "overwrite_stack"
+  , [%string
+      "let[@inline never] overwrite_stack () = let block : float array%{mode} = \
+       %{stack}[| %{elements} |] in ignore (Sys.opaque_identity (local_array_get \
+       (Sys.opaque_identity block) 0))"] )
+;;
+
 let array_externals ~layout_poly =
   let any, poly =
     if layout_poly then "('a : any mod separable). ", " [@@layout_poly]" else "", ""
@@ -68,6 +99,7 @@ let array_externals ~layout_poly =
        , [%string
            {|external array_length : %{any}'a array -> int = "%array_length"%{poly}|}] )
      ]
+     @ (if !ox_mode then local_array_externals ~any ~poly @ [ overwrite_stack () ] else [])
      @ copies)
 ;;
 

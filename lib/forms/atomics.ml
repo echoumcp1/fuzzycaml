@@ -230,7 +230,7 @@ let updates ctx env expr ~is_local ~can_loop ~reads operation =
 ;;
 
 let draw_local ctx = !ox_mode && on "locals" && flip ~p:0.3 ctx
-let local_mode is_local = if is_local then ox_syntax " @ local" "" else ""
+let mode_of is_local = if is_local then local_mode () else ""
 
 let atomic_reference ctx env ty expr =
   let reference = fresh ctx "at" in
@@ -249,8 +249,8 @@ let atomic_reference ctx env ty expr =
   in
   let result = final_result ctx env target expr in
   [%string
-    "(let %{reference} : %{ty#Ty} Atomic.t%{local_mode is_local} = Atomic.make %{init} \
-     in %{updates}%{result})"]
+    "(let %{reference} : %{ty#Ty} Atomic.t%{mode_of is_local} = Atomic.make %{init} in \
+     %{updates}%{result})"]
 ;;
 
 (* [%atomic.loc] does not accept a mixed record, so its atomic field is updated only
@@ -306,8 +306,8 @@ let atomic_field ctx env ty expr =
   let final_target = if is_mixed then through_index else direct in
   let result = final_result ctx env final_target expr in
   [%string
-    "(let %{record}%{local_mode is_local} = { %{neighbour} = %{neighbour_init}; %{field} \
-     = %{init} } in %{updates}%{result})"]
+    "(let %{record}%{mode_of is_local} = { %{neighbour} = %{neighbour_init}; %{field} = \
+     %{init} } in %{updates}%{result})"]
 ;;
 
 let atomic_array ctx env expr =

@@ -14,6 +14,8 @@ type ctx =
   ; mutable all_mutable_vars :
       string list (* every local [ref] and [let mutable] so far *)
   ; mutable let_mutables : string list (* those that are [let mutable]s *)
+  ; mutable local_bindings : int
+    (* the number of [Locals.local_binding]s since [Program.program] last set it to 0 *)
   ; varied_args_chance : float
     (* how strongly this program prefers the varied_args feature *)
   ; live_across_chance : float (* the same for the live_across feature *)
@@ -58,11 +60,15 @@ let gate applicable forms =
 let form name build () = Form.mark name (build ())
 
 let choose ctx options =
+  let local_bindings = ctx.local_bindings in
   let rec go n =
     if n = 0 then invalid_arg "choose: no applicable form";
     match pick ctx options () with
     | v -> v
-    | exception Inapplicable -> go (n - 1)
+    | exception Inapplicable ->
+      (* The code of this attempt is thrown away, so its local bindings do not count. *)
+      ctx.local_bindings <- local_bindings;
+      go (n - 1)
   in
   go 10_000
 ;;
