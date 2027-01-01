@@ -324,6 +324,34 @@ let shows_order ctx code =
       || List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ])
 ;;
 
+(* A record expression. [stack] is written before the [{].
+
+   A field of a big record can read a field of another one, so drawing an expression for each
+   field grows the program exponentially. A few fields are drawn anyway, so that the record is
+   built at run time rather than in static data. Without flambda, ocamlopt evaluates the
+   fields of a big record from first to last, and those of other records from last to first.
+   So fields that can show the order are bound to variables first. *)
+let record_expr ?(stack = "") ctx expr env fields =
+  let lets = ref [] in
+  let big_field ty =
+    if flip ~p:0.01 ctx
+    then (
+      let value = expr env ty in
+      if shows_order ctx value
+      then (
+        let var = fresh ctx "v" in
+        lets := [%string "let %{var} : %{ty#Ty} = %{value} in "] :: !lets;
+        var)
+      else value)
+    else Literal.literal ctx ty
+  in
+  let value = if Literal.big_record fields then big_field else expr env in
+  let record = [%string "%{stack}{ %{field_values value (field_types fields)} }"] in
+  if !lets = []
+  then record
+  else [%string "(%{String.concat \"\" (List.rev !lets)}%{record})"]
+;;
+
 (* A closure that escapes may run outside the try blocks and handlers around it. *)
 let escape env =
   { (closure env) with handled_effects = []; in_try = false; toplevel_exits = false }
@@ -443,8 +471,7 @@ let mostly_leaves ctx gen =
    writes to is a new one. *)
 let fresh_record ctx env gen decl =
   match ctx.decls.(decl) with
-  | Record fields ->
-    [%string "({ %{Literal.record_values ctx (gen.expr env) fields} } : t%{decl#Int})"]
+  | Record fields -> [%string "(%{record_expr ctx gen.expr env fields} : t%{decl#Int})"]
   | Record_unboxed_product _ | Variant _ -> invalid_arg "fresh_record"
 ;;
 
