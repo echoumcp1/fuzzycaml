@@ -324,7 +324,7 @@ let rec compile_and_run tc backends versions ~emi_hits source =
 let save backends source kind count why =
   Option.iter
     (fun dir ->
-       Out_channel.with_open_bin
+       Files.with_output
          (Filename.concat dir [%string "%{kind}%{Unix.getpid ()#Int}-%{count#Int}.ml"])
          (fun oc ->
             output_string oc [%string "(* %{kind} %{why} *)\n"];

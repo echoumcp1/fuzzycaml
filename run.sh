@@ -27,20 +27,29 @@ set +e
 echo $$ > $L/run.pid
 # workers ignore SIGINT as background jobs, so an interrupt stops the run as the stop file does
 trap 'touch $L/stop' INT TERM
+disk_full=
+trap 'disk_full=1' USR1
 # Runs one fuzzer. If it could not start, a restart would do the same, so the reason goes to
 # <dir>/stop. The line "effect syntax" is the last one that the fuzzer prints before it generates
 # programs. It exits with 1 when run.sh stops it, and with 128 or more when something else kills it.
+# It exits with 3 if the disk is full. <dir>/stop can then only be created empty, so a signal tells
+# run.sh why the run stops.
 fuzz() { # WORKER-START TEST_CASES [OPTION]...
   local name=$1 test_cases=$2 code; shift 2
   $L/fuzz.exe --save $L/saved --database $L/db/w$name --defer-shrink "$@" $test_cases > $L/w$name.log 2>&1
   code=$?
+  [ $code -ne 3 ] || { touch $L/stop; kill -USR1 $$; return }
   [ $code -eq 1 ] || [ $code -ge 128 ] || grep -q '^effect syntax: ' $L/w$name.log ||
     { echo "a fuzzer could not start, see $L/w$name.log:"; tail -n 5 $L/w$name.log } > $L/stop
 }
 exit_if_fuzzer_failed() {
-  [ -s $L/stop ] || return 0
+  [ -s $L/stop ] || [ $disk_full ] || return 0
   pkill -f "$L/fuzz.exe"; wait
-  tee -a $L/run.log < $L/stop >&2
+  if [ $disk_full ]; then
+    echo "stopped the run because the disk is full, see the logs in $L" | tee -a $L/run.log >&2
+  else
+    tee -a $L/run.log < $L/stop >&2
+  fi
   rm -f $L/run.pid; exit 1
 }
 for w in $(seq 1 $workers); do fuzz $w-0 60 "$@" & done

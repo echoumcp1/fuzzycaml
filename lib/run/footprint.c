@@ -1,4 +1,17 @@
 #include <caml/mlvalues.h>
+#include <sys/statvfs.h>
+
+/* The megabytes that can still be written to the disk of [dir], or 0 if it has no room for
+   more files. A disk without a fixed number of files reports 0 files in total. */
+value fuzzycaml_free_mb(value dir)
+{
+  struct statvfs disk;
+  if (statvfs(String_val(dir), &disk) != 0)
+    return Val_long(Max_long);
+  if (disk.f_files > 0 && disk.f_favail < 100)
+    return Val_long(0);
+  return Val_long((unsigned long long)disk.f_bavail * disk.f_frsize / 1048576);
+}
 
 #ifdef __APPLE__
 #include <libproc.h>
