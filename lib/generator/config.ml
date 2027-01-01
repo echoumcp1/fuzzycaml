@@ -119,7 +119,17 @@ let all_features =
   @ List.map (fun form -> "layouts." ^ form) layout_forms
 ;;
 
-(* The names of the forms, for FUZZYCAML_FORMS. A form has the name that OCaml or OxCaml uses
+(* Which features programs draw from: [forced] ones are always on, and each one of [pool] is
+   on with the probability [chance]. *)
+type swarm =
+  { forced : string list
+  ; pool : string list
+  ; chance : float
+  }
+
+let swarm = ref { forced = []; pool = all_features; chance = 0.5 }
+
+(* The names of the forms, for --forms. A form has the name that OCaml or OxCaml uses
    for its syntax or its operation, if there is one. *)
 let all_forms =
   [ "accumulating_recursion"

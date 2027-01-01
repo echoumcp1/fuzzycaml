@@ -67,17 +67,16 @@ let neon_stubs =
      o)
 ;;
 
-let discover ~ox =
+let discover ~switches:only ~ox =
   let switches =
     match read_process [| "opam"; "switch"; "list"; "-s" |] with
     | Some out -> Text.split_nonempty '\n' out
     | None -> []
   in
   let switches =
-    match Sys.getenv_opt "FUZZYCAML_SWITCHES" with
-    | None -> switches
-    | Some only ->
-      List.filter (fun s -> List.mem s switches) (String.split_on_char ',' only)
+    match only with
+    | [] -> switches
+    | only -> List.filter (fun s -> List.mem s switches) only
   in
   List.filter_map switch_bin switches
   |> List.concat_map (fun (switch, bin) ->
@@ -157,24 +156,7 @@ let discover ~ox =
         @ [ opt "-toggles" []; toplevel ]))
 ;;
 
-let extra () =
-  match Sys.getenv_opt "FUZZYCAML_EXTRA" with
-  | None -> []
-  | Some spec ->
-    Text.split_nonempty ';' spec
-    |> List.map (fun entry ->
-      match String.index_opt entry '=' with
-      | None -> failwith ("FUZZYCAML_EXTRA: expected name=command, got " ^ entry)
-      | Some i ->
-        { name = String.sub entry 0 i
-        ; argv =
-            Text.split_nonempty
-              ' '
-              (String.sub entry (i + 1) (String.length entry - i - 1))
-        ; version = Original
-        ; heap = ""
-        })
-;;
+let extra (name, argv) = { name; argv; version = Original; heap = "" }
 
 let effect_syntax backends =
   List.for_all

@@ -18,7 +18,7 @@ Before you write any code, write a plan and ask a subagent with no context to re
 ## 2. Write the form
 
 - Put the form in the file in `lib/forms` where it fits best. If it works for any result type, add it to the list in `lib/generator/generic.ml`. If it needs a certain type, add it to `lib/generator/specific.ml`.
-- Give the form a name with `form "name"` and add the name to `all_forms` in `lib/generator/config.ml`. You need the name to test the form with `FUZZYCAML_FORMS`. If only some modes or compilers support the form, also add it to `ox_forms` or `missing` in `lib/generator/form.ml`.
+- Give the form a name with `form "name"` and add the name to `all_forms` in `lib/generator/config.ml`. You need the name to test the form with `--forms`. If only some modes or compilers support the form, also add it to `ox_forms` or `missing` in `lib/generator/form.ml`.
 - If the form should be on in some programs and off in others, give it a feature. Add the name of the feature to `all_features` in `lib/generator/config.ml`.
 - If the form cannot be used with the current type or environment, raise `Inapplicable`. `choose` then picks another form. If you call the form outside `choose`, wrap it in `undo_requests` and catch the exception yourself.
 - Before you write a helper, look for one in `lib/generator`, `lib/types` and `lib/forms/dependency.ml`.
@@ -42,8 +42,8 @@ Before you write any code, write a plan and ask a subagent with no context to re
 
 ## 4. Test the form
 
-1. Set `FUZZYCAML_FORMS=<form>`, so that FuzzyCaml only tests programs that contain the form. Run at least 200 programs each on OxCaml, on OCaml, and with `--props`, and leave out the modes that do not support the form. No program may be rejected, and you should be able to explain every timeout. With `FUZZYCAML_SAVE=<folder>`, FuzzyCaml saves the programs that were rejected or timed out.
-2. Count how many of these programs run the form. A program can contain the form in code that never runs, and then the test only shows that the form compiles. To count, make a copy of the code in which the form prints a tag to stderr, generate programs with `--sample` and `FUZZYCAML_FORMS=<form>`, and run them. Report this count together with the number of rejected programs.
+1. Use `--forms <form>`, so that FuzzyCaml only tests programs that contain the form. Run at least 200 programs each on OxCaml, on OCaml, and with `--props`, and leave out the modes that do not support the form. No program may be rejected, and you should be able to explain every timeout. With `--save <folder>`, FuzzyCaml saves the programs that were rejected or timed out.
+2. Count how many of these programs run the form. A program can contain the form in code that never runs, and then the test only shows that the form compiles. To count, make a copy of the code in which the form prints a tag to stderr, generate programs with `--sample` and `--forms <form>`, and run them. Report this count together with the number of rejected programs.
 3. Find the cause of every failure with the `triage-bug` skill. It is either a compiler bug or a mistake in the form.
 4. Make a check fail on the form, let Hegel shrink the program, and read the result. Anything in the form that the failure does not need should be gone.
 5. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.

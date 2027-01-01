@@ -40,7 +40,7 @@ let rec shrink_fully dir round =
   | _ -> shrink_fully dir round
 ;;
 
-(* Runs [test] on [settings.test_cases] programs that contain the forms of FUZZYCAML_FORMS.
+(* Runs [test] on [settings.test_cases] programs that contain the forms of --forms.
    Hegel ends a run when it has rejected some hundred programs, so a rare form needs more
    than one run. *)
 let run_with_forms ~(settings : Settings.t) run =
@@ -62,39 +62,36 @@ let run_with_forms ~(settings : Settings.t) run =
     then
       failwith
         (Printf.sprintf
-           "FUZZYCAML_FORMS: %d runs in a row generated no program with these forms"
+           "--forms: %d runs in a row generated no program with these forms"
            max_empty_runs);
     if kept < left then go (round + 1) ~left:(left - kept) ~empty
   in
-  if Lazy.force Form.required = [] || not (List.mem Settings.Generate settings.phases)
+  if !Form.required = [] || not (List.mem Settings.Generate settings.phases)
   then run settings
   else go 0 ~left:settings.test_cases ~empty:0
 ;;
 
-let () =
-  let args = List.tl (Array.to_list Sys.argv) in
-  let sample = List.mem "--sample" args in
-  let shrink = List.mem "--shrink" args in
-  let defer_shrink = List.mem "--defer-shrink" args in
-  Config.props := List.mem "--props" args;
-  let ox = List.mem "--ox" args || !Config.props in
-  let test_cases =
-    match
-      List.filter
-        (fun a ->
-           not
-             (List.mem a [ "--sample"; "--ox"; "--props"; "--shrink"; "--defer-shrink" ]))
-        args
-    with
-    | [ n ] -> int_of_string n
-    | _ -> if sample then 5 else 200
-  in
-  let database = Sys.getenv_opt "FUZZYCAML_DATABASE" in
-  if shrink && database = None then failwith "--shrink needs FUZZYCAML_DATABASE";
+let fuzz (options : Options.t) =
+  let { Options.sample; shrink; defer_shrink; ox; database; _ } = options in
+  Config.props := options.props;
+  Form.required := options.forms;
+  Check.save_dir := options.save;
+  Config.swarm
+  := { forced = options.forced_features
+     ; pool =
+         (if options.allowed_features = []
+          then Config.all_features
+          else options.allowed_features)
+     ; chance = Option.value options.feature_probability ~default:0.5
+     };
+  let discover = discover ~switches:options.switches in
+  let extra = List.map extra options.extra_backends in
+  let test_cases = Option.value options.test_cases ~default:(if sample then 5 else 200) in
   let defaults = Settings.create ~test_cases () in
   let settings =
     { defaults with
-      suppress_health_check =
+      seed = Option.value options.seed ~default:defaults.seed
+    ; suppress_health_check =
         [ Too_slow; Test_cases_too_large; Large_initial_test_case; Filter_too_much ]
     ; database =
         (match database with
@@ -108,6 +105,11 @@ let () =
          else defaults.phases)
     }
   in
+  (* The programs of --sample go to stdout, so nothing else does. *)
+  let header = if sample then stderr else stdout in
+  Option.iter
+    (fun config -> Printf.fprintf header "%s\n%!" (Config_file.describe config))
+    options.config;
   if sample
   then (
     let backends = discover ~ox in
@@ -132,14 +134,13 @@ let () =
         @ List.filter
             (fun b -> String.ends_with ~suffix:"/ocamlopt" b.name)
             (discover ~ox:false)
-        @ extra ()
-      else discover ~ox @ extra ()
+        @ extra
+      else discover ~ox @ extra
     in
     let backends =
-      match Sys.getenv_opt "FUZZYCAML_BACKENDS" with
-      | None | Some "" -> backends
-      | Some names ->
-        let names = String.split_on_char ',' names in
+      match options.backends with
+      | [] -> backends
+      | names ->
         let known name = List.exists (fun b -> b.name = name) backends in
         List.iter
           (fun name -> if not (known name) then failwith ("no backend " ^ name))
@@ -180,11 +181,7 @@ let () =
     let effect_syntax = effect_syntax backends in
     Form.check_available ~ox ~effect_syntax;
     Printf.printf "effect syntax: %b\n%!" effect_syntax;
-    let failure_blobs =
-      match Sys.getenv_opt "FUZZYCAML_REPLAY" with
-      | Some blob -> [ blob ]
-      | None -> []
-    in
+    let failure_blobs = Option.to_list options.failure_blob in
     let run () =
       try
         run_with_forms ~settings (fun settings ->
@@ -201,4 +198,36 @@ let () =
     match database with
     | Some dir when shrink -> shrink_fully dir run
     | _ -> run ())
+;;
+
+let () =
+  let open Cmdliner in
+  let run (options : Options.t) =
+    if options.print_config
+    then Ok (Config_file.print options.config options.settings)
+    else if options.shrink && options.database = None
+    then Error "--shrink needs --database"
+    else Ok (fuzz options)
+  in
+  let info =
+    Cmd.info
+      "fuzzycaml"
+      ~doc:"test OCaml and OxCaml compilers with random programs"
+      ~man:
+        [ `S Manpage.s_description
+        ; `P
+            "Generates random programs, compiles and runs them with several compilers, \
+             and reports compiler crashes and different outputs."
+        ; `P
+            "Most options can also be set in $(b,fuzzycaml.toml), with $(b,_) in place \
+             of $(b,-) in their names. A flag overrides an environment variable, and an \
+             environment variable overrides the file. An empty variable is ignored."
+        ]
+  in
+  let env name =
+    Option.bind (Sys.getenv_opt name) (function
+      | "" -> None
+      | value -> Some value)
+  in
+  exit (Cmd.eval_result ~catch:false ~env (Cmd.v info Term.(const run $ Options.term)))
 ;;
