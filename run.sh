@@ -3,7 +3,8 @@
 # Runs <workers> fuzzers for <hours>; each restarts after a failure until time is up
 # or <dir>/stop exists. Failures are left unshrunk in each fuzzer's database, for --shrink.
 # The fuzzers run in the current directory, so relative paths and fuzzycaml.toml are found from there.
-# First checks 60 programs per worker, and does not start the run if a compiler rejects any.
+# First checks 60 programs per worker, and does not start the run if a compiler rejects any
+# or if no worker generates a program with the forms of --forms.
 set -e
 L=${1:a}; hours=$2; workers=$3; shift 3
 root=${0:a:h}
@@ -48,6 +49,12 @@ while pgrep -f "$L/fuzz.exe" > /dev/null && [ ! -e $L/stop ]; do sleep 2; done
 exit_if_fuzzer_failed
 if grep -h '^ran ' $L/w*-0.log | grep -qv ' 0 rejected$'; then
   echo "programs were rejected, see $L/saved" | tee -a $L/run.log >&2
+  rm -f $L/run.pid; exit 1
+fi
+# If only some workers found the forms, they are rare, and the other workers try again.
+reason=$(grep -h 'runs in a row generated no program with ' $L/w*-0.log | head -n 1)
+if [ ! -e $L/stop ] && [ $reason ] && ! grep -q '^ran [1-9]' $L/w*-0.log; then
+  echo $reason | tee -a $L/run.log >&2
   rm -f $L/run.pid; exit 1
 fi
 end=$(( $(date +%s) + hours * 3600 ))
