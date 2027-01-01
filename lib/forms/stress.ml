@@ -172,8 +172,7 @@ let loop ctx env ty gen =
              let bound =
                match Locals.stack_allocation ctx value x_ty env with
                | Some build ->
-                 let stack = ox_syntax "stack_ " "" in
-                 [%string "Sys.opaque_identity (%{stack}%{build ()})"]
+                 [%string "Sys.opaque_identity (%{build (ox_syntax \"stack_ \" \"\")})"]
                | None -> value env x_ty
              in
              let local = ox_syntax " @ local" "" in

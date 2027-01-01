@@ -8,25 +8,25 @@ open Env
 let boxed_types = { value_types with boxed = true }
 
 (* A block of type [bound_ty] built from [expr]'s values, for types whose
-   values are allocated. *)
+   values are allocated. The result takes the code to write before the block, such as
+   [stack_]. *)
 let stack_allocation ctx expr bound_ty env =
   match bound_ty with
-  | Pair (a, b) -> Some (fun () -> [%string "(%{expr env a}, %{expr env b})"])
+  | Pair (a, b) -> Some (fun stack -> [%string "%{stack}(%{expr env a}, %{expr env b})"])
   | List elem_ty ->
-    Some (fun () -> [%string "(%{expr env elem_ty} :: %{expr env bound_ty})"])
-  | Option elem_ty -> Some (fun () -> [%string "(Some %{expr env elem_ty})"])
+    Some (fun stack -> [%string "%{stack}(%{expr env elem_ty} :: %{expr env bound_ty})"])
+  | Option elem_ty -> Some (fun stack -> [%string "%{stack}(Some %{expr env elem_ty})"])
   | Named i ->
     (match ctx.decls.(i) with
-     | Record fields ->
-       Some (fun () -> [%string "{ %{record_values ctx (expr env) fields} }"])
+     | Record fields -> Some (fun stack -> record_expr ~stack ctx expr env fields)
      | Variant constrs ->
        (match List.filter (fun (_, args) -> args <> []) constrs with
         | [] -> None
         | constrs ->
           Some
-            (fun () ->
+            (fun stack ->
               let constructor, args = pick ctx constrs in
-              construct constructor (List.map (expr env) args)))
+              stack ^ construct constructor (List.map (expr env) args)))
      | Record_unboxed_product _ -> None)
   | _ -> None
 ;;
@@ -78,17 +78,18 @@ let local_binding ctx env ty gen =
           let bound_ty = decode ctx boxed_types in
           ( bound_ty
           , match allocation bound_ty env with
-            | Some build -> ox_syntax "stack_ " "" ^ build ()
+            | Some build -> build (ox_syntax "stack_ " "")
             | None -> expr env bound_ty ))
       ; (fun () ->
           let bound_ty = decode ctx boxed_types in
           ( bound_ty
           , match allocation bound_ty (bind (closure env) param Int) with
             | Some build ->
-              let local = ox_syntax "exclave_ (stack_ " "(" in
+              let exclave = ox_syntax "exclave_ " "" in
+              let stack = ox_syntax "stack_ " "" in
               [%string
-                "(let[@inline never] %{make} (%{param} : int) = %{local}%{build ()}) in \
-                 %{make} %{expr env Int})"]
+                "(let[@inline never] %{make} (%{param} : int) = %{exclave}(%{build \
+                 stack}) in %{make} %{expr env Int})"]
             | None -> expr env bound_ty ))
       ]
   in

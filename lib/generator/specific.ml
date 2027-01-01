@@ -527,8 +527,8 @@ let named_forms ctx env ty gen decl =
            else [])
         !Declared.extended_variants
   | Record fields ->
-    let field_values_expr () = record_values ctx (expr env) fields in
-    [ (fun () -> [%string "{ %{field_values_expr ()} }"])
+    let record_expr () = record_expr ctx expr env fields in
+    [ record_expr
     ; (fun () ->
         let field = pick ctx fields in
         [%string "{ %{expr env ty} with %{field.name} = %{expr env field.ty} }"])
@@ -567,9 +567,9 @@ let named_forms ctx env ty gen decl =
                 fields
             in
             [%string
-              "(let %{record} = { %{field_values_expr ()} } in for %{loop_var} = 0 to \
-               %{last.count (expr env Int)} do %{record}.%{field.name} <- %{expr \
-               loop_env field.ty} done; %{record})"])
+              "(let %{record} = %{record_expr ()} in for %{loop_var} = 0 to %{last.count \
+               (expr env Int)} do %{record}.%{field.name} <- %{expr loop_env field.ty} \
+               done; %{record})"])
         ])
 ;;
 
