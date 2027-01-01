@@ -281,7 +281,21 @@ let match_arms ?p ctx env scrutinee_ty ~max_arms ~constants ~bind ~guard ~result
   List.split (repeat ?p ctx 1 max_arms (fun _ -> arm ()))
 ;;
 
-(* Without a catch-all the match may fail, so a Match_failure handler goes around it. *)
+(* Whether [ty] contains a polymorphic variant, outside of other declared types. *)
+let rec has_tags ctx = function
+  | Named decl ->
+    (match ctx.decls.(decl) with
+     | Variant ((constructor, _) :: _) -> constructor.[0] = '`'
+     | _ -> false)
+  | List ty | Option ty | Array ty | Or_null ty -> has_tags ctx ty
+  | Pair (first_ty, second_ty) -> has_tags ctx first_ty || has_tags ctx second_ty
+  | Unboxed_tuple tys -> List.exists (has_tags ctx) tys
+  | _ -> false
+;;
+
+(* Without a catch-all the match may fail, so a Match_failure handler goes around it. OCaml
+   then infers the type [[ `A ] list] for the scrutinee of [match [ `A ] with [ q; `A ] -> ...],
+   and an arm cannot use [q] as the declared type. A type annotation prevents that. *)
 let total_match ctx env scrutinee_ty ~bind ~result ~arms =
   if flip ~p:0.6 ctx
   then (
@@ -291,6 +305,11 @@ let total_match ctx env scrutinee_ty ~bind ~result ~arms =
   else (
     let failed = result env in
     fun scrutinee ->
+      let scrutinee =
+        if has_tags ctx scrutinee_ty
+        then [%string "(%{scrutinee} : %{scrutinee_ty#Ty})"]
+        else scrutinee
+      in
       [%string
         "(try (match %{scrutinee} with %{arms}) with Match_failure _ -> %{failed})"])
 ;;
