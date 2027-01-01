@@ -214,9 +214,7 @@ let read_after ctx env ?(params = []) locals ty draw_body =
     let number = fresh ctx "h" in
     let numbers = Reader.combine (List.map (read ctx) locals) in
     let track =
-      if tracked env
-      then [%string "track (string_of_int %{number}); "]
-      else ""
+      if tracked env then [%string "track (string_of_int %{number}); "] else ""
     in
     [%string
       "(let %{result} : %{ty#Ty} = %{body} in let %{number} = Hashtbl.hash %{numbers} \
