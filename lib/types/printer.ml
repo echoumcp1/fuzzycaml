@@ -124,8 +124,10 @@ let rec shows = function
 
 (* An int8#, int16# or int32# field takes a whole word, sign extended when the
    record is built at run time and zero extended in static data. Assignment
-   writes only the low bytes, so only immutable fields are checked. Bytecode
-   and the erased version box these fields. *)
+   writes only the low bytes, so only immutable fields are checked. For a record of
+   [max_young_words] fields or more, [{ r with ... }] copies [r] and assigns the new
+   fields, so such a record is not checked. Bytecode and the erased version box these
+   fields. *)
 let canonical_check fields =
   let multiword = function
     | Unboxed_tuple _ -> true
@@ -153,7 +155,10 @@ let canonical_check fields =
     | _ -> None
   in
   let stored = List.filter (fun field -> field.ty <> Unboxed_unit) fields in
-  if !Config.erase || List.exists (fun field -> multiword field.ty) fields
+  if
+    !Config.erase
+    || List.length fields >= max_young_words
+    || List.exists (fun field -> multiword field.ty) fields
   then None
   else (
     (* A mixed record stores its value fields first. *)

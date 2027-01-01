@@ -1,6 +1,6 @@
 (tests
- (names classify_test discover_test)
- (modules classify_test discover_test)
+ (names canonical_test classify_test discover_test)
+ (modules canonical_test classify_test discover_test)
  (flags
   (:standard -open Fuzzycaml_lib))
  (libraries fuzzycaml_lib hegel unix))
