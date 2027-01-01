@@ -154,6 +154,7 @@ let all_forms =
   ; "collection"
   ; "constant_match"
   ; "deep_handler"
+  ; "deep_recursion"
   ; "effect_pattern"
   ; "element_address"
   ; "field_address"

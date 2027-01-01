@@ -106,7 +106,7 @@ type arm =
 let arm_body ctx env ty expr ~restore ~resume ~discontinue { arg; result; _ } =
   let payload = fresh ctx "v" in
   let continuation = fresh ctx "k" in
-  let arm_env = bind env payload arg in
+  let arm_env = bind_varying env payload arg in
   let resumed_result = fresh ctx "r" in
   let resumed ?(arm_env = arm_env) () =
     let collect = collection ctx in
@@ -233,6 +233,9 @@ let shallow ctx env ty gen ~restore =
      () -> %{body})) ())"]
 ;;
 
+(* A guard can run once for each performed effect. *)
+let guard_env = closure
+
 let effect_match ctx env ty gen ~restore =
   let env = without_captures env in
   let expr = gen.expr in
@@ -248,7 +251,15 @@ let effect_match ctx env ty gen ~restore =
     in
     let guarded =
       if without_dead_code () && flip ~p:0.4 ctx
-      then Some (Branches.draw ctx env gen)
+      then (
+        let { Branches.condition; if_true; if_false } =
+          Branches.draw ctx (guard_env env) gen
+        in
+        Some
+          { Branches.condition
+          ; if_true = Branches.only_in if_true env
+          ; if_false = Branches.only_in if_false env
+          })
       else None
     in
     let env =
@@ -267,7 +278,9 @@ let effect_match ctx env ty gen ~restore =
         in
         let arm_env = bind_all env bound in
         let guard =
-          if flip ~p:0.3 ctx then [%string " when %{expr arm_env Bool}"] else ""
+          if flip ~p:0.3 ctx
+          then [%string " when %{expr (guard_env arm_env) Bool}"]
+          else ""
         in
         let { payload; continuation; body } = body_of arm_env in
         [%string

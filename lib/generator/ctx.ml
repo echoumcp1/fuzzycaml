@@ -73,6 +73,13 @@ let choose ctx options =
   go 10_000
 ;;
 
+let recursion_attribute ctx =
+  pick
+    ctx
+    ([ ""; "[@inline never]"; "[@inline always]"; "[@specialise]" ]
+     @ if !Config.ox_mode then [ "[@unrolled 2]"; "[@loop always]" ] else [])
+;;
+
 let indexed_decls ctx = List.mapi (fun i d -> i, d) (Array.to_list ctx.decls)
 
 (* Each element of [l] with probability 1/2. At least [n] coins are drawn

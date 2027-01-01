@@ -141,6 +141,7 @@ let prelude () =
     ; "track", {|let[@inline never] track s = obs := !obs + Hashtbl.hash s|}
     ; "seen", {|let[@inline never] seen show value = track (show value); value|}
     ; "collect", {|let[@inline never] collect x = Gc.minor (); x|}
+    ; "Innermost", {|type _ Effect.t += Innermost : int -> int Effect.t|}
     ; ( "limited_collection"
       , {|let full_collections = ref 0
 let[@inline never] limited_collection collect =
@@ -253,6 +254,8 @@ let[@inline never] limited_collection collect =
       ; ( "fu_div"
         , {|let[@inline never] fu_div x y = unbox_float (box_float x /. box_float y)|} )
       ; "fu_sqrt", {|let fu_sqrt x = unbox_float (sqrt (box_float x))|}
+      ; ( "opaque_any"
+        , {|external opaque_any : ('a : any). 'a -> 'a = "%opaque" [@@layout_poly]|} )
       ; "F32", {|module F32 = Stdlib_stable.Float32|}
       ; "F32u", {|module F32u = Stdlib_stable.Float32_u|}
       ; "I8", {|module I8 = Stdlib_stable.Int8|}
