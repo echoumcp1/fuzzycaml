@@ -18,32 +18,6 @@ dune exec bin/fuzzycaml.exe -- [OPTION]... [TEST_CASES]
 
 `TEST_CASES` sets how many programs to generate and test. The default is 200, or 5 with `--sample`.
 
-## Options
-
-`--help` describes all options. These options choose the compilers and the mode:
-
-- `--ox` enables OxCaml-only features and limits testing to OxCaml (flambda2) switches.
-- `--props` enables Props mode, described below.
-- `--switches a,b` limits testing to the listed opam switches in that order.
-- `--extra-backends "name=compiler flags;..."` adds backends.
-- `--backends a,b` uses only these backends. The names are the ones in the `backend` lines that fuzzycaml prints at the start.
-- `--sample` prints generated programs without testing them, separated by `(* ---- *)`.
-- `--seed 1` generates the same programs each time.
-
-These options choose what the programs contain:
-
-- `--forms a,b` tests only programs that contain all of these forms. FuzzyCaml skips other programs before compiling them. It stops at startup if a form is unknown, or if the mode or the compilers do not support it.
-- `--force-features a,b` enables these features in every program. A program may still not use the forms of the feature.
-- `--allow-features a,b` limits each program's random feature selection to this list.
-- `--feature-probability 0.2` sets the probability of enabling each feature. The default is 0.5.
-
-These options save and replay failures:
-
-- `--save dir` writes rejected programs to `dir/rejected<pid>-<n>.ml` and programs that timed out, in a compiler or when they ran, to `dir/slow<pid>-<n>.ml`. It also writes a bash script that repeats the reported failure to `dir/failure<pid>.sh`.
-- `--database dir` saves failures in Hegel's database at `dir`. Later runs replay saved failures first.
-- `--defer-shrink` stores a failure in the database without shrinking it, and `--shrink` later shrinks the failure stored there. Use the same binary and the same options for both.
-- `--failure-blob blob` replays the blob from the failure report's `rerun with` line and reports the failure without shrinking. The replay fails if it can't reproduce the failure.
-
 ### Configuration file
 
 You can keep options that you use often in a file `fuzzycaml.toml`. Each profile is a set of options, and `default` names the profile that fuzzycaml uses without `--profile`. The names are those of the flags, with `_` in place of `-`.
@@ -74,9 +48,7 @@ Relative paths in the file are relative to the working directory.
 
 A flag overrides an environment variable, and an environment variable overrides the file. For example, `--switches` overrides `FUZZYCAML_SWITCHES`, and `--seed` overrides `HEGEL_SEED`. `--help` lists the variables. An empty variable counts as not set. A `fuzzycaml.toml` in the working directory or above it also applies to runs that only use environment variables. `FUZZYCAML_CONFIG=/dev/null` turns that off. `--no-ox`, `--no-props` and `--no-defer-shrink` turn off what the file turns on.
 
-`--print-config` prints the options that are in effect as a `fuzzycaml.toml` and exits. `--sample`, `--shrink` and `--failure-blob` cannot be in the file, so it leaves them out.
-
-Hegel's own settings, such as its verbosity, are still in `hegel.toml`.
+`--print-config` prints the options that are in effect as a `fuzzycaml.toml` and exits.
 
 ## Long runs
 
@@ -115,19 +87,6 @@ With `--props`, fuzzycaml compiles several versions of each program and checks t
 - Variant. The generator wraps values in code that should return them unchanged, such as `(try raise (E x) with E v -> v)`. Some wrappers also check the returned value and print a failure if it changed.
 - Erased. The generator removes optimization hints and rewrites OxCaml syntax as plain OCaml (`let local_ p = stack_ (a, b)` becomes `let p = (a, b)`). The fuzzer builds this version with `-Oclassic` and with upstream OCaml.
 - EMI (equivalence modulo inputs). The generator marks some expressions as regions. The `toggles` backend builds the original without its drawn flags, and a coverage run records which regions the program evaluates. For each unvisited region, Hegel decides whether to keep it or replace it with a literal or a generated expression. The compiler has different code to optimize, and the output should stay the same because the program never evaluates the replacements.
-
-## LLM workflow
-
-The LLM starts a long run and keeps `watch.sh` running in the background. When the watcher reports a failure, the LLM first checks if the failure was caused by a buggy generator (e.g. generating an ill-typed program). Otherwise, the LLM:
-
-- moves the failing log out of the run and restarts the watcher,
-- shrinks the failure with `<dir>/fuzz.exe --shrink --database <dir>/db/w<w>-<i>` and the other options of the run, then shrinks compiler crashes further with Chamelon,
-- checks whether the failure reproduces on unpatched compilers,
-- searches existing issues and pull requests for the bug,
-- writes a bug report for review with only the failing program, the command to compile/run it, and any other information discovered from watching shrinking, such as which constructs and flags are necessary to reproduce the bug.
-- patch the bug in the local switch, so the same bug does not keep ending runs
-
-In some cases, if the generated program is still fairly large, I ask the LLM to use LLDB while stepping through the program to find a possible root cause, then have it construct a smaller program to trigger the bug. In the past, I only used an error message string match to check if a failure was already known, but this was brittle and caused numerous false positives and false negatives.
 
 ## Backends
 
