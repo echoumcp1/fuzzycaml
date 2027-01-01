@@ -45,8 +45,8 @@ Do this if the change alters which programs FuzzyCaml generates or how it search
 Build the fuzzer at `BASE` and with the change, and compare both with [fuzzycaml-bench](https://github.com/echoumcp1/fuzzycaml-bench):
 
 ```
-python3 bench.py run old.exe results/old.json --group newer --runs 16 --parallel <cores / 5>
-python3 bench.py run new.exe results/new.json --group newer --runs 16 --parallel <cores / 5>
+python3 bench.py run old.exe results/old.json --group newer --parallel <cores / 5>
+python3 bench.py run new.exe results/new.json --group newer --parallel <cores / 5>
 python3 bench.py compare --old results/old.json --new results/new.json
 ```
 
