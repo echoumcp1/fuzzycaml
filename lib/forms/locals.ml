@@ -19,7 +19,7 @@ let stack block = stack_keyword () ^ block
 let exclave result = ox_syntax "exclave_ " "" ^ result
 
 (* A copy of [record] in which some fields are new and at least one is not. *)
-let changed_copy ctx value record fields =
+let changed_copy ctx value record record_ty fields =
   let kept = pick ctx fields in
   let others = List.filter (fun field -> field.name <> kept.name) fields in
   let replaced =
@@ -39,6 +39,7 @@ let changed_copy ctx value record fields =
   let new_values = String.concat "; " (List.map2 new_value replaced bindings) in
   let copy = stack [%string "{ %{record} with %{new_values} }"] in
   Form.mark "local_record_copy" [%string "(%{Bindings.lets bindings}%{copy})"]
+  |> Places.mark ~is_local:true ctx record_ty
 ;;
 
 (* A new value of type [bound_ty] on the stack, built from [expr]'s values and from
@@ -86,7 +87,8 @@ let stack_allocation ?(hidden_chance = 0.8) ctx expr ~locals bound_ty env =
       (fun () ->
         let element _ = [%string "(%{expr env elem_ty} : %{elem_ty#Ty})"] in
         let elements = repeat ctx 1 4 element in
-        Form.mark "local_array" (stack [%string "[| %{String.concat \"; \" elements} |]"]))
+        Form.mark "local_array" (stack [%string "[| %{String.concat \"; \" elements} |]"])
+        |> Places.mark ~is_local:true ctx bound_ty)
   | Named i ->
     (match ctx.decls.(i) with
      | Record fields ->
@@ -101,13 +103,13 @@ let stack_allocation ?(hidden_chance = 0.8) ctx expr ~locals bound_ty env =
            if not (flip ~p:copy_chance ctx)
            then new_record ()
            else if same_type <> []
-           then changed_copy ctx value (fst (pick ctx same_type)) fields
+           then changed_copy ctx value (fst (pick ctx same_type)) bound_ty fields
            else (
              let original = fresh ctx "l" in
              let hides = !hides_next in
              let original_value = new_record () in
              hides_next := hides;
-             let copy = changed_copy ctx value original fields in
+             let copy = changed_copy ctx value original bound_ty fields in
              let mode = local_mode () in
              [%string
                "(let %{original} : %{bound_ty#Ty}%{mode} = %{original_value} in %{copy})"]))
@@ -495,7 +497,8 @@ let local_binding ctx env ty gen =
             | None -> expr env bound_ty ))
       ; undo_requests env (fun () ->
           let bound_ty, source = returned_local ctx env gen in
-          bound_ty, Form.mark "returned_local" source)
+          let source = Form.mark "returned_local" source in
+          bound_ty, Places.mark ~is_local:true ctx bound_ty source)
       ]
   in
   let local = bound, bound_ty in
@@ -504,9 +507,13 @@ let local_binding ctx env ty gen =
   let disturbance = draw_disturbance ctx in
   let draw_body () =
     if flip ~p:0.3 ctx
-    then form "local_call" (fun () -> local_call ~local ctx body_env ty gen) ()
+    then
+      form "local_call" (fun () -> local_call ~local ctx body_env ty gen) ()
+      |> Places.mark ctx ty
     else if flip ~p:0.2 ctx
-    then form "local_closure" (fun () -> local_closure ~local ctx body_env ty gen) ()
+    then
+      form "local_closure" (fun () -> local_closure ~local ctx body_env ty gen) ()
+      |> Places.mark ctx ty
     else expr body_env ty
   in
   let body = elements ^ disturbance ^ read_after ctx body_env [ local ] ty draw_body in

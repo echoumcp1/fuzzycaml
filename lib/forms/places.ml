@@ -17,21 +17,37 @@ let code_of_changes () =
 ;;
 
 (* Some numbers give the same value again, and a type with one value has no other. So the
-   program compares the values, and reports when it really uses another one. *)
-let change ctx ty =
+   program compares the values, and reports when it really uses another one.
+
+   The functions that [depend_on] and the printers call do not accept a local result. So
+   another value replaces a local result as a whole, and [Reader] compares the two. The new
+   value is not local, but it can be used in place of a local one. *)
+let change ctx ~is_local ty =
   let result = fresh ctx "result" in
   let changed = fresh ctx "changed" in
   let number = fresh ctx "number" in
-  let show = Printer.short_printer ty in
-  let try_number n =
-    [%string
-      "if not (Stdlib.String.equal (%{show} (%{changed} %{n#Int})) (%{show} %{result})) \
-       then (form_changed (); %{changed} %{n#Int}) else "]
+  let mode = if is_local then Config.local_mode () else "" in
+  let equal, show =
+    if is_local
+    then "Stdlib.Int.equal", Reader.read ctx ty
+    else
+      "Stdlib.String.equal", fun value -> [%string "%{Printer.short_printer ty} %{value}"]
   in
-  ( [%string "(let %{result} : %{ty#Ty} = "]
+  let changed_result =
+    if is_local
+    then Dependency.from_number ctx number ty
+    else Dependency.depend_on ctx number ty result
+  in
+  let try_number n =
+    let other = [%string "(%{changed} %{n#Int})"] in
+    [%string
+      "if not (%{equal} (%{show other}) (%{show result})) then (form_changed (); \
+       %{other}) else "]
+  in
+  ( [%string "(let %{result} : %{ty#Ty}%{mode} = "]
   , [%string
-      " in let %{changed} (%{number} : int) : %{ty#Ty} = %{Dependency.depend_on ctx \
-       number ty result} in %{try_number 1}%{try_number 2}%{try_number 3}%{result})"] )
+      " in let %{changed} (%{number} : int) : %{ty#Ty} = %{changed_result} in \
+       %{try_number 1}%{try_number 2}%{try_number 3}%{result})"] )
 ;;
 
 let starts_with_tested_form code =
@@ -39,11 +55,11 @@ let starts_with_tested_form code =
   && List.mem (fst (Markers.read_key code ~opening:Form.opening 0)) !Form.tested
 ;;
 
-let mark ctx ty code =
+let mark ?(is_local = false) ctx ty code =
   if starts_with_tested_form code
   then (
     let key = fresh ctx "place" in
-    if Printer.shows ty then Hashtbl.replace changes key (change ctx ty);
+    if Printer.shows ty then Hashtbl.replace changes key (change ctx ~is_local ty);
     Markers.mark place key code)
   else code
 ;;
