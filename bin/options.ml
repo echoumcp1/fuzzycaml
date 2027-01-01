@@ -306,7 +306,7 @@ let save =
     ~docv:"DIR"
     ~doc:
       "Write the programs that were rejected or that timed out to $(docv), and a bash \
-       script that repeats the reported failure."
+       script that repeats the reported failure. Creates $(docv) if it does not exist."
 ;;
 
 type any_setting = Any : 'a setting -> any_setting

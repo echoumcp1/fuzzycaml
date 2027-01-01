@@ -257,10 +257,16 @@ let () =
               else options.allowed_features)
          ; chance = Option.value options.feature_probability ~default:0.5
          };
-      Ok
-        (match options.test_form with
-         | Some form -> test_form options form
-         | None -> fuzz options))
+      match
+        if options.sample then () else Option.iter Files.make_writable_dir options.save
+      with
+      | () ->
+        Ok
+          (match options.test_form with
+           | Some form -> test_form options form
+           | None -> fuzz options)
+      | exception Sys_error reason ->
+        Error ("cannot write to the folder of --save: " ^ reason))
   in
   let info =
     Cmd.info
