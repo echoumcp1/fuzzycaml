@@ -73,6 +73,19 @@ let run_with_forms ~(settings : Settings.t) run =
   else go 0 ~left:settings.test_cases
 ;;
 
+(* An exit code. run.sh ends the run for it. *)
+let exit_disk_full = 3
+
+(* Hegel would report an exception as a failure, so this exits. *)
+let exit_if_disk_full f x =
+  try f x with
+  | exn when Files.disk_full exn <> None ->
+    let reason = Option.get (Files.disk_full exn) in
+    (try prerr_endline ("fuzzycaml: stopped because the disk is full: " ^ reason) with
+     | Sys_error _ -> ());
+    exit exit_disk_full
+;;
+
 (* Tests the form in one mode, and says whether the form is valid and runs in it. [None] means
    that the mode was skipped. *)
 let test_form_in_mode (options : Options.t) form (mode, ox, props) =
@@ -103,8 +116,10 @@ let test_form_in_mode (options : Options.t) form (mode, ox, props) =
       }
     in
     run_with_forms ~settings (fun settings ->
-      run_hegel_test ~settings (fun tc ->
-        Form_test.test_program counts backend (Program.program ~ox ~effect_syntax tc)));
+      run_hegel_test
+        ~settings
+        (exit_if_disk_full (fun tc ->
+           Form_test.test_program counts backend (Program.program ~ox ~effect_syntax tc))));
     Form_test.show mode form counts;
     Some (counts.rejected = 0 && counts.ran > 0)
 ;;
@@ -167,6 +182,7 @@ let fuzz (options : Options.t) =
           print_endline (Prelude.prune (Program.erased ~ox ~effect_syntax tc)));
         print_endline "(* ---- *)")))
   else (
+    exit_if_disk_full Files.check_disk ();
     let backends =
       if !Config.props
       then
@@ -212,12 +228,16 @@ let fuzz (options : Options.t) =
     (* run.sh stops workers with SIGTERM; exiting prints the counts below. *)
     Sys.set_signal Sys.sigterm (Signal_handle (fun _ -> exit 1));
     at_exit (fun () ->
-      Printf.printf
-        "ran %d programs, compiled %d, %d timed out, %d rejected\n%!"
-        !cases
-        !compiled
-        !timeouts
-        !rejected);
+      try
+        Printf.printf
+          "ran %d programs, compiled %d, %d timed out, %d rejected\n%!"
+          !cases
+          !compiled
+          !timeouts
+          !rejected
+      with
+      (* The exit code must not change if the log is on a full disk. *)
+      | Sys_error _ -> ());
     let effect_syntax = effect_syntax backends in
     Form.check_available ~ox ~effect_syntax;
     Printf.printf "effect syntax: %b\n%!" effect_syntax;
@@ -229,7 +249,7 @@ let fuzz (options : Options.t) =
             ~settings
             ~database_key:"fuzzycaml"
             ~failure_blobs
-            (check ~ox ~effect_syntax backends))
+            (exit_if_disk_full (check ~ox ~effect_syntax backends)))
       with
       | exn ->
         save_script exn;
@@ -272,6 +292,8 @@ let () =
     Cmd.info
       "fuzzycaml"
       ~doc:"test OCaml and OxCaml compilers with random programs"
+      ~exits:
+        (Cmd.Exit.info exit_disk_full ~doc:"if the disk is full." :: Cmd.Exit.defaults)
       ~man:
         [ `S Manpage.s_description
         ; `P

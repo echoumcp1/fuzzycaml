@@ -64,7 +64,7 @@ let memory_mb pid = footprint pid / 1_048_576
 
 (* Waits for each process at most as long as its own timeout, and until it uses more than
    [max_mb]. Without that limit, a program that allocates without bound fills swap and so
-   the disk. *)
+   the disk. Raises [Files.Disk_full] if the disk gets full. *)
 let wait_all ?max_mb processes =
   let pids = List.map fst processes in
   let timeouts = Array.of_list (List.map snd processes) in
@@ -100,12 +100,25 @@ let wait_all ?max_mb processes =
            | _, WEXITED c -> finished.(i) <- Some (Exited c, elapsed)
            | _, (WSIGNALED s | WSTOPPED s) -> finished.(i) <- Some (Signaled s, elapsed)))
       pids;
+    Files.check_disk ();
     if Array.exists Option.is_none finished
     then (
       Unix.sleepf 0.002;
       poll ())
   in
-  poll ();
+  let kill_all () =
+    List.iteri
+      (fun i pid ->
+         if Option.is_none finished.(i)
+         then (
+           Unix.kill pid Sys.sigkill;
+           ignore (Unix.waitpid [] pid)))
+      pids
+  in
+  (try poll () with
+   | Files.Disk_full _ as exn ->
+     kill_all ();
+     raise exn);
   Array.to_list (Array.map Option.get finished)
 ;;
 
