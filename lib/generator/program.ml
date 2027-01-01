@@ -56,6 +56,7 @@ let new_ctx tc =
   ; decides = Hashtbl.create 64
   ; all_mutable_vars = []
   ; let_mutables = []
+  ; local_bindings = 0
   ; varied_args_chance
   ; live_across_chance
   }
@@ -89,6 +90,18 @@ let start_program ~ox ~effect_syntax tc =
          || listed_in forced feature)
       all_features
   in
+  (* The code around a local often drops what was read from it, unless the program calls
+     [track]. So [observe] gets a second chance in programs with locals. This is drawn even
+     if it is not needed. Otherwise the draws after it would move when the shrinker turns
+     [observe] off, and the failure would usually be lost. *)
+  let second_chance =
+    ox && listed_in pool "observe" && Draw.bool ~p:(chance_of "observe") tc
+  in
+  let drawn =
+    if second_chance && List.mem "locals" drawn && not (List.mem "observe" drawn)
+    then "observe" :: drawn
+    else drawn
+  in
   (* [no_dead_code] needs other features. It turns them on, unless this run may not use
      them. *)
   let needed =
@@ -106,6 +119,7 @@ let start_program ~ox ~effect_syntax tc =
   conversions := [];
   printers.names <- [];
   observers.names <- [];
+  Reader.readers := [];
   Memory.externals := []
 ;;
 
@@ -779,6 +793,7 @@ let program ~ox ~effect_syntax tc =
   in
   ignore
   @@ repeat ~p:another_value ctx 2 8 (fun _ ->
+    ctx.local_bindings <- 0;
     maybe_split ctx items;
     let matches = flip ~p:0.4 ctx in
     if matches
@@ -817,6 +832,7 @@ let program ~ox ~effect_syntax tc =
   then
     ignore
     @@ repeat ctx 0 2 (fun _ ->
+      ctx.local_bindings <- 0;
       maybe_split ctx items;
       add_item items (Zero_alloc.test ctx !env gen));
   if on "side_effects"
@@ -831,7 +847,7 @@ let program ~ox ~effect_syntax tc =
     ^ assemble
         (List.rev_append
            type_declarations
-           (Printer.definitions () @ List.rev items.items))
+           (Printer.definitions () @ Reader.definitions () @ List.rev items.items))
   in
   if not !erase
   then (

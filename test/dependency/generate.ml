@@ -128,6 +128,7 @@ let () =
     ; let_mutables = []
     ; varied_args_chance = 0.
     ; live_across_chance = 0.
+    ; local_bindings = 0
     }
   in
   let test check (name, ty, correct, wrong) =

@@ -324,29 +324,35 @@ let shows_order ctx code =
       || List.exists (Text.mentions code) [ "trace"; "raise"; "perform"; "force" ])
 ;;
 
-(* A record expression. [stack] is written before the [{].
+(* A record expression with the code that [value] gives for each field. [stack] is written
+   before the [{].
 
    A field of a big record can read a field of another one, so drawing an expression for each
    field grows the program exponentially. A few fields are drawn anyway, so that the record is
    built at run time rather than in static data. Without flambda, ocamlopt evaluates the
    fields of a big record from first to last, and those of other records from last to first.
    So fields that can show the order are bound to variables first. *)
-let record_expr ?(stack = "") ctx expr env fields =
+let record_expr ?(stack = "") ctx value fields =
   let lets = ref [] in
-  let big_field ty =
+  let big_field (field : record_field) =
     if flip ~p:0.01 ctx
     then (
-      let value = expr env ty in
-      if shows_order ctx value
+      let code = value field in
+      if shows_order ctx code
       then (
         let var = fresh ctx "v" in
-        lets := [%string "let %{var} : %{ty#Ty} = %{value} in "] :: !lets;
+        lets := [%string "let %{var} : %{field.ty#Ty} = %{code} in "] :: !lets;
         var)
-      else value)
-    else Literal.literal ctx ty
+      else code)
+    else Literal.literal ctx field.ty
   in
-  let value = if Literal.big_record fields then big_field else expr env in
-  let record = [%string "%{stack}{ %{field_values value (field_types fields)} }"] in
+  let value = if Literal.big_record fields then big_field else value in
+  let values =
+    List.map
+      (fun (field : record_field) -> [%string "%{field.name} = %{value field}"])
+      fields
+  in
+  let record = [%string "%{stack}{ %{String.concat \"; \" values} }"] in
   if !lets = []
   then record
   else [%string "(%{String.concat \"\" (List.rev !lets)}%{record})"]
@@ -475,7 +481,9 @@ let mostly_leaves ctx gen =
    writes to is a new one. *)
 let fresh_record ctx env gen decl =
   match ctx.decls.(decl) with
-  | Record fields -> [%string "(%{record_expr ctx gen.expr env fields} : t%{decl#Int})"]
+  | Record fields ->
+    let value (field : record_field) = gen.expr env field.ty in
+    [%string "(%{record_expr ctx value fields} : t%{decl#Int})"]
   | Record_unboxed_product _ | Variant _ -> invalid_arg "fresh_record"
 ;;
 

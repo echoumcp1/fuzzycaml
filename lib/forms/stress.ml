@@ -170,12 +170,13 @@ let loop ctx env ty gen =
              let x = fresh ctx "x" in
              let x_ty = decode ctx Locals.boxed_types in
              let bound =
-               match Locals.stack_allocation ctx value x_ty env with
-               | Some build ->
-                 [%string "Sys.opaque_identity (%{build (ox_syntax \"stack_ \" \"\")})"]
+               match
+                 Locals.stack_allocation ~hidden_chance:0. ctx value ~locals:[] x_ty env
+               with
+               | Some build -> [%string "Sys.opaque_identity (%{build ()})"]
                | None -> value env x_ty
              in
-             let local = ox_syntax " @ local" "" in
+             let local = local_mode () in
              [%string
                "(let %{x} : %{x_ty#Ty}%{local} = %{bound} in %{inner (bind_local env x \
                 x_ty)})"])

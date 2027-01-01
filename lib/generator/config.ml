@@ -30,6 +30,7 @@ let null_constructor () = ox_syntax "Null" "None"
 let this_constructor () = ox_syntax "This" "Some"
 let unboxed_bool value = unboxed_hash () ^ string_of_bool value
 let unboxed_unit () = unboxed_hash () ^ "()"
+let local_mode () = ox_syntax " @ local" ""
 let unboxed_tuple xs = unboxed_hash () ^ "(" ^ String.concat ", " xs ^ ")"
 
 (* The forms of the layouts feature, each a feature of its own. *)
@@ -181,8 +182,11 @@ let all_forms =
   ; "list_fold"
   ; "list_match"
   ; "live_across"
+  ; "local_array"
   ; "local_binding"
   ; "local_call"
+  ; "local_closure"
+  ; "local_record_copy"
   ; "many_args"
   ; "marshal"
   ; "mixed_record_walk"
@@ -213,6 +217,7 @@ let all_forms =
   ; "recursive_pair"
   ; "recursive_set_functor"
   ; "register_pressure"
+  ; "returned_local"
   ; "saved_exception"
   ; "second_of_pair"
   ; "shallow_handler"

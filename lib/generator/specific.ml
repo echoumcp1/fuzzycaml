@@ -522,7 +522,8 @@ let named_forms ctx env ty gen decl =
            else [])
         !Declared.extended_variants
   | Record fields ->
-    let record_expr () = record_expr ctx expr env fields in
+    let value (field : record_field) = expr env field.ty in
+    let record_expr () = record_expr ctx value fields in
     [ record_expr
     ; (fun () ->
         let field = pick ctx fields in
