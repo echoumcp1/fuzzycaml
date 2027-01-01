@@ -25,11 +25,11 @@ Try to break each of these with a real program:
 
 - **Valid programs.** They type-check, end, and print the same with every backend.
 - **One correct output.** No use of unspecified evaluation order, NaN bits, addresses, hash order, timing, or an unsafe access out of bounds.
-- **Visible results.** A wrong value reaches the output. A form whose result nobody reads cannot find a miscompilation. Test it: write your own test that breaks one result on purpose in one version of each program, and count the programs that ran it and the programs that noticed. Do not read the author's test before you have your numbers.
+- **Visible results.** A wrong value reaches the output. A form whose result nobody reads cannot find a miscompilation. Run `--test-form <form>`, which makes the result of the form wrong and counts how often the output changes. Judge the number yourself: the average over all forms is about 55%, and 40% with `--props`. Runs with different seeds can differ by 20 points. Explain a number that stays far below this with more programs and another `--seed`. The test does not change values inside the form, so read the code for an inner value that can be wrong without changing the result, and test that one by hand.
 - **Other modes.** `--props`, erased variants, plain OCaml compilers, and features turned off.
 - **State.** Global references are reset for each program.
 
-For each new or changed form, run FuzzyCaml with `--forms <form>`, so that every program contains the form, and require 0 rejected programs. Then count how many of these programs run the form, because it can also be in code that never runs. If the change is not about a form, force its feature on with `--force-features <feature>` instead. Run a real fuzzer batch too, not only `--sample`.
+For each new or changed form, run FuzzyCaml with `--forms <form>`, so that every program contains the form, and require 0 rejected programs. `--test-form <form>` also shows how many programs run the form, because it can be in code that never runs. Run `dune test` too. If the change is not about a form, force its feature on with `--force-features <feature>` instead. Run a real fuzzer batch too, not only `--sample`.
 
 ## 3. Shrinking
 

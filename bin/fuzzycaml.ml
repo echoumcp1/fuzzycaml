@@ -62,8 +62,9 @@ let run_with_forms ~(settings : Settings.t) run =
     then
       failwith
         (Printf.sprintf
-           "--forms: %d runs in a row generated no program with these forms"
-           max_empty_runs);
+           "%d runs in a row generated no program with %s"
+           max_empty_runs
+           (String.concat ", " !Form.required));
     if kept < left then go (round + 1) ~left:(left - kept) ~empty
   in
   if !Form.required = [] || not (List.mem Settings.Generate settings.phases)
@@ -71,19 +72,58 @@ let run_with_forms ~(settings : Settings.t) run =
   else go 0 ~left:settings.test_cases ~empty:0
 ;;
 
+(* Tests the form in one mode, and says whether the form is valid and runs in it. [None] means
+   that the mode was skipped. *)
+let test_form_in_mode (options : Options.t) form (mode, ox, props) =
+  Config.props := props;
+  Form.required := [ form ];
+  Form.tested := [ form ];
+  let backends = discover ~switches:options.switches ~ox in
+  Config.available := probe backends;
+  let effect_syntax = effect_syntax backends in
+  let skip why =
+    Printf.printf "%s: skipped, because %s\n%!" mode why;
+    None
+  in
+  match List.find_opt is_bytecode backends, Form.missing ~ox ~effect_syntax form with
+  | None, _ -> skip "no compiler for it is installed"
+  | _, Some what -> skip (Printf.sprintf "%s needs %s" form what)
+  | Some backend, None ->
+    let counts = Form_test.no_counts () in
+    let settings =
+      { (Settings.create
+           ~test_cases:(Option.value options.test_cases ~default:30)
+           ?seed:(Option.join options.seed)
+           ())
+        with
+        suppress_health_check = Program.health_checks_off
+      ; database = Disabled
+      ; phases = [ Generate ]
+      }
+    in
+    run_with_forms ~settings (fun settings ->
+      run_hegel_test ~settings (fun tc ->
+        Form_test.test_program counts backend (Program.program ~ox ~effect_syntax tc)));
+    Form_test.show mode form counts;
+    Some (counts.rejected = 0 && counts.ran > 0)
+;;
+
+let test_form (options : Options.t) form =
+  let modes = [ "OCaml", false, false; "--ox", true, false; "--props", true, true ] in
+  let selected (_, ox, props) =
+    (ox = options.ox && props = options.props) || not (options.ox || options.no_ox)
+  in
+  match List.filter_map (test_form_in_mode options form) (List.filter selected modes) with
+  | [] ->
+    prerr_endline ("--test-form: no mode could test " ^ form);
+    exit 1
+  | passed -> if not (List.for_all Fun.id passed) then exit 1
+;;
+
 let fuzz (options : Options.t) =
   let { Options.sample; shrink; defer_shrink; ox; database; _ } = options in
   Config.props := options.props;
   Form.required := options.forms;
-  Check.save_dir := options.save;
-  Config.swarm
-  := { forced = options.forced_features
-     ; pool =
-         (if options.allowed_features = []
-          then Config.all_features
-          else options.allowed_features)
-     ; chance = Option.value options.feature_probability ~default:0.5
-     };
   let discover = discover ~switches:options.switches in
   let extra = List.map extra options.extra_backends in
   let test_cases = Option.value options.test_cases ~default:(if sample then 5 else 200) in
@@ -91,8 +131,7 @@ let fuzz (options : Options.t) =
   let settings =
     { defaults with
       seed = Option.value options.seed ~default:defaults.seed
-    ; suppress_health_check =
-        [ Too_slow; Test_cases_too_large; Large_initial_test_case; Filter_too_much ]
+    ; suppress_health_check = Program.health_checks_off
     ; database =
         (match database with
          | Some dir -> Path dir
@@ -207,7 +246,20 @@ let () =
     then Ok (Config_file.print options.config options.settings)
     else if options.shrink && options.database = None
     then Error "--shrink needs --database"
-    else Ok (fuzz options)
+    else (
+      Check.save_dir := options.save;
+      Config.swarm
+      := { forced = options.forced_features
+         ; pool =
+             (if options.allowed_features = []
+              then Config.all_features
+              else options.allowed_features)
+         ; chance = Option.value options.feature_probability ~default:0.5
+         };
+      Ok
+        (match options.test_form with
+         | Some form -> test_form options form
+         | None -> fuzz options))
   in
   let info =
     Cmd.info

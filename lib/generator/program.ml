@@ -8,10 +8,20 @@ open Literal
 open Env
 open Expr
 
+let health_checks_off =
+  [ Hegel.Settings.Too_slow
+  ; Test_cases_too_large
+  ; Large_initial_test_case
+  ; Filter_too_much
+  ]
+;;
+
 let module_boundary = "(* module boundary *)\n"
 
 let assemble items =
-  String.concat "" (List.map snd (Emi.without_unused items ~used_by:""))
+  String.concat
+    ""
+    (List.map snd (Emi.without_unused items ~used_by:(Places.code_of_changes ())))
 ;;
 
 let decl_names index decl =
@@ -92,6 +102,7 @@ let start_program ~ox ~effect_syntax tc =
        all_features;
   effect_syntax_on := effect_syntax;
   Declared.reset ();
+  Places.start_program ();
   conversions := [];
   printers.names <- [];
   observers.names <- [];
@@ -392,10 +403,12 @@ let program ~ox ~effect_syntax tc =
   let add_recursive_modules () =
     let ty = first_order_type ctx in
     let group = Recursive_modules.group ctx !env ty group_gen in
-    add_item items ~names:group.names (Form.mark "recursive_module" group.items);
-    add_value ty group.entry_call;
+    let result ty call = Places.mark ctx ty (Form.mark "recursive_module" call) in
+    add_item items ~names:group.names group.items;
+    add_value ty (result ty group.entry_call);
     List.iter
       (fun (call_ty, call) ->
+         let call = result call_ty call in
          add_item
            items
            (if first_order call_ty && not (restricted call_ty)
@@ -411,15 +424,14 @@ let program ~ox ~effect_syntax tc =
     let { Generic.scrutinee_ty; subject; code; examples } =
       Generic.draw_constant_match ctx (closure !env) ty (Expr.gen ctx 1)
     in
+    let matched = Places.mark ctx ty (Form.mark "constant_match" (code subject)) in
     let show_case = fresh ctx "case" in
     add_item
       items
       ~names:[ show_case ]
-      (Form.mark
-         "constant_match"
-         [%string
-           "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{code \
-            subject} : %{ty#Ty})\n"]);
+      [%string
+        "let %{show_case} (%{subject} : %{scrutinee_ty#Ty}) = %{printer ty} (%{matched} \
+         : %{ty#Ty})\n"];
     (* The order must not depend on the text, which differs in the erased version. *)
     let shown = ref [] in
     let show value =
@@ -462,7 +474,8 @@ let program ~ox ~effect_syntax tc =
           form "live_across" (fun () ->
             Live_across.across ctx { env with toplevel_exits } ty gen)
         in
-        ty, if handlers <> [] && flip ctx then choose ctx handlers else across ())
+        let rhs = if handlers <> [] && flip ctx then choose ctx handlers else across () in
+        ty, Places.mark ctx ty rhs)
       else ordinary ()
     in
     let rhs =
@@ -751,7 +764,8 @@ let program ~ox ~effect_syntax tc =
     , choose
         ctx
         [ form "constant_match" (fun () -> Generic.constant_match_in_calls ctx env ty gen)
-        ] )
+        ]
+      |> Places.mark ctx ty )
   in
   let updated_global (global, ty) env =
     let expr = (Expr.gen ctx (depth - 1)).expr in
@@ -785,7 +799,7 @@ let program ~ox ~effect_syntax tc =
     if flip ~p:(if on "includes" then 0.2 else 0.) ctx
     then (
       let text, vars = Includes.toplevel ctx !env gen in
-      add_item items (Form.mark "toplevel_include" text);
+      add_item items (Places.mark_items ctx "toplevel_include" text);
       env := bind_all !env vars);
     (* Some matches take the place of a value, so that programs stay the same size. *)
     if (not matches) || flip ~p:0.4 ctx
@@ -804,7 +818,7 @@ let program ~ox ~effect_syntax tc =
     ignore
     @@ repeat ctx 0 2 (fun _ ->
       maybe_split ctx items;
-      add_item items (Form.mark "zero_alloc" (Zero_alloc.test ctx !env gen)));
+      add_item items (Zero_alloc.test ctx !env gen));
   if on "side_effects"
   then add_item items "let () = print_endline (string_of_int !ticks)\n";
   if on "order" then add_item items "let () = print_endline (string_of_int !trace)\n";

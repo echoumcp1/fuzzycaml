@@ -1,0 +1,22 @@
+(executable
+ (name forms_test)
+ (flags
+  (:standard -open Fuzzycaml_lib))
+ (libraries fuzzycaml_lib hegel))
+
+; One action for each mode, so that dune runs them in parallel.
+
+(rule
+ (alias runtest)
+ (action
+  (run ./forms_test.exe ocaml)))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./forms_test.exe ox)))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./forms_test.exe props)))

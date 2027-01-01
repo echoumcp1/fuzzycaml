@@ -1,0 +1,15 @@
+(tests
+ (names classify_test discover_test)
+ (modules classify_test discover_test)
+ (flags
+  (:standard -open Fuzzycaml_lib))
+ (libraries fuzzycaml_lib hegel unix))
+
+(test
+ (name options_test)
+ (modules options_test)
+ (flags
+  (:standard -open Fuzzycaml_lib))
+ (action
+  (run %{test} %{exe:../bin/fuzzycaml.exe}))
+ (libraries fuzzycaml_lib unix))

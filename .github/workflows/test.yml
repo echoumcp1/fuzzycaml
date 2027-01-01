@@ -1,0 +1,24 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: dune build
+      - run: dune test
+      - name: Test random programs with a released compiler
+        run: .github/short-run.sh "$PWD/_opam/bin" "$RUNNER_TEMP/short-run"
+      # The warnings and errors of the short run name files in this folder.
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: short-run
+          path: ${{ runner.temp }}/short-run
+          if-no-files-found: ignore

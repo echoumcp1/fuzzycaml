@@ -1,0 +1,17 @@
+(executable
+ (name generate)
+ (modules generate)
+ (flags
+  (:standard -open Fuzzycaml_lib))
+ (libraries fuzzycaml_lib hegel))
+
+(rule
+ (with-stdout-to
+  dependency_test.ml
+  (run ./generate.exe)))
+
+(test
+ (name dependency_test)
+ (modules dependency_test)
+ (flags
+  (:standard -w -a)))

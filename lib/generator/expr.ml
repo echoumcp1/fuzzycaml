@@ -276,7 +276,9 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
         let { code; computes } =
           if ordered && ty = Int && flip ~p:0.1 ctx
           then { code = "!trace"; computes = false }
-          else body ctx env ty depth
+          else (
+            let body = body ctx env ty depth in
+            { body with code = Places.mark ctx ty body.code })
         in
         let code =
           if ordered && flip ~p:0.2 ctx
