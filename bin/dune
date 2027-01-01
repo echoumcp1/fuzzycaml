@@ -2,4 +2,4 @@
  (name fuzzycaml)
  (flags
   (:standard -open Fuzzycaml_lib))
- (libraries fuzzycaml_lib hegel unix))
+ (libraries cmdliner fuzzycaml_lib hegel otoml unix))

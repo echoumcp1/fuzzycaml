@@ -51,40 +51,6 @@ let new_ctx tc =
   }
 ;;
 
-(* Which features programs draw from, read once from FUZZYCAML_FEATURES (always
-   on), FUZZYCAML_SWARM (the pool, all of them by default) and
-   FUZZYCAML_SWARM_P (the chance that each is on). *)
-type swarm =
-  { forced : string list
-  ; pool : string list
-  ; chance : float option
-  }
-
-let swarm =
-  lazy
-    (let listed name =
-       let names =
-         Option.fold ~none:[] ~some:(Text.split_nonempty ',') (Sys.getenv_opt name)
-       in
-       List.iter
-         (fun f ->
-            if not (List.mem f all_features)
-            then failwith [%string "%{name}: unknown feature %{f}"])
-         names;
-       names
-     in
-     { forced = listed "FUZZYCAML_FEATURES"
-     ; pool =
-         (match listed "FUZZYCAML_SWARM" with
-          | [] -> all_features
-          | names -> names)
-     ; chance =
-         (match Sys.getenv_opt "FUZZYCAML_SWARM_P" with
-          | None | Some "" -> None
-          | Some p -> Some (float_of_string p))
-     })
-;;
-
 (* A dotted feature is listed when its parent is. *)
 let listed_in names f =
   List.mem f names
@@ -101,9 +67,8 @@ let start_program ~ox ~effect_syntax tc =
   Draw.captured := [];
   if not !erase then Emi.regions := [];
   ox_mode := ox;
-  let { forced; pool; chance } = Lazy.force swarm in
+  let { forced; pool; chance } = !swarm in
   let chance_of feature =
-    let chance = Option.value chance ~default:0.5 in
     (* Only props mode replaces code that never runs, so more of its programs need some. *)
     if feature = "no_dead_code" && !props then chance /. 2. else chance
   in

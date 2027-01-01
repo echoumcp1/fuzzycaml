@@ -54,25 +54,26 @@ exception Backend_crashed of string
 exception Backends_disagree of string
 exception Property_failed of string
 
-let save_dir = Sys.getenv_opt "FUZZYCAML_SAVE"
+(* Where --save writes programs and scripts. *)
+let save_dir : string option ref = ref None
 let debug_suffix = " (debug runtime)"
 
-let script_path =
+let script_path () =
   Option.map
     (fun dir -> Filename.concat dir [%string "failure%{Unix.getpid ()#Int}.sh"])
-    save_dir
+    !save_dir
 ;;
 
 (* Programs can print any byte, but Hegel accepts only valid UTF-8. *)
 let () =
-  let script_line =
-    match script_path with
+  let script_line () =
+    match script_path () with
     | Some path -> "repeat it with: bash " ^ Filename.quote path
-    | None -> "set FUZZYCAML_SAVE to a directory to get a script that repeats it"
+    | None -> "use --save DIR to get a script that repeats it"
   in
   Printexc.register_printer (function
     | Not_compiled t | Backend_crashed t | Backends_disagree t | Property_failed t ->
-      Some [%string "%{Text.escape_invalid_utf_8 t}\n%{script_line}"]
+      Some [%string "%{Text.escape_invalid_utf_8 t}\n%{script_line ()}"]
     | _ -> None)
 ;;
 
@@ -91,7 +92,7 @@ let outcomes : (string, failure option) Hashtbl.t = Hashtbl.create 1024
    write a script for each attempt. *)
 let save_script exn =
   let is_reported = Option.fold ~none:false ~some:(fun failure -> failure.exn == exn) in
-  match script_path, Seq.find is_reported (Hashtbl.to_seq_values outcomes) with
+  match script_path (), Seq.find is_reported (Hashtbl.to_seq_values outcomes) with
   | Some path, Some (Some { script; _ }) ->
     (try Files.write_file path (Lazy.force script) with
      | Sys_error reason -> prerr_endline ("could not write the script: " ^ reason))
@@ -318,7 +319,7 @@ let rec compile_and_run tc backends versions ~emi_hits source =
   | _ -> source, results
 ;;
 
-(* Writes the program to FUZZYCAML_SAVE, headed by why it was saved and the
+(* Writes the program to the folder of --save, headed by why it was saved and the
    backends it was compiled with. *)
 let save backends source kind count why =
   Option.iter
@@ -334,7 +335,7 @@ let save backends source kind count why =
                    [%string "(* backend %{b.name}: %{String.concat \" \" b.argv} *)\n"])
               backends;
             output_string oc source))
-    save_dir
+    !save_dir
 ;;
 
 let compile_error fn = function

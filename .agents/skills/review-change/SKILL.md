@@ -29,7 +29,7 @@ Try to break each of these with a real program:
 - **Other modes.** `--props`, erased variants, plain OCaml compilers, and features turned off.
 - **State.** Global references are reset for each program.
 
-For each new or changed form, run FuzzyCaml with `FUZZYCAML_FORMS=<form>`, so that every program contains the form, and require 0 rejected programs. Then count how many of these programs run the form, because it can also be in code that never runs. If the change is not about a form, force its feature on with `FUZZYCAML_FEATURES=<feature>` instead. Run a real fuzzer batch too, not only `--sample`.
+For each new or changed form, run FuzzyCaml with `--forms <form>`, so that every program contains the form, and require 0 rejected programs. Then count how many of these programs run the form, because it can also be in code that never runs. If the change is not about a form, force its feature on with `--force-features <feature>` instead. Run a real fuzzer batch too, not only `--sample`.
 
 ## 3. Shrinking
 

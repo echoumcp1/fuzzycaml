@@ -1,25 +1,7 @@
-(* The forms that each program must contain, from FUZZYCAML_FORMS. A form that is chosen can
-   still be dropped later, so the complete program is searched for them: each of these forms
-   starts with a comment that names it, which is removed after the search. *)
-let required =
-  lazy
-    (let names =
-       Option.fold
-         ~none:[]
-         ~some:(Text.split_nonempty ',')
-         (Sys.getenv_opt "FUZZYCAML_FORMS")
-     in
-     List.iter
-       (fun name ->
-          if not (List.mem name Config.all_forms)
-          then
-            failwith
-              [%string
-                "FUZZYCAML_FORMS: unknown form %{name}. The forms are: %{String.concat \
-                 \", \" Config.all_forms}"])
-       names;
-     names)
-;;
+(* The forms that each program must contain, from --forms. A form that is chosen can still be
+   dropped later, so the complete program is searched for them: each of these forms starts
+   with a comment that names it, which is removed after the search. *)
+let required : string list ref = ref []
 
 (* The forms that are only generated with --ox or --props. *)
 let ox_forms =
@@ -81,25 +63,20 @@ let check_available ~ox ~effect_syntax =
   List.iter
     (fun name ->
        Option.iter
-         (fun what -> failwith [%string "FUZZYCAML_FORMS: %{name} needs %{what}"])
+         (fun what -> failwith [%string "--forms: %{name} needs %{what}"])
          (missing ~ox ~effect_syntax name))
-    (Lazy.force required)
+    !required
 ;;
 
 let marker name = [%string "(*form %{name}*)"]
 
 let mark name code =
   assert (List.mem name Config.all_forms);
-  if List.mem name (Lazy.force required) then marker name ^ code else code
+  if List.mem name !required then marker name ^ code else code
 ;;
 
-let without_markers code =
-  Markers.without_all (List.map marker (Lazy.force required)) code
-;;
-
-let all_in code =
-  List.for_all (fun name -> Text.contains code (marker name)) (Lazy.force required)
-;;
+let without_markers code = Markers.without_all (List.map marker !required) code
+let all_in code = List.for_all (fun name -> Text.contains code (marker name)) !required
 
 (* The programs that contain the forms, over all runs of Hegel. *)
 let programs_kept = ref 0
