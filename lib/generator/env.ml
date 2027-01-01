@@ -413,7 +413,7 @@ let handles_exit env = env.in_try || env.toplevel_exits
    not have called [track] before it. So a handler starts with [restore], which cancels
    every call since the start of [build restore], and all compilers print the same total. *)
 let with_rollback ctx env build =
-  if on "observe" && env.observable
+  if tracked env
   then (
     let saved = fresh ctx "o" in
     let restore = [%string "obs := %{saved}; "] in

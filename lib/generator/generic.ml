@@ -613,14 +613,17 @@ let pattern_match ctx env ty gen ~restore =
   in
   request_examples ctx env scrutinee examples;
   (* An arm for each constructor, so that a wrong one from the inner match shows. Two arms
-     can have the same result, so most of these matches also track which arm ran. The
-     erased version can name a constructor differently, so an arm tracks its index. *)
+     can have the same result, so with [observe] on, most of these matches also track
+     which arm ran. The erased version can name a constructor differently, so an arm
+     tracks its index. *)
   let arms =
     if inner_match
     then (
       let constructors = constructors_of ctx scrutinee_ty in
-      let can_track = tracked env && !checks_on && List.length constructors > 1 in
-      let track_arms = flip ~p:(if can_track then 0.9 else 0.) ctx in
+      let can_differ = List.length constructors > 1 in
+      let track_arms =
+        flip ~p:(if !checks_on && tracked env && can_differ then 0.9 else 0.) ctx
+      in
       let arm index (constructor, args) =
         let bound = List.map (fun arg_ty -> fresh ctx "x", arg_ty) args in
         let pattern = construct constructor (List.map fst bound) in
