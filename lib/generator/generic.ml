@@ -15,13 +15,6 @@ let bind_part local env var var_ty =
   else bind env var var_ty
 ;;
 
-let recursion_attribute ctx =
-  pick
-    ctx
-    ([ ""; "[@inline never]"; "[@inline always]"; "[@specialise]" ]
-     @ if !ox_mode then [ "[@unrolled 2]"; "[@loop always]" ] else [])
-;;
-
 let call_with_attribute ctx fn =
   choose
     ctx

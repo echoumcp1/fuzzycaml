@@ -274,12 +274,14 @@ let memprof_callbacks ctx items =
       [%string
         "(fun _ -> %{collect}%{if interrupts then \"interrupt (); \" else \"\"}None)"]
     in
+    (* Each sample copies the call stack, which is slow in a deep recursion. The limit is
+       opaque because ox-main crashes on a constant one with [-dflambda-invariants]. *)
     add_item
       items
       [%string
-        "let () = try ignore (Gc.Memprof.start ~sampling_rate:%{rate} { \
-         Gc.Memprof.null_tracker with alloc_minor = %{callback}; alloc_major = \
-         %{callback} }) with Failure _ -> ()\n"]);
+        "let () = try ignore (Gc.Memprof.start ?callstack_size:(Sys.opaque_identity \
+         (Some 10)) ~sampling_rate:%{rate} { Gc.Memprof.null_tracker with alloc_minor = \
+         %{callback}; alloc_major = %{callback} }) with Failure _ -> ()\n"]);
   collects
 ;;
 
