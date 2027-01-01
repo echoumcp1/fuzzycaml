@@ -42,10 +42,12 @@ let rec shrink_fully dir round =
 
 (* Runs [test] on [settings.test_cases] programs that contain the forms of --forms.
    Hegel ends a run when it has rejected some hundred programs, so a rare form needs more
-   than one run. *)
+   than one run. This fails if the first runs find no program. After the first program it
+   goes on, because more will follow. *)
 let run_with_forms ~(settings : Settings.t) run =
   let max_empty_runs = 20 in
-  let rec go round ~left ~empty =
+  let kept_at_start = !Form.programs_kept in
+  let rec go round ~left =
     let before = !Form.programs_kept in
     let seed = Option.map (fun seed -> Hashtbl.hash (seed, round)) settings.seed in
     (try
@@ -57,19 +59,18 @@ let run_with_forms ~(settings : Settings.t) run =
      with
      | Failure message when String.starts_with ~prefix:"Unsatisfiable" message -> ());
     let kept = !Form.programs_kept - before in
-    let empty = if kept = 0 then empty + 1 else 0 in
-    if empty = max_empty_runs
+    if !Form.programs_kept = kept_at_start && round + 1 = max_empty_runs
     then
       failwith
         (Printf.sprintf
            "%d runs in a row generated no program with %s"
            max_empty_runs
            (String.concat ", " !Form.required));
-    if kept < left then go (round + 1) ~left:(left - kept) ~empty
+    if kept < left then go (round + 1) ~left:(left - kept)
   in
   if !Form.required = [] || not (List.mem Settings.Generate settings.phases)
   then run settings
-  else go 0 ~left:settings.test_cases ~empty:0
+  else go 0 ~left:settings.test_cases
 ;;
 
 (* Tests the form in one mode, and says whether the form is valid and runs in it. [None] means
