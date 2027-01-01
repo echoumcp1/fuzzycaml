@@ -123,6 +123,39 @@ let rec depend_on ctx number ty body =
       [%string
         "(let %{value} : %{ty#Ty} = %{body} in %{hash}{ %{value} with %{changed} })"]
   in
+  (* The constructor stays and one argument changes. That shows [number], and the other
+     arguments stay as they are, so a wrong one is not lost. A constructor without arguments
+     becomes another one. If there is no other, it stays, which loses [number]. *)
+  let changed_variant ~is_extensible constructors =
+    let value = fresh ctx "value" in
+    let constants, with_args = List.partition (fun (_, args) -> args = []) constructors in
+    let constant_cases =
+      match constants with
+      | [] -> []
+      | [ (constructor, _) ] -> [ constructor, constructor ]
+      | _ ->
+        let index = constructor_index constants value in
+        [ ( String.concat " | " (List.map fst constants)
+          , constructor_at constants [%string "(%{index} + %{number})"] )
+        ]
+    in
+    let case_with_args (constructor, arg_tys) =
+      let args = List.map (fun arg_ty -> fresh ctx "arg", arg_ty) arg_tys in
+      let changed_arg = List.find_opt (fun (_, arg_ty) -> arg_ty <> Unboxed_unit) args in
+      let new_value ((arg, arg_ty) as this_arg) =
+        if Some this_arg = changed_arg then depend_on ctx number arg_ty arg else arg
+      in
+      ( construct constructor (List.map fst args)
+      , construct constructor (List.map new_value args) )
+    in
+    let other_cases = if is_extensible then [ "_", value ] else [] in
+    let cases =
+      constant_cases @ List.map case_with_args with_args @ other_cases
+      |> List.map (fun (pattern, result) -> [%string "%{pattern} -> %{result}"])
+      |> String.concat " | "
+    in
+    [%string "(let %{value} : %{ty#Ty} = %{body} in match %{value} with %{cases})"]
+  in
   match ty with
   | Bool -> [%string "(%{body} <> (%{number} land 1 = 0))"]
   | Unboxed_bool ->
@@ -160,7 +193,10 @@ let rec depend_on ctx number ty body =
      | Variant constructors when all_constant constructors ->
        let index = constructor_index constructors body in
        constructor_at constructors [%string "(%{index} + %{number})"]
-     | Variant _ -> changed_or_same ()
+     | Variant constructors ->
+       changed_variant
+         ~is_extensible:(List.mem_assoc decl !Declared.extensions)
+         constructors
      | Record fields -> changed_record ~hash:"" ~dot:"." (field_types fields)
      | Record_unboxed_product fields ->
        changed_record ~hash:(unboxed_hash ()) ~dot:(ox_syntax ".#" ".") fields)
