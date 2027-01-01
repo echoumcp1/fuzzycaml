@@ -68,18 +68,7 @@ seed = "none"
 
 With this file, `--profile oxcaml` tests 1000 programs with the switch `oxcaml-main` and the seed 1. fuzzycaml looks for the file in the working directory and then in each parent directory. `--config file` reads another file. A run first prints which file and profile it uses. With `--sample`, this line goes to stderr.
 
-Profiles work as in Hegel's `hegel.toml`:
-
-- A profile takes the options that it does not set from the profile in `extends`, or else from the default profile.
-- `default` is optional. Without it, fuzzycaml uses a profile only if you choose one with `--profile`.
-- Numbers, booleans and lists are written as such in TOML: `test_cases = 1000`, `ox = true`, `forms = ["for_loop"]`. Any other type is an error, and so is an unknown key.
-- `seed = "none"` removes an inherited seed.
-
-Some things are different:
-
-- There are no built-in profiles such as `base` and `ci`.
-- A profile that the default profile extends, directly or through other profiles, takes nothing from the default profile. In `hegel.toml`, it has to say `extends = "base"`.
-- `database` is always a folder, so `"disabled"` and `"default"` have no special meaning. The empty string removes an inherited `database` or `save`, and `[]` removes an inherited list.
+A profile takes the options that it does not set from the profile in `extends`, or else from the default profile. `default` is optional. Without it, fuzzycaml uses a profile only if you choose one with `--profile`.
 
 Relative paths in the file are relative to the working directory.
 
