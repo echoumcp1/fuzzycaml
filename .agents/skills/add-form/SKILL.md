@@ -48,6 +48,6 @@ Before you write any code, write a plan and ask a subagent with no context to re
 4. Find the cause of every failure with the `triage-bug` skill. It is either a compiler bug or a mistake in the form.
 5. Make a check fail on the form, let Hegel shrink the program, and read the result. Anything in the form that the failure does not need should be gone.
 6. Read ten generated programs from start to end. Look for code that never runs, values that nothing reads, and shapes that are too rare.
-7. Run `dune build @fmt --auto-promote` to format the code, then `.github/check.sh` again. If a linter reports that a listed function got longer and that is intended, run `.github/lint.py --update`.
+7. Run `dune build @fmt --auto-promote` to format the code, then `.github/check.sh` again.
 
 When you are done, ask a subagent with no context to perform an adversarial review with the `review-change` skill.
