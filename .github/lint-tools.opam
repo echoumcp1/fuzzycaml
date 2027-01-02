@@ -1,0 +1,195 @@
+opam-version: "2.0"
+synopsis: "The linters that CI runs on FuzzyCaml"
+maintainer: "https://github.com/echoumcp1/fuzzycaml"
+# The exact versions of zanuda, dead_code_analyzer and everything that merlint needs.
+# Many dependencies of merlint have no release, so pin-depends has a commit for each of them.
+# These repositories are on tangled.org, which redirects to git.recoil.org. The addresses here are
+# direct, because tangled.org answers some of the requests with error 429 if there are many.
+depends: [
+  "angstrom" {= "0.16.0"}
+  "ascii" {= "dev"}
+  "astring" {= "0.8.5"}
+  "base" {= "v0.17.3"}
+  "bigstringaf" {= "0.10.0"}
+  "bytesrw" {= "0.4.1"}
+  "bytesrw-eio" {= "dev"}
+  "camlp-streams" {= "5.0.1"}
+  "catalog" {= "dev"}
+  "cmdliner" {= "2.1.2"}
+  "conf-libffi" {= "2.0.0"}
+  "conf-pkg-config" {= "5"}
+  "conf-zlib" {= "1"}
+  "console" {= "0.10.1"}
+  "console-eio" {= "0.10.1"}
+  "cppo" {= "1.8.0"}
+  "crunch" {= "4.1.0"}
+  "csexp" {= "1.6.0"}
+  "cstruct" {= "6.3.0"}
+  "ctypes" {= "0.24.0"}
+  "ctypes-foreign" {= "0.24.0"}
+  "daemon" {= "dev"}
+  "dead_code_analyzer" {= "1.3.0"}
+  "domain-local-await" {= "1.0.1"}
+  "domain-name" {= "0.5.0"}
+  "dune" {= "3.24.0"}
+  "dune-build-info" {= "3.24.2"}
+  "dune-configurator" {= "3.24.2"}
+  "dune-private-libs" {= "3.24.2"}
+  "dune-site" {= "3.24.2"}
+  "dyn" {= "3.24.2"}
+  "eio" {= "1.7"}
+  "eio-fs" {= "dev"}
+  "eio_linux" {= "1.7" & os = "linux"}
+  "eio_main" {= "1.7"}
+  "eio_posix" {= "1.7"}
+  "eqaf" {= "0.10"}
+  "ewah" {= "dev"}
+  "fmt" {= "0.11.0"}
+  "fpath" {= "0.7.3"}
+  "fs-io" {= "3.24.2"}
+  "hash" {= "dev"}
+  "hegel" {= "0.28.3"}
+  "hermetic" {= "0.1.0"}
+  "hmap" {= "0.8.1"}
+  "integers" {= "0.8.0"}
+  "iomux" {= "0.4"}
+  "ipaddr" {= "5.6.2"}
+  "json-logs" {= "dev"}
+  "jsont" {= "0.4.0"}
+  "logs" {= "0.10.0"}
+  "lwt-dllist" {= "1.1.0"}
+  "macaddr" {= "5.6.2"}
+  "menhir" {= "20260209"}
+  "menhirCST" {= "20260209"}
+  "menhirGLR" {= "20260209"}
+  "menhirLib" {= "20260209"}
+  "menhirSdk" {= "20260209"}
+  "merge3" {= "dev"}
+  "mtime" {= "2.2.0"}
+  "nox-bytecursor" {= "dev"}
+  "nox-catapult" {= "dev"}
+  "nox-crc" {= "dev"}
+  "nox-dune" {= "dev"}
+  "nox-git" {= "dev"}
+  "nox-git-eio" {= "dev"}
+  "nox-hex" {= "dev"}
+  "nox-json" {= "dev"}
+  "nox-jsonptr" {= "dev"}
+  "nox-loc" {= "dev"}
+  "nox-ocamlfind" {= "dev"}
+  "nox-opam" {= "dev"}
+  "nox-protobuf" {= "dev"}
+  "nox-rope" {= "dev"}
+  "nox-sexp" {= "dev"}
+  "nox-toml" {= "dev"}
+  "nox-utf8" {= "dev"}
+  "nox-varint" {= "dev"}
+  "nox-xdg" {= "dev"}
+  "nox-zlib" {= "dev"}
+  "num" {= "1.6"}
+  "observe" {= "dev"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler-libs" {= "v0.17.0"}
+  "ocaml-syntax-shims" {= "1.0.0"}
+  "ocaml_intrinsics_kernel" {= "v0.17.3"}
+  "ocamlbuild" {= "0.16.1"}
+  "ocamlfind" {= "1.9.9~preview"}
+  "ocplib-endian" {= "1.2"}
+  "octavius" {= "1.2.2"}
+  "odoc" {= "3.3.0"}
+  "odoc-parser" {= "3.3.0"}
+  "once" {= "dev"}
+  "optint" {= "0.3.1"}
+  "ordering" {= "3.24.2"}
+  "osrelease" {= "dev"}
+  "otoml" {= "2.0.0"}
+  "parsexp" {= "v0.17.0"}
+  "posix-signal" {= "dev"}
+  "pp" {= "2.0.0"}
+  "ppx_base" {= "v0.17.0"}
+  "ppx_cold" {= "v0.17.0"}
+  "ppx_compare" {= "v0.17.0"}
+  "ppx_derivers" {= "1.2.1"}
+  "ppx_enumerate" {= "v0.17.0"}
+  "ppx_expect_nobase" {= "0.17.3.2"}
+  "ppx_globalize" {= "v0.17.2"}
+  "ppx_hash" {= "v0.17.0"}
+  "ppx_inline_test_nobase" {= "v0.17.0.3"}
+  "ppx_js_style" {= "v0.17.1"}
+  "ppx_optcomp" {= "v0.17.1"}
+  "ppx_sexp_conv" {= "v0.17.1"}
+  "ppx_string" {= "v0.17.0"}
+  "ppxlib" {= "0.39.0"}
+  "ppxlib_jane" {= "v0.17.4"}
+  "probe" {= "dev"}
+  "project-index" {= "dev"}
+  "pseudofs" {= "dev"}
+  "psq" {= "0.2.1"}
+  "ptime" {= "1.2.0"}
+  "re" {= "1.14.0"}
+  "secret" {= "dev"}
+  "sexplib" {= "v0.17.0"}
+  "sexplib0" {= "v0.17.0"}
+  "sql" {= "dev"}
+  "stdio" {= "v0.17.0"}
+  "stdlib-shims" {= "0.3.0"}
+  "stdune" {= "3.24.2"}
+  "stringext" {= "1.6.0"}
+  "thread-table" {= "1.0.0+963c42f26928f97ae449a52b42c015f8439bf32f"}
+  "top-closure" {= "3.24.2"}
+  "topkg" {= "1.1.1"}
+  "tyxml" {= "5.0.0"}
+  "uri" {= "4.4.0"}
+  "uring" {= "2.15.2" & os = "linux"}
+  "uucp" {= "18.0.0"}
+  "uunf" {= "18.0.0"}
+  "uuseg" {= "18.0.0"}
+  "uutf" {= "1.0.4"}
+  "vsock" {= "dev"}
+  "wire" {= "1.3.0+37cb545e2bf4d48c366f50f281b358f82dc2f86e"}
+  "yojson" {= "3.0.0"}
+  "zanuda" {= "2.1.0"}
+]
+pin-depends: [
+  ["ascii.dev" "git+https://git.recoil.org/did:plc:s47tcu5oc2kx7mzcoo6apcwg#31cd5a1488d70fe9d77fa29dfffe517fa1128353"]
+  ["bytesrw-eio.dev" "git+https://git.recoil.org/did:plc:ja5yayfgam66pdk6v2lw37gg#7155be7d88c533a2cbe6502420d5d1640b73b052"]
+  ["catalog.dev" "git+https://git.recoil.org/did:plc:r7ag6uops6oiygz2fpd4cwln#cb2dc4fa32215db5cd5154520476439512942846"]
+  ["daemon.dev" "git+https://git.recoil.org/did:plc:2g5vjq6xzjjjcoejhhkvl2kh#2281926c7dc56c3f8ce2320119e58d8cab4dad4c"]
+  ["eio-fs.dev" "git+https://git.recoil.org/did:plc:b7pfurhyhb2rvnjhqsysfql4#ce506db8051eb5e7318cecff357e95041cbbd3a6"]
+  ["ewah.dev" "git+https://git.recoil.org/did:plc:ptxwqbnxr7gpor3cu4edeswu#25747a75d8b283f3acaf7edbd10af92db17b3985"]
+  ["hash.dev" "git+https://git.recoil.org/did:plc:ickky66hagtnjvpe7afiqsrx#4dffeb6de4078d334b417eaaacef230ddf5ef289"]
+  ["json-logs.dev" "git+https://git.recoil.org/did:plc:sfpmoqwvfctxhe5wgtsdb6gy#4baaf0a2eff159062cc8346cb0472bbd79541990"]
+  ["merge3.dev" "git+https://git.recoil.org/did:plc:ysedne7ld4jp2zjbkwbqh6mt#71acffac631f5dfa7d187701e0ec8b5bff0e96a8"]
+  ["nox-bytecursor.dev" "git+https://git.recoil.org/did:plc:bsjp26eow4ppjnyfllru6wom#5c4b10c89855db967fb03e285d5e064bf0373583"]
+  ["nox-catapult.dev" "git+https://git.recoil.org/did:plc:kxcwecqvvboykwj6zjojwepy#62f0e192cb9669af4033c8366d7b0cee144accb8"]
+  ["nox-crc.dev" "git+https://git.recoil.org/did:plc:smzz25cstovxylv2yppr3k3t#7056dacaad860ddf57f8c83dc522f6faf324aef2"]
+  ["nox-dune.dev" "git+https://git.recoil.org/did:plc:j6hpx5s66g6auz5rc2x3stdl#53c055d44c7a759d41f4316720d778bf12434bc6"]
+  ["nox-git.dev" "git+https://git.recoil.org/did:plc:qdikhg6ewnedi4mhax32rbzj#6a5ad013a6f0007e9e23ad63a990639cd55f7c09"]
+  ["nox-git-eio.dev" "git+https://git.recoil.org/did:plc:qdikhg6ewnedi4mhax32rbzj#6a5ad013a6f0007e9e23ad63a990639cd55f7c09"]
+  ["nox-hex.dev" "git+https://git.recoil.org/did:plc:44z6fz6ps2m7vutprh2d6llv#a51694ff7c91a938690bd91cb64d3355c18ad505"]
+  ["nox-json.dev" "git+https://git.recoil.org/did:plc:jzxcl3wnf4xluek7hxh6en2z#5b3bf9a1680082a9ba8a77ccde33e230469c9433"]
+  ["nox-jsonptr.dev" "git+https://git.recoil.org/did:plc:7mj5tdd3zre3u7k6cs75hcrp#e94323fbd1e46d2b9ae6d8b52de98e7eccb8e696"]
+  ["nox-loc.dev" "git+https://git.recoil.org/did:plc:wnvs73jqkuqi24byhsctedx7#3aaa85d5f6229dba0cdd2ca48966caf57e62bab7"]
+  ["nox-ocamlfind.dev" "git+https://git.recoil.org/did:plc:jjgfqzlwbf3z7nb54hlsqs73#50051c76cd5fdbed79231e4e137730df6212b8ce"]
+  ["nox-opam.dev" "git+https://git.recoil.org/did:plc:zbnqucapns6oru5spfldtsdy#7466b00c6553fa02dc8f0dbfd1cd64eedb7b91f4"]
+  ["nox-protobuf.dev" "git+https://git.recoil.org/did:plc:ck5o3vrhdind6h4ipwpmzodx#1063c585843d0d43908c9ef77255b30b2d0ac49b"]
+  ["nox-rope.dev" "git+https://git.recoil.org/did:plc:mtkrrborohwntrisf5naakge#ed0a03ab3f557af39fb8103d5445232a5b558490"]
+  ["nox-sexp.dev" "git+https://git.recoil.org/did:plc:gdw3pdmfeqnxmewutkatrgbr#d498fc676763b2fda97be659a5a5cc6bbe724875"]
+  ["nox-toml.dev" "git+https://git.recoil.org/did:plc:o32popkftflaikpuvhsbvw25#069cea52d8b45af8753190cd96273c3698a8eb97"]
+  ["nox-utf8.dev" "git+https://git.recoil.org/did:plc:wxae52tgucjnyj3qfpzfprq5#6c228dcf1cb7906fa2a035be827c84ba83ade443"]
+  ["nox-varint.dev" "git+https://git.recoil.org/did:plc:b6qd4eqbo27skcfye4gysni2#33222908dfe371441e28dce89e46d84209aec7fa"]
+  ["nox-xdg.dev" "git+https://git.recoil.org/did:plc:xcowkzfh5ktfz5e4amxef7i5#b75d1ec6e1fd1a83c3134ce4084769105662ee29"]
+  ["nox-zlib.dev" "git+https://git.recoil.org/did:plc:pv6dgsyv73kxvakihg7tndtu#6c730e4fbd34ac4b0482c5f56eaeb06b987d2b2a"]
+  ["observe.dev" "git+https://git.recoil.org/did:plc:nki7fzh75qm3w3houi7bj3qz#a50a9cb5efe3d6f0518fa98f06ce7bb8f7a6bd0f"]
+  ["once.dev" "git+https://git.recoil.org/did:plc:aucf73ci3p3xlan3vzdiz2kj#4f7add46bb9726062d7f846bd201afe856a0ca72"]
+  ["osrelease.dev" "git+https://git.recoil.org/did:plc:tebn4aswwyvy3qz6utmejh2j#643c0a34ca10d2108d1a6288bda4780fdf78abbf"]
+  ["posix-signal.dev" "git+https://git.recoil.org/did:plc:n2e5d3rkk2k6gbsdhtshdhcp#ad86b90c4123109918ed01e14737eedbd4b325a0"]
+  ["probe.dev" "git+https://git.recoil.org/did:plc:yp5ewqof7x2otakp7j4qhbvn#5f9b8b38722e587279afb711bfc75b8e6c31332d"]
+  ["project-index.dev" "git+https://git.recoil.org/did:plc:bwzbmqgcnqy76czspybab4lk#0e39f89dc81608fd3844fa701906f97cfd16c4b5"]
+  ["pseudofs.dev" "git+https://git.recoil.org/did:plc:g5ytscgo4r6f7qdvfdgijzmc#d5baffde24417d4344027c5fb4897208dcb88390"]
+  ["secret.dev" "git+https://git.recoil.org/did:plc:hkfehklo35dbkca4v3wxni2n#c44c7e282992fbfe586b0c4413ea301b1b45fcfc"]
+  ["sql.dev" "git+https://git.recoil.org/did:plc:hkrxbgcaoaekyp6yi4n7eerp#8533ab4505eea3df7d74a1068728ee98e86dadff"]
+  ["thread-table.1.0.0+963c42f26928f97ae449a52b42c015f8439bf32f" "git+https://github.com/samoht/thread-table.git#963c42f26928f97ae449a52b42c015f8439bf32f"]
+  ["vsock.dev" "git+https://git.recoil.org/did:plc:vy3nmuqzcipswelfewurenyt#fbcbaf5ee2bb607b0bcc6a7ee6a152b579fc5e78"]
+  ["wire.1.3.0+37cb545e2bf4d48c366f50f281b358f82dc2f86e" "git+https://github.com/parsimoni-labs/ocaml-wire.git#37cb545e2bf4d48c366f50f281b358f82dc2f86e"]
+]
