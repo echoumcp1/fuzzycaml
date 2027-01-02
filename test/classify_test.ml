@@ -27,7 +27,7 @@ let backend i =
 let test_case : Hegel.test_case = Obj.magic 0
 
 (* Like [check_source], this uses only the backends that [focus] keeps. *)
-let classify results =
+let classify ?(script = "") results =
   let backends = List.mapi (fun i _ -> backend i) results in
   let focused = Check.focused backends in
   let results =
@@ -35,7 +35,7 @@ let classify results =
     |> List.filter (fun (backend, _) -> List.mem backend focused)
     |> List.map snd
   in
-  Check.classify test_case focused "" results
+  Check.classify test_case focused "" ~script:(lazy script) results
 ;;
 
 let kind exn =
@@ -365,7 +365,7 @@ let check_hang kind results_of =
     [ backend "a" "ocamlc"; backend "b" "ocamlopt"; backend "c" "ocamlopt" ]
   in
   Check.focus := None;
-  (match Check.classify test_case backends "" (results_of backends) with
+  (match Check.classify test_case backends "" ~script:(lazy "") (results_of backends) with
    | () -> ()
    | exception _ -> ());
   match !Check.focus with
@@ -412,6 +412,39 @@ let check_kept_backends () =
     | Passed | Skipped | Rejected -> ())
 ;;
 
+(* The first failure of each other kind is saved, and the kind of the first failure never. *)
+let check_other_kinds () =
+  Files.with_temp_dir "" (fun dir ->
+    Check.save_dir := Some dir;
+    Fun.protect
+      ~finally:(fun () -> Check.save_dir := None)
+      (fun () ->
+         Config.props := false;
+         Check.focus := None;
+         Hashtbl.reset Check.other_kinds;
+         let fails script result =
+           match classify ~script (with_passing result) with
+           | () -> failwith (script ^ " passed")
+           | exception _ -> ()
+         in
+         fails "reported" (Ran (Signaled Sys.sigsegv, "", ""));
+         fails "first output" (prints "2");
+         fails "second output" (prints "3");
+         fails "reported again" (Ran (Signaled Sys.sigsegv, "", ""));
+         fails "crash" (fatal "New equation");
+         let saved =
+           Sys.readdir dir
+           |> Array.to_list
+           |> List.sort String.compare
+           |> List.map (fun name ->
+             In_channel.with_open_bin (Filename.concat dir name) In_channel.input_all)
+         in
+         check
+           "saved failures of other kinds"
+           ~expected:"first output, crash"
+           (String.concat ", " saved)))
+;;
+
 let run () =
   let test ~props (name, results, expected) =
     check name ~expected:(show expected) (show (decide ~props results))
@@ -424,6 +457,7 @@ let run () =
     same_bug;
   check_hangs ();
   check_kept_backends ();
+  check_other_kinds ();
   let slow = run_over Time ~is_bug:false in
   let bugs =
     [ "crash of all compilers", [ fatal_error; fatal_error ]

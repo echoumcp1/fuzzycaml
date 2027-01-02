@@ -314,7 +314,9 @@ let save =
     ~docv:"DIR"
     ~doc:
       "Write the programs that were rejected or that timed out to $(docv), and a bash \
-       script that repeats the reported failure. Creates $(docv) if it does not exist."
+       script that repeats the reported failure. Shrinking can find other kinds of \
+       failures, and the first one of each kind gets a script too. Creates $(docv) if it \
+       does not exist."
 ;;
 
 type any_setting = Any : 'a setting -> any_setting

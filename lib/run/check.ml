@@ -123,14 +123,17 @@ type failure =
 
 let outcomes : (string, failure option) Hashtbl.t = Hashtbl.create 1024
 
+let write_script path script =
+  try Files.write_file path (Lazy.force script) with
+  | Sys_error reason -> prerr_endline ("could not write the script: " ^ reason)
+;;
+
 (* Called once for the failure that Hegel reports, so that shrinking does not
    write a script for each attempt. *)
 let save_script exn =
   let is_reported = Option.fold ~none:false ~some:(fun failure -> failure.exn == exn) in
   match script_path (), Seq.find is_reported (Hashtbl.to_seq_values outcomes) with
-  | Some path, Some (Some { script; _ }) ->
-    (try Files.write_file path (Lazy.force script) with
-     | Sys_error reason -> prerr_endline ("could not write the script: " ^ reason))
+  | Some path, Some (Some { script; _ }) -> write_script path script
   | _ -> ()
 ;;
 
@@ -412,12 +415,37 @@ let kept_backends backends results { exn; shown_by; _ } =
   | _ -> Some (List.map (fun i -> identity (List.nth backends i)) kept)
 ;;
 
-let fail tc backends results failure =
+(* The titles of the failures that were skipped because they are of another kind. *)
+let other_kinds : (string, unit) Hashtbl.t = Hashtbl.create 8
+
+(* A failure of another kind can be a new bug, so the first program of each kind is saved. The
+   name does not start with "failure", because other tools take such a script for the reported
+   failure. *)
+let save_other_kind title script =
+  if not (Hashtbl.mem other_kinds title)
+  then (
+    Hashtbl.add other_kinds title ();
+    let count = Hashtbl.length other_kinds in
+    let found = [%string "found while shrinking, but not shrunk: %{title}"] in
+    match !save_dir with
+    | None -> prerr_endline (found ^ " (use --save DIR to get a script that repeats it)")
+    | Some dir ->
+      let path =
+        Filename.concat dir [%string "other-failure%{Unix.getpid ()#Int}-%{count#Int}.sh"]
+      in
+      write_script path script;
+      prerr_endline [%string "%{found}\nrepeat it with: bash %{Filename.quote path}"])
+;;
+
+let fail tc backends ~script results failure =
   (* Other tools find failures by this prefix, which is the same for all kinds. *)
   let report = [%string "failure: %{failure.title}\n%{report backends results}"] in
   Option.iter (fun d -> d.report <- report) (description failure.exn);
   (match !focus with
-   | Some { kind; _ } -> assume tc (kind = failure.title)
+   | Some { kind; _ } when kind <> failure.title ->
+     save_other_kind failure.title script;
+     assume tc false
+   | Some _ -> ()
    | None ->
      prerr_endline report;
      focus
@@ -613,7 +641,7 @@ let save backends source kind count why =
 ;;
 
 (* Skips the program, or raises the failure its results show. *)
-let classify tc backends source results =
+let classify tc backends source ~script results =
   let save_report kind count =
     save
       backends
@@ -654,7 +682,7 @@ let classify tc backends source results =
          results
   then reject ();
   match failure with
-  | Some failure -> fail tc backends results failure
+  | Some failure -> fail tc backends ~script results failure
   | None -> if not (List.for_all finished results) then skip_timeout ()
 ;;
 
@@ -692,7 +720,7 @@ let check_source ~ox tc backends source versions =
   in
   let source, results = compile_and_run tc backends versions ~emi_hits source in
   versions.script <- lazy (failure_script versions backends source results);
-  classify tc backends source results
+  classify tc backends source ~script:versions.script results
 ;;
 
 let check ~ox ~effect_syntax backends tc =
