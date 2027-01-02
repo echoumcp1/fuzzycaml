@@ -49,10 +49,45 @@ let crashed_running = function
   | _ -> false
 ;;
 
-exception Not_compiled of string
-exception Backend_crashed of string
-exception Backends_disagree of string
-exception Property_failed of string
+(* The title has the kind of the failure and the details in which two bugs differ. *)
+type description =
+  { title : string
+  ; mutable report : string (* set when the exception is raised *)
+  }
+
+(* One for each kind of failure. *)
+exception No_backend_compiled of description
+exception Assertion_failed of description
+exception Fatal_error of description
+exception Signal of description
+exception Uncaught_exception of description
+exception Property_failure of description
+exception Compiler_crash of description
+exception Compiler_hang of description
+exception Linking_error of description
+exception Compile_failed of description
+exception Hang of description
+exception Different_outputs of description
+
+let titled title = { title; report = "" }
+
+let description = function
+  | No_backend_compiled d
+  | Assertion_failed d
+  | Fatal_error d
+  | Signal d
+  | Uncaught_exception d
+  | Property_failure d
+  | Compiler_crash d
+  | Compiler_hang d
+  | Linking_error d
+  | Compile_failed d
+  | Hang d
+  | Different_outputs d -> Some d
+  | _ -> None
+;;
+
+let failure_report exn = Option.map (fun { report; _ } -> report) (description exn)
 
 (* Where --save writes programs and scripts. *)
 let save_dir : string option ref = ref None
@@ -71,10 +106,10 @@ let () =
     | Some path -> "repeat it with: bash " ^ Filename.quote path
     | None -> "use --save DIR to get a script that repeats it"
   in
-  Printexc.register_printer (function
-    | Not_compiled t | Backend_crashed t | Backends_disagree t | Property_failed t ->
-      Some [%string "%{Text.escape_invalid_utf_8 t}\n%{script_line ()}"]
-    | _ -> None)
+  Printexc.register_printer (fun exn ->
+    Option.map
+      (fun report -> [%string "%{Text.escape_invalid_utf_8 report}\n%{script_line ()}"])
+      (failure_report exn))
 ;;
 
 (* A failure is replayed from here, so the EMI version and the script, which
@@ -129,26 +164,265 @@ let differs results =
   fun result -> finished result && Some (observable result) <> reference
 ;;
 
-(* After the first failure, only two backends are run, to make shrinking faster: the first
-   that finished, and the first that failed or, if those are the same, the first with
-   another result. *)
+let compile_error fn = function
+  | Compile_error msg -> fn msg
+  | Ran _ -> false
+;;
+
+let printed_failure = function
+  | Ran (_, out, _) ->
+    String.starts_with ~prefix:Markers.failure out
+    || Text.contains out ("\n" ^ Markers.failure)
+  | Compile_error _ -> false
+;;
+
+(* The text that follows the first [prefix] in [text], up to the end of its line. The toplevel
+   can break the line right after "Exception:". *)
+let line_after prefix text =
+  Option.map
+    (fun i ->
+       let start = i + String.length prefix in
+       let rest = String.sub text start (String.length text - start) in
+       List.hd (String.split_on_char '\n' (String.trim rest)))
+    (Text.find text prefix)
+;;
+
+let has_digit = String.exists (fun c -> c >= '0' && c <= '9')
+
+(* The first words of an error message. What changes while the program gets smaller is
+   replaced by [_]: names of variables, which contain digits, numbers, paths, and terms in
+   parentheses. A term of several words ends the text. *)
+let normalized ~words line =
+  let rec go words = function
+    | word :: rest when words > 0 ->
+      let is_term = word.[0] = '(' in
+      if is_term && not (String.contains word ')')
+      then [ "_" ]
+      else if is_term || has_digit word || String.contains word '/'
+      then "_" :: go (words - 1) rest
+      else word :: go (words - 1) rest
+    | _ -> []
+  in
+  (* The number of printed values can change too. *)
+  let add word = function
+    | "_" :: _ as text when word = "_" -> text
+    | text -> word :: text
+  in
+  Text.split_nonempty ' ' line
+  |> go words
+  |> Fun.flip (List.fold_right add) []
+  |> String.concat " "
+;;
+
+let error_message ~words prefix msg =
+  match line_after prefix msg with
+  (* A failed assertion. The line is in the compiler, so it does not change. *)
+  | Some line when String.starts_with ~prefix:"exception File " line -> line
+  | line -> normalized ~words (Option.value line ~default:"")
+;;
+
+(* The name without the module and the arguments. If the program links [Printexc], some
+   exceptions are printed as a text, and shrinking can remove that. *)
+let exception_name err =
+  let printed =
+    [ "Assertion failed", "Assert_failure"
+    ; "Pattern matching failed", "Match_failure"
+    ; "Undefined recursive module", "Undefined_recursive_module"
+    ; "Stack overflow", "Stack_overflow"
+    ; "Out of memory", "Out_of_memory"
+    ]
+  in
+  let name line =
+    match List.find_opt (fun (suffix, _) -> String.ends_with ~suffix line) printed with
+    | Some (_, name) -> name
+    | None ->
+      String.map (fun c -> if c = '(' then ' ' else c) line
+      |> String.split_on_char ' '
+      |> List.hd
+      |> Text.split_nonempty '.'
+      |> List.fold_left (fun _ part -> part) ""
+      |> normalized ~words:1
+  in
+  match
+    List.find_map
+      (fun prefix -> line_after prefix err)
+      [ "Fatal error: exception "; "Exception:" ]
+  with
+  | Some line -> name line
+  | None ->
+    (* The toplevel prints these without the name. *)
+    List.find_opt
+      (fun (text, _) -> Text.contains err (text ^ " during evaluation"))
+      printed
+    |> Option.fold ~none:"unknown" ~some:snd
+;;
+
+(* Why the runtime stopped the program, if it printed that. *)
+let runtime_failure err =
+  match line_after "### Assertion failed: " err, line_after "Fatal error: " err with
+  | Some assertion, _ ->
+    (* The number of the line is left out, because it differs between compilers. *)
+    let file =
+      Option.fold (line_after "] file " err) ~none:"" ~some:(fun place ->
+        Filename.basename (List.hd (String.split_on_char ';' place)))
+    in
+    Some (Assertion_failed (titled [%string "assertion failed: %{file}: %{assertion}"]))
+  | None, Some message when not (String.starts_with ~prefix:"exception " message) ->
+    Some (Fatal_error (titled ("fatal error: " ^ normalized ~words:8 message)))
+  | _ -> None
+;;
+
+(* The error or the signal that stopped the compiler itself. *)
+let compiler_crash msg =
+  let detail =
+    if Text.contains msg "Fatal error"
+    then Some (error_message ~words:8 "Fatal error: " msg)
+    else if Text.contains msg "Assembler error"
+    then Some (error_message ~words:8 "Error: " msg)
+    else if String.starts_with ~prefix:"signal " msg
+    then Some (List.hd (String.split_on_char '\n' msg))
+    else None
+  in
+  Option.map (fun detail -> Compiler_crash (titled ("compiler crash: " ^ detail))) detail
+;;
+
+(* How the compiler itself failed. [None] if it only rejected the program or was too slow. *)
+let compiler_failure msg =
+  let over_limit limit = over_limit ~is_bug:true limit msg in
+  match compiler_crash msg with
+  | Some crash -> Some crash
+  | None ->
+    if over_limit Time
+    then Some (Compiler_hang (titled "compiler hang"))
+    else if over_limit Memory
+    then Some (Compiler_hang (titled "compiler hang: out of memory"))
+    else if Text.contains msg "linking"
+    then Some (Linking_error (titled "linking error"))
+    else None
+;;
+
+let crash status err =
+  match runtime_failure err, status with
+  | Some failure, _ -> failure
+  | None, Signaled signal -> Signal (titled ("signal: " ^ Sys.signal_to_string signal))
+  | None, _ -> Uncaught_exception (titled ("uncaught exception: " ^ exception_name err))
+;;
+
+(* The failure that one result shows. *)
+let result_failure = function
+  | Ran (status, _, err) as result when crashed_running result -> Some (crash status err)
+  | result when printed_failure result ->
+    Some (Property_failure (titled "property failure"))
+  | Ran (Over_limit { limit = Time; is_bug = true }, _, _) -> Some (Hang (titled "hang"))
+  | Ran (Over_limit { limit = Memory; is_bug = true }, _, _) ->
+    Some (Hang (titled "hang: out of memory"))
+  | Ran _ -> None
+  | Compile_error msg ->
+    (match compiler_failure msg with
+     (* A slow compiler can have printed its fatal error before it was stopped. *)
+     | None when too_slow msg -> None
+     | None ->
+       (* Types follow the first words, and they can change. *)
+       let message = error_message ~words:4 "Error: " msg in
+       Some (Compile_failed (titled ("compile error: " ^ message)))
+     | failure -> failure)
+;;
+
+let all_compile_errors = List.for_all (compile_error (Fun.const true))
+
+type found_failure =
+  { exn : exn
+  ; title : string
+  ; shown_by : Exec.result -> bool
+  }
+
+(* The failure that the results of a program show. Its kind is worked out only here. *)
+let find_failure results =
+  let title_of exn =
+    Option.fold ~none:"" ~some:(fun (d : description) -> d.title) (description exn)
+  in
+  let of_first tests =
+    List.find_map (fun test -> List.find_opt test results) tests
+    |> Fun.flip Option.bind result_failure
+    |> Option.map (fun exn ->
+      let title = title_of exn in
+      let shown_by result = Option.map title_of (result_failure result) = Some title in
+      { exn; title; shown_by })
+  in
+  let differs = differs results in
+  if all_compile_errors results
+  then
+    of_first [ compile_error (fun msg -> Option.is_some (compiler_failure msg)) ]
+    |> Option.map (fun failure ->
+      let title = "no backend compiled the program: " ^ failure.title in
+      { failure with exn = No_backend_compiled (titled title); title })
+  else (
+    (* These are failures even if all backends agree or another backend timed out. *)
+    match
+      of_first
+        [ crashed_running
+        ; printed_failure
+        ; compile_error (fun msg -> Option.is_some (compiler_crash msg))
+        ]
+    with
+    | Some failure -> Some failure
+    (* Backends that finished must agree even if another one did not. *)
+    | None when List.exists differs results ->
+      (match of_first [ (fun result -> Option.is_some (result_failure result)) ] with
+       | Some failure -> Some failure
+       | None ->
+         let title = "different outputs" in
+         Some { exn = Different_outputs (titled title); title; shown_by = differs })
+    | None -> None)
+;;
+
+type focus =
+  { kind : string
+  ; backends : (string * version * bool) list option (* [None] means all *)
+  }
+
+(* After the first failure, other kinds of failures are skipped. Otherwise Hegel goes on with
+   the smallest failure, which can be another bug. *)
 let focus = ref None
 
-let fail backends results ~failed exn msg =
-  let text = msg ^ report backends results in
-  if Option.is_none !focus
-  then (
-    prerr_endline text;
-    let other =
-      if Option.fold ~none:false ~some:failed (List.find_opt finished results)
-      then differs results
-      else failed
-    in
-    let kept =
-      List.filter_map (fun keep -> List.find_index keep results) [ finished; other ]
-    in
-    focus := Some (List.map (fun i -> identity (List.nth backends i)) kept));
-  raise (exn text)
+(* The backends that are still run after the first failure. *)
+let focused backends =
+  match !focus with
+  | Some { backends = Some kept; _ } ->
+    List.filter (fun b -> List.mem (identity b) kept) backends
+  | _ -> backends
+;;
+
+(* To make shrinking faster, only two backends are run: the first that finished, and the first
+   that failed or, if those are the same, the first with another result. *)
+let kept_backends backends results { exn; shown_by; _ } =
+  let other =
+    if Option.fold ~none:false ~some:shown_by (List.find_opt finished results)
+    then differs results
+    else shown_by
+  in
+  let kept =
+    List.filter_map (fun keep -> List.find_index keep results) [ finished; other ]
+  in
+  match exn with
+  (* Only the results of similar backends show these. *)
+  | Compiler_hang _ | Hang _ -> None
+  (* Without a backend that compiled the program, this would be another kind. *)
+  | _ when all_compile_errors (List.map (List.nth results) kept) -> None
+  | _ -> Some (List.map (fun i -> identity (List.nth backends i)) kept)
+;;
+
+let fail tc backends results failure =
+  (* Other tools find failures by this prefix, which is the same for all kinds. *)
+  let report = [%string "failure: %{failure.title}\n%{report backends results}"] in
+  Option.iter (fun d -> d.report <- report) (description failure.exn);
+  (match !focus with
+   | Some { kind; _ } -> assume tc (kind = failure.title)
+   | None ->
+     prerr_endline report;
+     focus
+     := Some { kind = failure.title; backends = kept_backends backends results failure });
+  raise failure.exn
 ;;
 
 let name_suffix = function
@@ -338,34 +612,6 @@ let save backends source kind count why =
     !save_dir
 ;;
 
-let compile_error fn = function
-  | Compile_error msg -> fn msg
-  | Ran _ -> false
-;;
-
-(* The compiler itself stopped with an error. *)
-let compiler_failed msg =
-  List.exists (Text.contains msg) [ "Fatal error"; "Assembler error" ]
-;;
-
-let crashed msg =
-  List.exists
-    (Text.contains msg)
-    [ "Fatal error"
-    ; "Assembler error"
-    ; "linking"
-    ; show_exit (Over_limit { limit = Time; is_bug = true })
-    ; show_exit (Over_limit { limit = Memory; is_bug = true })
-    ]
-;;
-
-let printed_failure = function
-  | Ran (_, out, _) ->
-    String.starts_with ~prefix:Markers.failure out
-    || Text.contains out ("\n" ^ Markers.failure)
-  | Compile_error _ -> false
-;;
-
 (* Skips the program, or raises the failure its results show. *)
 let classify tc backends source results =
   let save_report kind count =
@@ -391,79 +637,34 @@ let classify tc backends source results =
     save_report "slow" !timeouts;
     assume tc false
   in
-  if List.for_all (compile_error (Fun.const true)) results
-  then (
-    if not (List.exists (compile_error crashed) results)
-    then
-      if List.for_all (compile_error too_slow) results then skip_timeout () else reject ();
-    raise
-      (Not_compiled
-         ("compiler crash: no backend compiled the program\n" ^ report backends results)));
+  let failure = find_failure results in
+  let all_compile_errors = all_compile_errors results in
+  if all_compile_errors && Option.is_none failure
+  then
+    if List.for_all (compile_error too_slow) results then skip_timeout () else reject ();
   (* In props mode, when one version compiles and another does not, the
      generator rewrote that version wrongly, unless the compiler crashed or ran
      out of time. *)
   if
     !Config.props
-    && List.exists (compile_error (fun msg -> not (crashed msg || too_slow msg))) results
+    && (not all_compile_errors)
+    && List.exists
+         (compile_error (fun msg ->
+            Option.is_none (compiler_failure msg) && not (too_slow msg)))
+         results
   then reject ();
-  (* A crash is a failure even if all backends agree or another backend timed out. *)
-  if List.exists crashed_running results
-  then
-    fail
-      backends
-      results
-      ~failed:crashed_running
-      (fun t -> Backend_crashed t)
-      "backend crashed\n";
-  if List.exists printed_failure results
-  then
-    fail
-      backends
-      results
-      ~failed:printed_failure
-      (fun t -> Property_failed t)
-      "property failed\n";
-  if List.exists (compile_error compiler_failed) results
-  then
-    fail
-      backends
-      results
-      ~failed:(compile_error compiler_failed)
-      (fun t -> Backends_disagree t)
-      "backends disagree\n";
-  (* Backends that finished must agree even if another one did not. *)
-  let differs = differs results in
-  if List.exists differs results
-  then
-    fail
-      backends
-      results
-      ~failed:differs
-      (fun t -> Backends_disagree t)
-      "backends disagree\n";
-  if not (List.for_all finished results) then skip_timeout ()
+  match failure with
+  | Some failure -> fail tc backends results failure
+  | None -> if not (List.for_all finished results) then skip_timeout ()
 ;;
 
 (* The script shows the failing backend and, unless its compiler failed, one
    that ran the program without the failure. *)
 let failure_script versions backends source results =
-  let title, failed =
-    List.find
-      (fun (_, failed) -> List.exists failed results)
-      [ "crash of the program", crashed_running
-      ; "property failure", printed_failure
-      ; "compiler hang", compile_error (over_limit ~is_bug:true Time)
-      ; "compiler crash", compile_error crashed
-      ; "compile error", compile_error (fun msg -> not (too_slow msg))
-      ; ( "hang"
-        , function
-          | Ran (Over_limit { is_bug; _ }, _, _) -> is_bug
-          | _ -> false )
-      ; "different outputs", differs results
-      ]
-  in
+  let { title; shown_by = failed; _ } = Option.get (find_failure results) in
   let shows_expected = function
-    | Ran (Exited _, _, _) as result -> not (failed result)
+    | Ran (Exited _, _, _) as result ->
+      not (failed result || Option.is_some (result_failure result))
     | _ -> false
   in
   let expected =
@@ -481,11 +682,7 @@ let failure_script versions backends source results =
 ;;
 
 let check_source ~ox tc backends source versions =
-  let backends =
-    match !focus with
-    | None -> backends
-    | Some kept -> List.filter (fun b -> List.mem (identity b) kept) backends
-  in
+  let backends = focused backends in
   incr compiled;
   let backends = List.map (checkable ~ox source) backends in
   let emi_hits =
@@ -518,12 +715,8 @@ let check ~ox ~effect_syntax backends tc =
   | None ->
     (match check_source ~ox tc backends source versions with
      | () -> Hashtbl.add outcomes key None
-     | exception
-         (( Not_compiled _
-          | Backend_crashed _
-          | Backends_disagree _
-          | Property_failed _
-          | Internal.Assume_rejected ) as exn) ->
+     | exception exn
+       when exn == Internal.Assume_rejected || Option.is_some (failure_report exn) ->
        let backtrace = Printexc.get_raw_backtrace () in
        Hashtbl.add
          outcomes
