@@ -50,6 +50,11 @@ let range_start ctx ~usual ~width =
   else usual
 ;;
 
+(* The range of a [for] loop or comprehension. *)
+let for_range ~down ~low ~high =
+  if down then [%string "%{high} downto %{low}"] else [%string "%{low} to %{high}"]
+;;
+
 exception Inapplicable
 
 let gate applicable forms =

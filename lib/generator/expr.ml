@@ -289,13 +289,7 @@ and at ctx env ?candidates ?p ?(local = false) ?alt shape depth =
         (* A value the program would drop still reaches the output through [track]. The
            additions commute, so their order does not matter. *)
         let code =
-          if
-            on "observe"
-            && computes
-            && Printer.shows ty
-            && env.observable
-            && !checks_on
-            && flip ~p:0.4 ctx
+          if tracked env && computes && Printer.shows ty && !checks_on && flip ~p:0.4 ctx
           then Printer.observed ty code
           else code
         in

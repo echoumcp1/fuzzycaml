@@ -58,21 +58,14 @@ let comprehensions ctx env ty gen =
              + (%{expr env Int} land 15) in "]
       in
       let count = [%string "(max 0 (%{high} - %{low} + 1))"] in
-      if flip ctx
-      then
-        { bindings = bounds
-        ; iterator = [%string "for %{var} = %{low} to %{high}"]
-        ; erased_source = [%string "(List.init %{count} (fun k -> %{low} + k))"]
-        ; var
-        ; var_ty = Int
-        }
-      else
-        { bindings = bounds
-        ; iterator = [%string "for %{var} = %{high} downto %{low}"]
-        ; erased_source = [%string "(List.init %{count} (fun k -> %{high} - k))"]
-        ; var
-        ; var_ty = Int
-        }
+      let down = flip ctx in
+      let nth = if down then [%string "%{high} - k"] else [%string "%{low} + k"] in
+      { bindings = bounds
+      ; iterator = [%string "for %{var} = %{for_range ~down ~low ~high}"]
+      ; erased_source = [%string "(List.init %{count} (fun k -> %{nth}))"]
+      ; var
+      ; var_ty = Int
+      }
   in
   let build iter elem_ty =
     let clauses = List.init (int_in ctx 1 2) (fun _ -> clause iter) in

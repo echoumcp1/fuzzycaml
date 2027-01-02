@@ -413,7 +413,7 @@ let handles_exit env = env.in_try || env.toplevel_exits
    not have called [track] before it. So a handler starts with [restore], which cancels
    every call since the start of [build restore], and all compilers print the same total. *)
 let with_rollback ctx env build =
-  if on "observe" && env.observable
+  if tracked env
   then (
     let saved = fresh ctx "o" in
     let restore = [%string "obs := %{saved}; "] in
@@ -448,6 +448,14 @@ let lists = function
 ;;
 
 let first_order_ty ty = if first_order ty then Some ty else None
+
+let or_null_candidates_and_shape ctx env =
+  let or_nulls = function
+    | Or_null _ as ty -> Some ty
+    | _ -> None
+  in
+  candidates ctx env or_nulls, Or_null_of (Any value_types)
+;;
 
 let elem_of = function
   | List elem_ty -> elem_ty
