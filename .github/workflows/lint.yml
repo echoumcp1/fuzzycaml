@@ -13,4 +13,4 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           linters: true
-      - run: .github/lint.py
+      - run: .github/check.sh lint
