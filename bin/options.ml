@@ -1,6 +1,6 @@
 (* The options of fuzzycaml. Each setting can come from a flag, an environment variable or
    fuzzycaml.toml, and the first of these that has it counts. *)
-open Cmdliner
+open! Cmdliner
 module Toml = Config_file.Toml
 
 type t =
@@ -35,7 +35,12 @@ type 'a kind =
   ; of_toml : Toml.t -> 'a
   }
 
-let boolean = { conv = Arg.bool; to_toml = Toml.boolean; of_toml = Toml.get_boolean }
+let boolean =
+  { conv = Arg.bool
+  ; to_toml = Toml.boolean
+  ; of_toml = (fun value -> Toml.get_boolean value)
+  }
+;;
 
 (* [get] and [make] convert between TOML and the text that [conv] reads and prints. *)
 let kind conv ~(get : Toml.t -> string) ~make =
@@ -49,7 +54,7 @@ let kind conv ~(get : Toml.t -> string) ~make =
   }
 ;;
 
-let string conv = kind conv ~get:Toml.get_string ~make:Toml.string
+let string conv = kind conv ~get:(fun value -> Toml.get_string value) ~make:Toml.string
 let folder = string Arg.string
 
 let list ?sep item =
@@ -67,7 +72,7 @@ let count =
     | _ -> Error ("expected a number of programs, got " ^ text)
   in
   let conv = Arg.Conv.make ~docv:"N" ~parser ~pp:Format.pp_print_int () in
-  kind conv ~get:Toml.get_integer ~make:Toml.integer
+  kind conv ~get:(fun value -> Toml.get_integer value) ~make:Toml.integer
 ;;
 
 (* Hegel accepts seeds of 64 bits. One that does not fit in an [int] loses its highest bit,
@@ -106,7 +111,10 @@ let probability =
     let is_exact digits = float_of_string (text digits) = number in
     Format.pp_print_string ppf (text (List.find is_exact [ 15; 16; 17 ]))
   in
-  kind (Arg.Conv.make ~docv:"P" ~parser ~pp:print ()) ~get:Toml.get_float ~make:Toml.float
+  kind
+    (Arg.Conv.make ~docv:"P" ~parser ~pp:print ())
+    ~get:(fun value -> Toml.get_float value)
+    ~make:Toml.float
 ;;
 
 let name_of what known =
@@ -149,7 +157,7 @@ type 'a setting =
 let flag_name key = String.map (fun char -> if char = '_' then '-' else char) key
 
 let setting ?env key kind ~docv ~doc =
-  let env = Option.map Cmd.Env.info env in
+  let env = Option.map (fun name -> Cmd.Env.info name) env in
   let about = Arg.info [ flag_name key ] ~docv ?env ~doc in
   { key; kind; from_command_line = Arg.(value (opt (some kind.conv) None about)) }
 ;;
@@ -359,7 +367,7 @@ let config =
   let profile =
     Arg.(
       value
-      & opt (some string) None
+      & opt (some Arg.string) None
       & info
           [ "profile" ]
           ~docv:"NAME"
@@ -401,7 +409,7 @@ let term =
   and+ failure_blob =
     Arg.(
       value
-      & opt (some string) None
+      & opt (some Arg.string) None
       & info
           [ "failure-blob" ]
           ~docv:"BLOB"

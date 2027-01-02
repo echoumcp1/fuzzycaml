@@ -116,7 +116,9 @@ let load ~checks ~path ~profile =
     file;
   let profiles = read_profiles path ~checks file in
   let default =
-    Option.map (read path ~key:"default" Toml.get_string) (List.assoc_opt "default" file)
+    Option.map
+      (read path ~key:"default" (fun value -> Toml.get_string value))
+      (List.assoc_opt "default" file)
   in
   let resolve name =
     match default with
@@ -139,7 +141,7 @@ let load ~checks ~path ~profile =
     | None -> names
     | Some parent -> chain ~extended_by:names (resolve (Toml.get_string parent))
   in
-  let default_chain = Option.fold ~none:[] ~some:chain default in
+  let default_chain = Option.fold ~none:[] ~some:(fun name -> chain name) default in
   (* A profile that the default profile extends takes nothing from the default profile. *)
   let full_chain name =
     let names = chain name in
