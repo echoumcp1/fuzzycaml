@@ -2,7 +2,7 @@
 # usage: short-run.sh <directory with ocamlc and ocamlopt> <new directory for saved programs>
 # Tests about 100 programs with a released compiler.
 #
-# Random programs find bugs in released compilers: 16 of 40 seeds failed with OCaml 5.4.0,
+# Random programs find bugs in released compilers: 18 of 40 seeds failed with OCaml 5.5.2,
 # without any extra flags. If such a bug failed the check, people would learn to ignore it. So
 # a crash or a different output only gives a warning. The check fails if a compiler rejects a
 # program, if a program ends with an uncaught exception with both compilers, if fuzzycaml stops
