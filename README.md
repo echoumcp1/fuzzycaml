@@ -87,7 +87,7 @@ When `watch.sh` finds a failure or a rejected program, it prints the log or prog
 
 `.github/check.sh` runs the checks of CI on your machine: the build, the format, the linters, the tests and the short run on random programs. `--fast` leaves out the last two. It needs an opam switch with the OCaml and dune versions in `.github/actions/setup/action.yml` and `ocamlformat`. `.github/install-linters.sh` installs the linters in it.
 
-This command makes git run `check.sh --fast` before each push, in all worktrees of the clone:
+This command makes git run the build and the format check before each push, in all worktrees of the clone:
 
 ```
 git config core.hooksPath .githooks

@@ -1,7 +1,8 @@
 #!/bin/bash
 # usage: check.sh [--fast | build | format | lint | test | short-run ...]
-# Runs the checks of CI and stops at the first one that fails. The workflows name the checks
-# that they run. Without arguments it runs all of them, and --fast leaves out the last two.
+# Runs the checks of CI and stops at the first one that fails. If lint fails, the other checks still
+# run, and the script fails at the end. The workflows name the checks that they run. Without
+# arguments it runs all of them, and --fast leaves out the last two.
 # SHORT_RUN is the folder for the programs that short-run saves, by default a temporary one.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -61,7 +62,12 @@ for check in "${checks[@]}"; do
   esac
 done
 
+lint_failed=
 for check in "${checks[@]}"; do
   echo "== $check"
-  run "$check" || stop "the check $check failed"
+  if ! run "$check"; then
+    [ "$check" = lint ] || stop "the check $check failed"
+    lint_failed=yes
+  fi
 done
+[ -z "$lint_failed" ] || stop "the check lint failed"
