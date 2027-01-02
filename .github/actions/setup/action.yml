@@ -1,18 +1,25 @@
 name: setup
 description: Puts OCaml, ocamlformat and the dependencies of FuzzyCaml in PATH.
+inputs:
+  linters:
+    description: Also installs the linters, in a switch with its own cache.
+    default: "false"
 runs:
   using: composite
   steps:
     # setup-ocaml saves its own cache before the packages are installed, so this caches the whole switch instead.
-    # The files in the key have the versions of the compiler, the packages and Ubuntu.
+    # The files in the key have the versions of the compiler, the packages and Ubuntu. Only the switch with the
+    # linters depends on the files of the linters. The two keys differ at the start, because GitHub also restores
+    # a cache if its key only starts with the key that is asked for.
     - uses: actions/cache/restore@v6
       id: cache
       with:
         path: _opam
-        key: opam-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ocamlformat', '.github/actions/setup/action.yml', '.github/workflows/*.yml') }}
+        key: opam-${{ inputs.linters == 'true' && 'linters' || 'plain' }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ocamlformat', '.github/actions/setup/action.yml', '.github/workflows/test.yml', '.github/workflows/format.yml') }}${{ inputs.linters == 'true' && format('-{0}', hashFiles('.github/workflows/lint.yml', '.github/install-linters.sh', '.github/lint-tools.opam', '.github/merlint-ppx.diff')) || '' }}
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: ocaml/setup-ocaml@v3
       with:
+        # zanuda supports neither OCaml 5.4 nor dune 3.25.
         ocaml-compiler: 5.5.2
         cache: false
     - if: steps.cache.outputs.cache-hit != 'true'
@@ -20,6 +27,18 @@ runs:
       run: |
         opam install dune.3.24.0 hegel.0.28.3 ppx_string.v0.17.0 cmdliner.2.1.2 otoml.2.0.0 \
           ocamlformat.$(sed -n 's/^version *= *//p' .ocamlformat)
+    - if: inputs.linters == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # setup-ocaml sets OPAMCOLOR=always, which also adds color codes to the names in a list.
+        saved=$(mktemp -d)
+        opam list --short --color=never | sort > "$saved/packages"
+        .github/install-linters.sh
+        # Only these three programs are needed, so the packages that they were built with stay out of the cache.
+        cp _opam/bin/{merlint,zanuda,dead_code_analyzer} "$saved"
+        opam remove --yes $(opam list --short --color=never | sort | comm -13 "$saved/packages" -)
+        install "$saved"/{merlint,zanuda,dead_code_analyzer} _opam/bin
+        rm -rf _opam/.opam-switch
     # Save before the checks, so that a PR that fails them does not build the switch again.
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6

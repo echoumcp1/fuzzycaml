@@ -1,0 +1,75 @@
+diff --git a/lib/rules/e005.ml b/lib/rules/e005.ml
+index 90972e73f..d629d41ff 100644
+--- a/lib/rules/e005.ml
++++ b/lib/rules/e005.ml
+@@ -61,7 +61,7 @@ let check (ctx : Context.file) =
+   else
+     List.filter_map
+       (issue_of_item ~config ~metrics:(Context.values ctx))
+-      (File_view.typed_items (Context.view ctx))
++      (File_view.typed_all_items (Context.view ctx))
+ 
+ let pp ppf { name; length; threshold } =
+   Fmt.pf ppf "Function '%s' is %d lines long (threshold: %d)" name length
+diff --git a/reader/merlint_reader.ml b/reader/merlint_reader.ml
+index f4313b981..4b9b4d21a 100644
+--- a/reader/merlint_reader.ml
++++ b/reader/merlint_reader.ml
+@@ -841,10 +841,23 @@ let names ~root ~source recorded =
+     in
+     from (normalize ~root:(Sys.getcwd ()) root)
+ 
++(* Dune gives the compiler the output of a ppx: [lib/a.pp.ml] for [lib/a.ml],
++   and [lib/a.pp.mli] for [lib/a.mli]. *)
++let before_preprocessing recorded =
++  let extension = Filename.extension recorded in
++  let base = Filename.remove_extension recorded in
++  if Filename.check_suffix base ".pp" then
++    Some (Filename.chop_suffix base ".pp" ^ extension)
++  else None
++
+ let names_source ~root ~source (cmt : Cmt_format.cmt_infos) =
+   match cmt.cmt_sourcefile with
+   | None -> true
+-  | Some recorded -> names ~root ~source recorded
++  | Some recorded ->
++      let recorded =
++        Option.value (before_preprocessing recorded) ~default:recorded
++      in
++      names ~root ~source recorded
+ 
+ (* The digest the compiler stamps on a unit is the evidence that it describes
+    [bytes]; a unit of other content is stale whatever its timestamp says.
+@@ -862,11 +875,31 @@ let leading_directive file =
+   | Some _ | None -> None
+   | exception Sys_error _ -> None
+ 
++(* The locations in the output of a ppx are those of the source. So the unit
++   describes [contents] if it was compiled from that output, and the source
++   that Dune copied next to the output is [contents]. *)
++let compiled_from_ppx ~contents (cmt : Cmt_format.cmt_infos) =
++  let read file =
++    In_channel.with_open_bin
++      (Filename.concat "_build/default" file)
++      In_channel.input_all
++  in
++  match cmt.cmt_sourcefile with
++  | None -> false
++  | Some recorded -> (
++      match before_preprocessing recorded with
++      | None -> false
++      | Some source -> (
++          match (read recorded, read source) with
++          | exception Sys_error _ -> false
++          | output, copy ->
++              matches_digest output cmt && String.equal copy contents))
++
+ (* [Some base] when the unit was compiled from [contents], the bytes merlint
+    reads for [source], at offset [base] of what the compiler read: [contents]
+    itself, or [contents] behind the directive of a copy of it. *)
+ let compiled_from ~source ~contents cmt =
+-  if matches_digest contents cmt then Some 0
++  if matches_digest contents cmt || compiled_from_ppx ~contents cmt then Some 0
+   else
+     match leading_directive source with
+     | Some line when matches_digest (line ^ contents) cmt ->
