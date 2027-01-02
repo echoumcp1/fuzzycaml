@@ -124,7 +124,7 @@ let wait_all ?max_mb processes =
 
 let show_exit = function
   | Exited c -> [%string "exit %{c#Int}"]
-  | Signaled s -> [%string "signal %{s#Int}"]
+  | Signaled s -> "signal " ^ Sys.signal_to_string s
   | Over_limit { limit; is_bug } ->
     let limit =
       match limit with

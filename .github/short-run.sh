@@ -11,7 +11,7 @@ set -o pipefail
 bin=$1
 saved=$2
 backends="release/ocamlc=$bin/ocamlc -runtime-variant d;release/ocamlopt=$bin/ocamlopt"
-found='^Fatal error: exception (backend crashed|backends disagree|property failed|compiler crash: no backend compiled the program)'
+found='^Fatal error: exception failure: '
 failed=0
 
 error() {
@@ -59,12 +59,12 @@ while [ "$left" -gt 0 ]; do
       break
     fi
     script=$(ls -t "$saved"/failure*.sh 2> /dev/null | head -1)
-    # The second line of the script says what failed. "compile error" means that only one
-    # compiler rejected the program, and no compiler crashed.
+    # The second line of the script says what failed, for example "signal: SIGSEGV". "compile error"
+    # means that only one compiler rejected the program, and no compiler crashed.
     kind=$(sed -n '2s/^# //p' "${script:-/dev/null}")
-    if [ "$kind" = "compile error" ]; then
+    if [[ $kind == "compile error: "* ]]; then
       error "A compiler rejected a program" "Only one of the compilers rejected it. This is probably a mistake in the generator. The program is in $script."
-    elif [ "$kind" = "crash of the program" ] && crashed_everywhere "$script"; then
+    elif [[ $kind == "uncaught exception: "* ]] && crashed_everywhere "$script"; then
       error "A program ends with an exception" "It does so with both compilers, so this is probably a mistake in the generator. The program is in $script."
     else
       echo "::warning title=Short run: ${kind:-failure}::This is a bug in the released compiler or a MISTAKE IN THE GENERATOR. Check it if this PR changes the generator. The program is in ${script:-$log}."

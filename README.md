@@ -8,7 +8,7 @@ fuzzycaml generates random O(x)Caml programs that terminate normally and have de
 
 ## Quickstart
 
-fuzzycaml uses [`hegel`](https://opam.ocaml.org/packages/hegel/) to generate and shrink programs. Install the dependencies, then build and run the fuzzer.
+fuzzycaml uses [`hegel`](https://opam.ocaml.org/packages/hegel/) to generate and shrink programs. It needs OCaml 5.4 or newer. Install the dependencies, then build and run the fuzzer.
 
 ```
 opam install hegel ppx_string cmdliner otoml
@@ -59,7 +59,7 @@ A flag overrides an environment variable, and an environment variable overrides 
 ./watch.sh <dir>
 ```
 
-All arguments after `<workers>` are options of fuzzycaml. The fuzzers run in the directory where you start `run.sh`, so they use its `fuzzycaml.toml`. `run.sh` copies the built binary to `<dir>/fuzz.exe`, checks that the compilers accept a small batch of programs, and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. If a fuzzer cannot start, for example because of a wrong option, the script prints the end of its log and stops the run. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. Fuzzers run with `--defer-shrink`, so a failure costs no shrinking time during the run. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
+All arguments after `<workers>` are options of fuzzycaml. The fuzzers run in the directory where you start `run.sh`, so they use its `fuzzycaml.toml`. `run.sh` copies the built binary to `<dir>/fuzz.exe`, checks that the compilers accept a small batch of programs, and starts `<workers>` fuzzers. When a fuzzer finds a failure and exits, the script restarts it. If a fuzzer cannot start, for example because of a wrong option, the script prints the end of its log and stops the run. The run ends after `<hours>`, when `<dir>/stop` exists, or when the script gets Ctrl-C or `kill`. Fuzzers run with `--defer-shrink`, so a failure costs no shrinking time during the run. The report of each failure starts with `failure: ` and the kind, for example `failure: signal: SIGSEGV`. To update the binary, replace `<dir>/fuzz.exe`. Workers use the new binary after restarting.
 
 The run writes these files to `<dir>`.
 ```
@@ -110,7 +110,7 @@ With `--props`, fuzzycaml compiles several versions of each program and checks t
 - With `--ox`, fuzzycaml uses flambda2 switches only. It runs `ocamlc`, three `ocamlopt` builds at `-Oclassic`, the default optimization level, and `-O3`, and a build with the `toggles` backend.
 - Each switch also adds the `ocaml` toplevel, which runs the program as a script.
 
-Each program is compiled with the first backend and at least one of the others, which Hegel picks for each program. When Hegel shrinks a failure, it keeps the backends that show it. With `--props`, every program uses all backends.
+Each program is compiled with the first backend and at least one of the others, which Hegel picks for each program. When Hegel shrinks a failure, it keeps the backends that show it and skips programs that fail in another way. With `--props`, every program uses all backends.
 
 `ocamlc` uses the debug runtime. Each program's `toggles` build also runs on the debug runtime with a 257-word minor heap, an eager major GC and heap verification. `ocamlopt` runs with `-dcmm-invariants`, and flambda backends with `-dflambda-invariants`. Use `--extra-backends` to include a release build of `ocamlc` in the comparison.
 
