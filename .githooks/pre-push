@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs the fast checks of CI before a push. To enable it: git config core.hooksPath .githooks
+# Runs the build and the format check of CI before a push.
+# To enable it: git config core.hooksPath .githooks
 # The checks run on the files in the working tree, so these must be the same as the pushed commit.
 stop() {
   echo "pre-push: $*" >&2
@@ -16,4 +17,4 @@ while read -r name commit _; do
 done
 [ -n "$pushed" ] || exit 0
 [ -z "$(git status --porcelain)" ] || stop "there are uncommitted changes. Commit or stash them and push again."
-.github/check.sh --fast
+.github/check.sh build format
