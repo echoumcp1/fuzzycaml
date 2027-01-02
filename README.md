@@ -95,8 +95,6 @@ git config core.hooksPath .githooks
 
 The hook stops a push of any commit that is not checked out, such as an old tag or another branch. `git push --no-verify` skips the hook.
 
-`.github/lint-exceptions.txt` lists the findings of the linters that CI accepts. If a listed function has to get longer, run `.github/lint.py --update` and commit the change.
-
 ## Props mode
 
 With `--props`, fuzzycaml compiles several versions of each program and checks that they all print the same output. It uses the `toggles` backend, an OxCaml `ocamlopt` configuration that randomly picks an optimization level and extra flags for each program.

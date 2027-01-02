@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""lint.py [--update]
+"""Runs merlint, zanuda and dead_code_analyzer, and prints their findings.
 
-Runs merlint, zanuda and dead_code_analyzer, and compares their findings with
-lint-exceptions.txt. The exit status is 1 if a finding is new or worse than in that file, or if
-a linter did not check every source file. --update writes the findings of this run to the file.
+The exit status is 1 if there is a finding, or if a linter did not check every source file.
 """
 import json
 import os
@@ -12,11 +10,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-EXCEPTIONS = HERE / "lint-exceptions.txt"
 MEASURED = {"E005": "has {} lines", "E001": "has a cyclomatic complexity of {}"}
 ZANUDA = {
     "use_match_instead_of_equality": "compares a list, an option or a bool with = in an if. Use match",
@@ -28,23 +24,14 @@ DEAD_CODE = {
     "OPTIONAL ARGUMENTS: ALWAYS": ("always_passed", "is passed in every call, so it need not be optional"),
     "OPTIONAL ARGUMENTS: NEVER": ("never_passed", "is never passed"),
 }
-# These functions have no limit for the length, because they are only lists of forms or features.
-NO_LENGTH_LIMIT = {
-    ("lib/generator/config.ml", "all_features"),
-    ("lib/generator/config.ml", "all_forms"),
-    ("lib/generator/generic.ml", "generic"),
-}
+# These two have no limit for the length, because they are only lists of names.
+NO_LENGTH_LIMIT = {("lib/generator/config.ml", "all_features"), ("lib/generator/config.ml", "all_forms")}
 MESSAGES = {**MEASURED, **ZANUDA, **dict(DEAD_CODE.values())}
 DEFINITION = re.compile(
     r"(?:let|and|module|type|external)\b(?:\[@[^]]*\]|%\w+)?(?: rec| type| nonrec)?"
     r"(?: '\w+| \('[^)]*\))? +([\w']+|\(.*?\))"
 )
 QUOTED_STRING = re.compile(r"\{(?:%+[\w.]+ *)?(\w*)\|.*?\|\1\}", re.DOTALL)
-HEADER = """\
-# Findings of the linters that CI accepts: rule, file, function and number. For E005 the number is
-# the length in lines, for E001 the complexity, and for other rules how often the finding occurs.
-# .github/lint.py --update writes this file.
-"""
 
 
 def stop(message):
@@ -73,25 +60,7 @@ def enclosing_definition(path, line):
     return "(start of the file)"
 
 
-class Findings:
-    def __init__(self):
-        self.numbers, self.lines = defaultdict(int), defaultdict(list)
-
-    def measured(self, rule, path, name, line, number):
-        # Functions in different modules of a file can have the same name.
-        key, copy = (rule, path, name), 1
-        while key in self.numbers:
-            copy += 1
-            key = (rule, path, f"{name}({copy})")
-        self.numbers[key] = number
-        self.lines[key].append(line)
-
-    def counted(self, rule, path, name, line):
-        self.numbers[rule, path, name] += 1
-        self.lines[rule, path, name].append(line)
-
-
-def merlint(sources, findings):
+def merlint(sources):
     result = run("merlint", "--rules", "+".join(MEASURED), "--json", accepted=(0, 1, 2, 3))
     report = json.loads(result.stdout)
     for problem in ["build_failure", "unchecked_files", "unclaimed_files", "unbuilt_files", "skipped_paths", "failed_checks", "excluded"]:
@@ -103,16 +72,14 @@ def merlint(sources, findings):
     for path in sources:
         if not path.startswith("test/") and re.search(r"(^|/)(tests?/|test(_[^/]*)?\.[^/]*$)", path, re.IGNORECASE):
             stop(f"merlint takes {path} for a test and does not check its functions. Rename the file or its folder")
-    # merlint sorts by length, but the number of a copy in measured() must be its place in the file.
-    for issue in sorted(report["issues"], key=lambda issue: issue["location"]["start"]["line"]):
+    for issue in report["issues"]:
         name, number = re.match(r"Function '(.*)' (?:is|has cyclomatic complexity of) (\d+)", issue["message"]).groups()
-        location = issue["location"]
-        if issue["code"] == "E005" and (location["file"], name) in NO_LENGTH_LIMIT:
-            continue
-        findings.measured(issue["code"], location["file"], name, location["start"]["line"], int(number))
+        path = issue["location"]["file"]
+        if issue["code"] != "E005" or (path, name) not in NO_LENGTH_LIMIT:
+            yield path, issue["location"]["start"]["line"], name, issue["code"], number
 
 
-def zanuda(sources, findings):
+def zanuda(sources):
     with tempfile.TemporaryDirectory() as folder:
         lints, output = f"{folder}/lints.json", f"{folder}/findings.jsonl"
         run("zanuda", "-dump-lints", lints)
@@ -127,10 +94,10 @@ def zanuda(sources, findings):
     require_all("zanuda", checked, [path for path in sources if path.endswith(".ml")])
     for finding in report:
         path, line = finding["location"]["path"], finding["location"]["range"]["start"]["line"]
-        findings.counted(finding["code"]["value"], path, enclosing_definition(path, line), line)
+        yield path, line, enclosing_definition(path, line), finding["code"]["value"], None
 
 
-def dead_code_analyzer(sources, findings):
+def dead_code_analyzer(sources):
     result = run("dead_code_analyzer", "--nothing", "-E", "all", "-Oa", "all", "-On", "all", "--verbose", "_build/default")
     if errors := re.findall(r"^(?:ERROR|Warning|\*\*\* WARNING).*", result.stderr, re.MULTILINE):
         stop("dead_code_analyzer: " + "\n".join(errors))
@@ -154,23 +121,10 @@ def dead_code_analyzer(sources, findings):
             if path in sources:
                 if name.startswith("?"):
                     name = f"{enclosing_definition(path, line)} {name}"
-                findings.counted(rule, path, name, line)
-
-
-def read_exceptions():
-    numbers = {}
-    for line in EXCEPTIONS.read_text().splitlines():
-        if line and not line.startswith("#"):
-            rule, path, rest = line.split(" ", 2)
-            name, number = rest.rsplit(" ", 1)
-            numbers[rule, path, name] = int(number)
-    return numbers
+                yield path, line, name, rule, None
 
 
 def main():
-    arguments = sys.argv[1:]
-    if arguments not in ([], ["--update"]):
-        stop(__doc__)
     if not shutil.which("dune"):
         stop("dune is not in PATH. Activate the opam switch")
     for tool in ["merlint", "zanuda", "dead_code_analyzer"]:
@@ -179,37 +133,16 @@ def main():
     files = run("git", "ls-files", "--cached", "--others", "--exclude-standard", "*.ml", "*.mli").stdout.splitlines()
     sources = [path for path in files if Path(path).exists()]
     run("dune", "build", "@check")
-    findings = Findings()
-    for linter in [merlint, zanuda, dead_code_analyzer]:
-        linter(sources, findings)
-    found = findings.numbers
-
-    if arguments:
-        lines = [f"{' '.join(key)} {number}\n" for key, number in sorted(found.items())]
-        EXCEPTIONS.write_text(HEADER + "".join(lines))
-        print(f"wrote {len(lines)} findings to {EXCEPTIONS.relative_to(Path.cwd())}")
-        return
-
-    accepted = read_exceptions()
-    worse = [key for key in sorted(found) if found[key] > accepted.get(key, 0)]
-    for key in worse:
-        rule, path, name = key
-        message = MESSAGES[rule].format(found[key])
-        if key in accepted:
-            message += f" ({accepted[key]} in lint-exceptions.txt, now {found[key]})"
-        for line in sorted(set(findings.lines[key])):
-            print(f"{path}:{line}: {name} {message} [{rule}]")
-    better = [key for key in sorted(accepted) if found.get(key, 0) < accepted[key]]
-    for key in better:
-        print(f"better than in lint-exceptions.txt: {' '.join(key)}, {accepted[key]} -> {found.get(key, 0)}")
-    if better:
-        print("Update the file with .github/lint.py --update")
-    print(f"{len(sources)} files checked, {len(worse)} findings that are new or worse")
-    if worse:
-        print("Fix them, or accept them with .github/lint.py --update and commit lint-exceptions.txt")
-    sys.exit(1 if worse else 0)
+    findings = [finding for linter in [merlint, zanuda, dead_code_analyzer] for finding in linter(sources)]
+    for path, line, name, rule, number in sorted(findings, key=lambda finding: finding[:4]):
+        print(f"{path}:{line}: {name} {MESSAGES[rule].format(number)} [{rule}]")
+    totals = Counter(rule for _, _, _, rule, _ in findings)
+    for rule in MESSAGES:
+        print(f"{totals[rule]:4} {rule}")
+    print(f"{len(sources)} files checked, {len(findings)} findings")
+    sys.exit(1 if findings else 0)
 
 
 if __name__ == "__main__":
-    os.chdir(HERE.parent)
+    os.chdir(Path(__file__).resolve().parent.parent)
     main()
