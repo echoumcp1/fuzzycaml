@@ -83,16 +83,19 @@ When `watch.sh` finds a failure or a rejected program, it prints the log or prog
 
 `dune test` runs the tests, which need no other compilers. CI also tests about 100 random programs with a released OCaml compiler. A crash by a signal, a compiler crash or a different output only gives a warning there, because it can be a bug in that compiler.
 
-## Linters
+## The checks of CI
 
-CI runs merlint, zanuda and dead_code_analyzer. They need an opam switch with OCaml 5.5.2. To run them in the same way:
+`.github/check.sh` runs the checks of CI on your machine: the build, the format, the linters, the tests and the short run on random programs. `--fast` leaves out the last two. It needs an opam switch with the OCaml and dune versions in `.github/actions/setup/action.yml` and `ocamlformat`. `.github/install-linters.sh` installs the linters in it.
+
+This command makes git run `check.sh --fast` before each push, in all worktrees of the clone:
 
 ```
-.github/install-linters.sh
-.github/lint.py
+git config core.hooksPath .githooks
 ```
 
-`.github/lint-exceptions.txt` lists the findings that CI accepts. `.github/lint.py --update` writes the current findings to it.
+The hook stops a push of any commit that is not checked out, such as an old tag or another branch. `git push --no-verify` skips the hook.
+
+`.github/lint-exceptions.txt` lists the findings of the linters that CI accepts. If a listed function has to get longer, run `.github/lint.py --update` and commit the change.
 
 ## Props mode
 
